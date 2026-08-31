@@ -77,6 +77,15 @@ class KaimeraEngine(Engine):
     def loaded_model(self) -> str | None:
         return self._model
 
+    @property
+    def is_loading(self) -> bool:
+        return self._prefill.is_loading or self._decode.is_loading
+
+    async def cancel_load(self) -> bool:
+        a = await self._prefill.cancel_load()
+        b = await self._decode.cancel_load()
+        return a or b
+
     async def load(self, model_ref: str, **opts: Any) -> None:
         # Both children must hold the same model with identical KV settings —
         # a KV-type mismatch would corrupt the handoff.

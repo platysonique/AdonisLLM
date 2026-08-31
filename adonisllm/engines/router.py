@@ -42,6 +42,7 @@ def available_engines() -> list[dict]:
             "available": eng.is_available(),
             "capabilities": eng.capabilities().__dict__,
             "loaded_model": eng.loaded_model,
+            "loading": eng.is_loading,
             "last_error": eng.last_error,
         })
     return out

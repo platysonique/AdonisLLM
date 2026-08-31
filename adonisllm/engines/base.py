@@ -198,6 +198,15 @@ class Engine(abc.ABC):
     name: str = "base"
     last_error: str | None = None   # most recent load/runtime failure, for honest UI
 
+    @property
+    def is_loading(self) -> bool:
+        """A child is starting up but not yet serving."""
+        return False
+
+    async def cancel_load(self) -> bool:
+        """Abort an in-flight load. Returns True if something was cancelled."""
+        return False
+
     @abc.abstractmethod
     def capabilities(self) -> EngineCapabilities: ...
 

@@ -58,7 +58,7 @@ verified in the running server), then checked off. Newest status at top.
 ## Phase 5 — The nightmare features (beyond LM Studio)
 - [ ] Per-model persistent configs + hot-swap without restart
 - [ ] Dispatch-amortization auto-tuner (ubatch/graph-capture sweep, pick best)
-- [ ] Multi-model concurrent serving + smart VRAM eviction
+- [x] Multi-model concurrent serving PROVEN (operator, 2026-08-31: second model on llamacpp_sycl while kaimera held another — separate children, one card) · smart VRAM eviction still todo
 - [ ] Live metrics dashboard (tok/s, VRAM, dispatch %, queue depth)
 - [ ] Memory substrate (earlier-project-derived) for stateful sessions
 - [ ] Speculative/MTP auto-enable when acceptance > threshold

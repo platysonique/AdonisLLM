@@ -247,6 +247,20 @@ def create_app() -> FastAPI:
             detail="no engine could load the model — " + ("; ".join(errors) or
                    "no engines available"))
 
+    @app.post("/admin/engines/cancel")
+    async def cancel_load(body: UnloadRequest):
+        # engine=None -> cancel every in-flight load (covers engine=auto loads)
+        names = ([body.engine] if body.engine
+                 else [e["name"] for e in available_engines() if e["loading"]])
+        cancelled = []
+        for name in names:
+            try:
+                if await get_engine(name).cancel_load():
+                    cancelled.append(name)
+            except KeyError:
+                continue
+        return {"cancelled": cancelled}
+
     @app.post("/admin/models/unload")
     async def unload_model(body: UnloadRequest):
         names = [body.engine] if body.engine else list(_loaded_map())

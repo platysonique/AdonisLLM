@@ -39,6 +39,7 @@ class LlamaCppSyclEngine(Engine):
     def __init__(self) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._model: str | None = None
+        self._cancel_requested = False
         self._port = self.child_port
         self._base = f"http://127.0.0.1:{self._port}"
 
@@ -65,6 +66,18 @@ class LlamaCppSyclEngine(Engine):
     @property
     def loaded_model(self) -> str | None:
         return self._model
+
+    @property
+    def is_loading(self) -> bool:
+        return (self._proc is not None and self._proc.returncode is None
+                and self._model is None)
+
+    async def cancel_load(self) -> bool:
+        if self.is_loading:
+            self._cancel_requested = True
+            self._proc.terminate()
+            return True
+        return False
 
     # --- lifecycle ------------------------------------------------------
     def _arc_env(self) -> dict[str, str]:
@@ -124,6 +137,7 @@ class LlamaCppSyclEngine(Engine):
                 and self._model == model_ref):
             return
         await self.unload()
+        self._cancel_requested = False
         flags = self._launch_flags(model_ref, **opts)
         s = get_settings()
         s.run_dir.mkdir(parents=True, exist_ok=True)
@@ -149,6 +163,8 @@ class LlamaCppSyclEngine(Engine):
         async with httpx.AsyncClient() as client:
             for _ in range(int(timeout * 2)):
                 if self._proc and self._proc.returncode is not None:
+                    if self._cancel_requested:
+                        raise EngineError("load cancelled by user")
                     raise EngineError("llama-server exited during startup")
                 try:
                     r = await client.get(f"{self._base}/health", timeout=2.0)

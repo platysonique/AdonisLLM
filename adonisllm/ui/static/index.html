@@ -146,7 +146,14 @@ async function refreshServer(){try{const d=await j("/admin/server");
 
 /* ---------- engines ---------- */
 async function refreshEngines(){try{const d=await j("/admin/engines");
-  $("engines").innerHTML=d.engines.map(e=>`<div>${e.name}: <b class="${e.available?'on':'off'}">${e.available?"ready":"not built"}</b>${e.loaded_model?` · <span class="tok">${e.loaded_model.split('/').pop()}</span>`:''}${e.last_error?`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`:''}</div>`).join("")}catch(e){}}
+  $("engines").innerHTML=d.engines.map(e=>{
+    let s=`<div style="margin:3px 0">${e.name}: <b class="${e.available?'on':'off'}">${e.available?"ready":"not built"}</b>`;
+    if(e.loading)s+=` · <span style="color:var(--warn)">loading…</span> <button class="ghost" onclick="cancelLoad('${esc(e.name)}')">Cancel</button>`;
+    if(e.loaded_model)s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span> <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
+    if(e.last_error)s+=`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`;
+    return s+"</div>"}).join("")}catch(e){}}
+async function cancelLoad(engine){await P("/admin/engines/cancel",{engine:engine||null});
+  await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);if(MODEL)pick(MODEL)}
 
 /* ---------- local models + card + load ---------- */
 async function refreshModels(){try{const d=await j("/admin/models");
@@ -182,7 +189,7 @@ async function pick(id){MODEL=id;refreshModels();
   }catch(e){$("modelcard").style.display="none"}}
 
 async function loadModel(){if(!MODEL)return;
-  $("loadstate").textContent="loading… (first load reads the whole file)";
+  $("loadstate").innerHTML=`loading… (first load reads the whole file) <button class="ghost" onclick="cancelLoad(null)">Cancel</button>`;
   try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value});
     $("loadstate").textContent="loaded on "+r.engine;
     await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);pick(MODEL);
