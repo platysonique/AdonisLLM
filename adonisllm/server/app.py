@@ -48,6 +48,7 @@ class LoadRequest(BaseModel):
     cache_type_k: str | None = None
     cache_type_v: str | None = None
     draft_model: str | None = None  # speculative / MTP draft
+    force: bool = False             # override the VRAM budget guard
 
 
 class UnloadRequest(BaseModel):
@@ -205,6 +206,26 @@ def create_app() -> FastAPI:
         m = await _get_model(body.model_id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
+
+        # --- VRAM budget guard (skip with force=true) --------------------
+        if not body.force:
+            hw = detect_hw(); arc = hw.primary_arc
+            if arc and arc.vram_mb and m.size_bytes:
+                OVERHEAD = 1200 * 1024 * 1024   # ctx/activations per child
+                committed = 0
+                for name, path in _loaded_map().items():
+                    if path == m.path:
+                        continue                 # reload of same model
+                    lm = await run_in_threadpool(registry.get, Path(path).stem, _EXTRA_MODEL_PATHS)
+                    sz = (lm.size_bytes if lm else 0) + OVERHEAD
+                    committed += sz * (2 if name == "kaimera" else 1)
+                need = (m.size_bytes + OVERHEAD) * (2 if body.engine == "kaimera" else 1)
+                free = arc.vram_mb * 1024 * 1024 - committed
+                if need > free:
+                    raise HTTPException(status_code=409, detail=(
+                        f"insufficient VRAM: need ~{need/1e9:.1f}GB, ~{max(free,0)/1e9:.1f}GB free "
+                        f"of {arc.vram_mb/1024:.1f}GB (loaded: {list(_loaded_map())}). "
+                        "Unload something or pass force=true."))
         opts = {k: v for k, v in {
             "ctx": body.ctx, "gpu_layers": body.gpu_layers,
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
