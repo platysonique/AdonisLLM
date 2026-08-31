@@ -16,7 +16,8 @@ SYCL = ROOT / "vendor/llama.cpp/build/bin/llama-server"
 VULK = ROOT / "vendor/llama.cpp/build-vulkan/bin/llama-server"
 OUT = ROOT / "logs/matrix_results.txt"
 BUDGET_GB = 14.5
-OVERHEAD_GB = 0.9          # per child at ctx 2048
+OVERHEAD_GB = float(os.environ.get("ADONIS_BENCH_OVERHEAD", "0.9"))
+CTX = os.environ.get("ADONIS_BENCH_CTX", "2048")
 BASE_PORT = 11600
 
 LM = Path.home() / ".cache/lm-studio/models"
@@ -33,13 +34,20 @@ MODELS = {  # name: (path, GiB)
 ENGINES = {"sycl": SYCL, "vulkan": VULK}
 
 # The matrix: (label, [model names]) x engine assignment product
-GROUPS = [
+if os.environ.get("ADONIS_BENCH_PASS") == "2":
+    GROUPS = [
+        ("big solo", ["big20b"]),
+        ("big+small", ["big20b", "small_a"]),
+        ("even x3", ["even_a", "even_b", "even_c"]),
+    ]
+else:
+    GROUPS = [
     ("big+small", ["big20b", "small_a"]),
     ("big+medium", ["big20b", "med8b"]),          # expected infeasible — recorded
     ("medium+even", ["med8b", "even_b"]),
     ("even x3", ["even_a", "even_b", "even_c"]),
     ("small x3", ["small_a", "small_b", "small_c"]),
-]
+    ]
 
 def log(line):
     with open(OUT, "a") as f:
@@ -70,7 +78,7 @@ def start_child(engine, model_path, port):
     binp = ENGINES[engine]
     cmd = [str(binp), "-m", str(model_path), "--host", "127.0.0.1", "--port",
            str(port), "-ngl", "99", "-sm", "none", "-fa", "auto",
-           "-ctk", "q8_0", "-ctv", "q8_0", "-c", "2048", "-np", "1"]
+           "-ctk", "q8_0", "-ctv", "q8_0", "-c", CTX, "-np", "1"]
     lf = open(ROOT / f"logs/matrix_child_{port}.log", "w")
     return subprocess.Popen(cmd, env=env_for(engine), stdout=lf, stderr=subprocess.STDOUT)
 
@@ -103,8 +111,12 @@ def run_combo(label, names, engines_assign):
             procs.append(p)
         solo = []
         for i, n in enumerate(names):          # warm + solo, serial
-            gen(BASE_PORT + i, 30)
-            solo.append(gen(BASE_PORT + i))
+            try:
+                gen(BASE_PORT + i, 30)
+                solo.append(gen(BASE_PORT + i))
+            except Exception as ex:            # child crashed serving — record, move on
+                log(f"GENFAIL {tag} :: {n}@{engines_assign[i]} solo ({type(ex).__name__}: {ex})")
+                return
         # simultaneous: fire all via threads
         import threading
         res = [None] * len(names)

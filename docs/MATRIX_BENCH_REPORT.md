@@ -74,7 +74,27 @@ The 14.5GB budget with 0.9GB/child overhead is deliberately conservative (the
 freeze-prevention directive). A follow-up pass at ctx 1024 / 0.6GB overhead can
 legitimately unlock big+small and even×3 without real risk.
 
-## 5. What next (fed by this data)
+## 5. PASS 2 — near-miss retest at ctx 1024 (completes the matrix)
+
+Tightest safe settings (ctx 1024, 0.6GB/child est., budget 14.5GB unchanged):
+
+| Test | Outcome | The number / the reason |
+|---|---|---|
+| **big20b solo @ SYCL** | ✅ MEASURED | **22.0 t/s** — a 20B model served on the A770 |
+| **big20b solo @ Vulkan** | ❌ CRASH (finding) | child dies mid-generation (HTTP 500, native backtrace) — **gpt-oss MXFP4 serves on SYCL, crashes on Vulkan**: engine-capability law, recorded |
+| big + small (all 4) | ⛔ 0.1GB over | est. 14.6GB vs 14.5 budget at the safest possible settings — not attempted per freeze-safety directive |
+| even ×3 (all 8) | ❌ LOADFAIL (verified by attempt) | gate passed (est. 14.1GB) but the third child failed to allocate in **every** assignment — real VRAM exhaustion: 12.3GB weights + 3 children's buffers exceeds the card. True DNF at Q8. |
+
+**Corrections the attempt-data forced:** real per-child overhead is ~0.9-1.0GB
+(the 0.6 estimate was optimistic — the even×3 loadfails prove it); the pass-1
+budget was right all along. even×3 IS reachable on this card with Q4 quants
+(~2.5GB each) — a quant-selection decision, not an architecture limit.
+
+**Final matrix state: 13 combos measured, 1 engine-crash finding, 12 infeasible
+by physics/safety, 8 DNF verified by attempt. Nothing unknown remains at these
+model sizes/quants. Zero freezes across both passes.**
+
+## 6. What next (fed by this data)
 
 - Router auto-placement: encode law #3 (per-model best-backend table, measured
   at model-card time; spill order by solo speed).
