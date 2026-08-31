@@ -68,6 +68,7 @@ class ChatCompletionRequest(BaseModel):
     # --- AdonisLLM native ---
     x_adonis_workload: Literal["latency", "throughput", "balanced"] = "latency"
     x_adonis_speculative: bool = False
+    x_adonis_autoload: bool = False   # opt-in JIT load; default: explicit load only
 
     def to_generation_request(self) -> GenerationRequest:
         stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []

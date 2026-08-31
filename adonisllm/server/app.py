@@ -1,34 +1,26 @@
 """AdonisLLM FastAPI application — the OpenAI-compatible server surface.
 
-v0 endpoints:
-  GET  /health, GET /                  — liveness + banner
-  GET  /v1/models                      — local models (registry) as model cards
-  GET  /admin/hardware                 — Arc detection + dispatch profile
-  GET  /admin/engines                  — engine availability
-  GET  /admin/models                   — full registry with sizes/quants/fit
-  POST /admin/models/search            — search HuggingFace
-  POST /admin/models/download          — pull a repo/file into models/
-  GET  /admin/models/downloads         — download job status
-  POST /v1/chat/completions            — chat (SSE stream), routed to an engine
-  POST /v1/embeddings                  — embeddings
+Model lifecycle is explicit: nothing loads automatically. The operator loads a
+model onto a chosen engine (or 'auto'); chat routes to whichever engine holds
+it. OpenAI clients that want JIT loading opt in with x_adonis_autoload.
 """
 from __future__ import annotations
 
 import json
 import time
 import uuid
-
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
-from ..config import get_settings
+from ..config import ROOT, get_settings, reload as reload_settings
 from ..engines.base import EngineCapabilityError, EngineError
-from ..engines.router import available_engines, select_engine
+from ..engines.router import available_engines, get_engine, select_engine
 from ..models import downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
@@ -38,12 +30,63 @@ from .schemas import (
     model_card,
 )
 
-# Extra scan paths — existing model stores on this box (so we see models day one).
+# Extra scan paths — existing model stores on this box (discovery day one).
 _EXTRA_MODEL_PATHS = [
     "~/.cache/lm-studio/models",
     "~/.config/anythingllm-desktop/storage/models",
     "~/Downloads",
 ]
+
+_ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan")
+
+
+class LoadRequest(BaseModel):
+    model_id: str
+    engine: str = "auto"           # auto | llamacpp_sycl | llamacpp_vulkan
+    ctx: int | None = None
+    gpu_layers: int | None = None
+    cache_type_k: str | None = None
+    cache_type_v: str | None = None
+    draft_model: str | None = None  # speculative / MTP draft
+
+
+class UnloadRequest(BaseModel):
+    engine: str | None = None      # None = unload every engine
+
+
+class SettingsUpdate(BaseModel):
+    hf_token: str | None = None
+
+
+class FilesRequest(BaseModel):
+    repo_id: str
+
+
+def _persist_env(key: str, value: str) -> None:
+    """Write KEY=value into the project .env (gitignored), replacing any prior."""
+    env_path = ROOT / ".env"
+    lines: list[str] = []
+    if env_path.exists():
+        lines = [l for l in env_path.read_text().splitlines()
+                 if not l.startswith(f"{key}=")]
+    lines.append(f"{key}={value}")
+    env_path.write_text("\n".join(lines) + "\n")
+
+
+def _loaded_map() -> dict[str, str]:
+    """engine name -> loaded model path, for engines holding a model."""
+    out = {}
+    for e in available_engines():
+        if e["loaded_model"]:
+            out[e["name"]] = e["loaded_model"]
+    return out
+
+
+def _engine_holding(model_path: str):
+    for name, path in _loaded_map().items():
+        if path == model_path:
+            return get_engine(name)
+    return None
 
 
 def create_app() -> FastAPI:
@@ -56,12 +99,10 @@ def create_app() -> FastAPI:
     )
 
     async def _scan():
-        # Registry scan touches the filesystem — keep it off the event loop.
         return await run_in_threadpool(registry.scan, _EXTRA_MODEL_PATHS)
 
     @app.on_event("startup")
     async def _warm():
-        # Warm the model-scan cache so the first /v1/models is instant.
         await _scan()
 
     # --- UI -------------------------------------------------------------
@@ -71,32 +112,52 @@ def create_app() -> FastAPI:
     async def ui():
         return FileResponse(_ui_index, media_type="text/html")
 
-    # --- liveness -------------------------------------------------------
+    # --- liveness / server info ----------------------------------------
     @app.get("/health")
     async def health():
         return {"status": "ok", "service": "adonisllm", "version": __version__}
 
-    @app.get("/")
-    async def root():
+    @app.get("/admin/server")
+    async def server_info():
+        st = get_settings()
         hw = detect_hw()
         arc = hw.primary_arc
         return {
-            "name": "AdonisLLM",
-            "version": __version__,
-            "tagline": "LM Studio's worst nightmare — server-first, Arc-native.",
-            "gpu": arc.name if arc else "no Arc GPU detected",
+            "name": "AdonisLLM", "version": __version__,
+            "host": st.host, "port": st.port,
+            "base_url": f"http://{st.host}:{st.port}",
+            "openai_base_url": f"http://{st.host}:{st.port}/v1",
+            "api_key_required": bool(st.api_keys),
+            "models_dir": str(st.models_dir),
+            "hf_token_set": bool(st.hf_token),
+            "gpu": arc.name if arc else None,
             "vram_mb": arc.vram_mb if arc else None,
-            "docs": "/docs",
+            "dispatch_bound": hw.dispatch_profile().dispatch_bound,
+            "loaded": _loaded_map(),
         }
+
+    @app.get("/")
+    async def root():
+        return await server_info()
+
+    # --- settings -------------------------------------------------------
+    @app.post("/admin/settings")
+    async def update_settings(body: SettingsUpdate):
+        if body.hf_token is not None:
+            _persist_env("ADONIS_HF_TOKEN", body.hf_token.strip())
+            reload_settings()
+        st = get_settings()
+        return {"hf_token_set": bool(st.hf_token)}
 
     # --- OpenAI: models -------------------------------------------------
     @app.get("/v1/models")
     async def list_models():
+        loaded = set(_loaded_map().values())
         cards = [
             model_card(m.id, {
                 "arch": m.architecture or m.family, "quant": m.quant,
                 "size_bytes": m.size_bytes, "context_length": m.context_length,
-                "fits_vram": m.fits_vram,
+                "fits_vram": m.fits_vram, "state": "loaded" if m.path in loaded else "not-loaded",
             })
             for m in await _scan()
         ]
@@ -113,13 +174,77 @@ def create_app() -> FastAPI:
 
     @app.get("/admin/models")
     async def admin_models():
-        return {"models": [m.to_dict() for m in await _scan()]}
+        loaded = _loaded_map()
+        models = []
+        for m in await _scan():
+            d = m.to_dict()
+            d["loaded_on"] = next((n for n, p in loaded.items() if p == m.path), None)
+            models.append(d)
+        return {"models": models}
 
+    @app.get("/admin/models/card")
+    async def model_card_full(id: str):
+        m = registry.get(id, _EXTRA_MODEL_PATHS)
+        if not m:
+            raise HTTPException(status_code=404, detail=f"model {id!r} not found")
+        loaded = _loaded_map()
+        d = m.to_dict()
+        d["loaded_on"] = next((n for n, p in loaded.items() if p == m.path), None)
+        return d
+
+    # --- model lifecycle (explicit — never automatic) -------------------
+    @app.post("/admin/models/load")
+    async def load_model(body: LoadRequest):
+        if body.engine not in _ENGINE_CHOICES:
+            raise HTTPException(status_code=400,
+                                detail=f"engine must be one of {_ENGINE_CHOICES}")
+        m = registry.get(body.model_id, _EXTRA_MODEL_PATHS)
+        if not m:
+            raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
+        engine = (select_engine(m) if body.engine == "auto"
+                  else get_engine(body.engine))
+        if not engine.is_available():
+            raise HTTPException(status_code=503,
+                                detail=f"engine {engine.name} is not built/available")
+        opts = {k: v for k, v in {
+            "ctx": body.ctx, "gpu_layers": body.gpu_layers,
+            "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
+            "draft_model": body.draft_model,
+        }.items() if v is not None}
+        try:
+            await engine.load(m.path, **opts)
+        except EngineError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        return {"loaded": m.id, "engine": engine.name, "path": m.path}
+
+    @app.post("/admin/models/unload")
+    async def unload_model(body: UnloadRequest):
+        names = [body.engine] if body.engine else list(_loaded_map())
+        out = []
+        for name in names:
+            try:
+                eng = get_engine(name)
+            except KeyError:
+                continue
+            await eng.unload()
+            out.append(name)
+        return {"unloaded": out}
+
+    # --- HF browse / download -------------------------------------------
     @app.post("/admin/models/search")
     async def search_models(body: dict):
         q = body.get("query", "")
-        return {"results": downloader.search_hub(q, limit=body.get("limit", 20),
-                                                 gguf_only=body.get("gguf_only", False))}
+        return {"results": await run_in_threadpool(
+            downloader.search_hub, q, body.get("limit", 20),
+            body.get("gguf_only", False))}
+
+    @app.post("/admin/models/files")
+    async def repo_files(body: FilesRequest):
+        try:
+            files = await run_in_threadpool(downloader.list_repo_files, body.repo_id)
+        except Exception as e:  # hub errors surface honestly
+            raise HTTPException(status_code=502, detail=f"{type(e).__name__}: {e}") from e
+        return {"repo_id": body.repo_id, "files": files}
 
     @app.post("/admin/models/download")
     async def download_model(body: DownloadRequest):
@@ -135,21 +260,26 @@ def create_app() -> FastAPI:
     async def chat_completions(body: ChatCompletionRequest):
         req = body.to_generation_request()
         minfo = registry.get(req.model, _EXTRA_MODEL_PATHS)
-        engine = select_engine(minfo, req.workload)
-
-        if not engine.is_available():
-            raise HTTPException(
-                status_code=503,
-                detail=(f"engine {engine.name} not ready — the llama.cpp SYCL binary "
-                        "is still building (scripts/build_llama_sycl.sh)."),
-            )
-        # Load on demand (JIT).
         model_path = minfo.path if minfo else req.model
-        try:
-            if engine.loaded_model != model_path:
-                await engine.load(model_path)
-        except EngineError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
+
+        engine = _engine_holding(model_path)
+        if engine is None:
+            # Never load implicitly — unless the client explicitly opts in.
+            if body.x_adonis_autoload:
+                engine = select_engine(minfo, req.workload)
+                if not engine.is_available():
+                    raise HTTPException(status_code=503,
+                                        detail=f"engine {engine.name} not available")
+                try:
+                    await engine.load(model_path)
+                except EngineError as e:
+                    raise HTTPException(status_code=503, detail=str(e)) from e
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(f"model {req.model!r} is not loaded. Load it first "
+                            "(POST /admin/models/load) or pass x_adonis_autoload=true."),
+                )
 
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
@@ -159,6 +289,8 @@ def create_app() -> FastAPI:
                 res = await engine.generate(req)
             except EngineCapabilityError as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
+            except EngineError as e:
+                raise HTTPException(status_code=503, detail=str(e)) from e
             return JSONResponse({
                 "id": cid, "object": "chat.completion", "created": created,
                 "model": req.model,
@@ -205,12 +337,12 @@ def create_app() -> FastAPI:
     async def embeddings(body: EmbeddingsRequest):
         texts = [body.input] if isinstance(body.input, str) else body.input
         minfo = registry.get(body.model, _EXTRA_MODEL_PATHS)
-        engine = select_engine(minfo)
-        if not engine.is_available():
-            raise HTTPException(status_code=503, detail=f"engine {engine.name} not ready")
+        model_path = minfo.path if minfo else body.model
+        engine = _engine_holding(model_path)
+        if engine is None:
+            raise HTTPException(status_code=409,
+                                detail=f"model {body.model!r} is not loaded")
         try:
-            if minfo and engine.loaded_model != minfo.path:
-                await engine.load(minfo.path, embedding=True)
             vecs = await engine.embed(texts, model_ref=body.model)
         except (EngineError, EngineCapabilityError) as e:
             raise HTTPException(status_code=503, detail=str(e)) from e

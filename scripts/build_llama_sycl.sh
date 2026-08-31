@@ -22,6 +22,10 @@ if [ -f "$ONEAPI_ROOT/setvars.sh" ]; then
 else
   echo "[adonis] ERROR: oneAPI not found at $ONEAPI_ROOT"; exit 1
 fi
+# ROOT FIX (proven 2026-08-31): setvars exports CPATH (umf/dev-utilities/ccl)
+# which breaks icpx include_next for <cfenv> -> fenv_t errors. MKL/TBB are
+# wired via CMake config dirs, so CPATH is unnecessary for this build.
+unset CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH
 
 # --- compilers ----------------------------------------------------------
 CC="$(command -v icx || true)"; CXX="$(command -v icpx || true)"
@@ -52,8 +56,6 @@ git -C "$VENDOR" checkout FETCH_HEAD
 
 # --- configure + build --------------------------------------------------
 cmake -B "$VENDOR/build" -S "$VENDOR" \
-  -DCMAKE_CXX_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12" \
-  -DCMAKE_C_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12" \
   -DGGML_SYCL=ON -DGGML_SYCL_F16=ON \
   -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
   -DCMAKE_BUILD_TYPE=Release \
