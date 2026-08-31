@@ -1,0 +1,50 @@
+[project]
+name = "adonisllm"
+version = "0.0.1"
+description = "AdonisLLM — a server-first, Intel Arc-native, OpenAI-compatible LLM inference engine."
+authors = [{ name = "Adonis Carcamo" }]
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+
+# Core server deps only. Engine backends (llama.cpp, openvino, vllm, ipex) are
+# discovered on the system / installed via extras so the core stays light.
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "huggingface-hub>=0.31",
+    "httpx>=0.27",
+    "sse-starlette>=2.1",
+    "python-multipart>=0.0.9",
+    "jinja2>=3.1",
+    "rich>=13.7",
+    "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+# Native OpenVINO IR engine (GenAI + optimum-intel export).
+openvino = ["openvino>=2026.1", "openvino-genai>=2026.1", "optimum-intel[openvino]>=1.20", "nncf>=2.12"]
+# PyTorch XPU + IPEX path (inference + LoRA/QLoRA training).
+xpu = ["torch", "intel-extension-for-pytorch", "transformers>=4.51", "peft>=0.11", "accelerate>=0.30"]
+# Embeddings via sentence-transformers (already present on this box).
+embeddings = ["sentence-transformers>=2.7"]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
+
+[project.scripts]
+adonisllm = "adonisllm.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["adonisllm"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

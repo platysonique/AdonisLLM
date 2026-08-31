@@ -1,0 +1,38 @@
+# Model weights — never commit; downloaded into the repo dir at runtime.
+/models/
+!/models/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Runtime
+*.log
+logs/
+adonis.db
+adonis.db-*
+*.sqlite
+*.sqlite3
+run/
+cache/
+
+# Local config / secrets
+.env
+config.local.*
+settings.local.*
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Vendored build trees (llama.cpp etc.)
+/vendor/

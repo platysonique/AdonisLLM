@@ -1,0 +1,23 @@
+AdonisLLM — Proprietary Software License
+Copyright (c) 2026 Adonis Carcamo. All rights reserved.
+
+This software and its source code (the "Software") are the exclusive property
+of Adonis Carcamo (the "Owner"). The Software is proprietary and confidential.
+
+No license, express or implied, is granted to any party except by a separate
+written agreement signed by the Owner. Without such agreement you may NOT:
+
+  - copy, reproduce, or distribute the Software or any part of it;
+  - modify, adapt, translate, or create derivative works;
+  - reverse engineer, decompile, or disassemble the Software;
+  - sublicense, sell, rent, lease, or otherwise transfer rights to it;
+  - use the Software for any commercial or production purpose.
+
+The Software is provided "AS IS", without warranty of any kind. In no event
+shall the Owner be liable for any claim, damages, or other liability arising
+from the Software or its use.
+
+Third-party components (e.g. llama.cpp, OpenVINO, PyTorch, Intel Extension for
+PyTorch, vLLM, FastAPI) are used under their own respective licenses, which are
+permissive (MIT / Apache-2.0 / BSD) and remain the property of their authors.
+AdonisLLM links to and orchestrates these components; it does not relicense them.

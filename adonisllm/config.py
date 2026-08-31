@@ -1,0 +1,78 @@
+"""AdonisLLM configuration.
+
+Environment-overridable settings (prefix ADONIS_) with sane Arc-first defaults.
+Paths resolve relative to the project root so `models/` is the on-disk repo the
+downloader fills.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Project root = two levels up from this file (adonisllm/config.py -> repo root).
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="ADONIS_", env_file=".env", extra="ignore"
+    )
+
+    # --- Server ---------------------------------------------------------
+    host: str = "127.0.0.1"
+    # 11500 chosen to avoid live services on this box:
+    #   1234 = LM Studio, 11434 = Ollama, 8766-9024 = Rozi/SeisMEC, 5432 = pg,
+    #   3847 = rzbrowse bridge, 5000/8000 = misc.
+    port: int = 11500
+    api_keys: list[str] = Field(default_factory=list)  # empty = open (localhost)
+    cors_origins: list[str] = Field(default_factory=lambda: ["*"])
+
+    # --- Paths ----------------------------------------------------------
+    models_dir: Path = ROOT / "models"      # HF downloads land here
+    cache_dir: Path = ROOT / "cache"
+    run_dir: Path = ROOT / "run"            # pid files, engine sockets
+    db_path: Path = ROOT / "adonis.db"      # registry + sessions + memory
+
+    # --- Engines --------------------------------------------------------
+    # Ordered preference; router narrows by model arch + workload + availability.
+    engine_preference: list[str] = Field(
+        default_factory=lambda: ["llamacpp_sycl", "llamacpp_vulkan", "openvino_ir", "vllm_xpu"]
+    )
+    # Paths to external engine binaries (auto-probed if empty).
+    llama_server_bin: str = ""              # e.g. ~/earlier-project build output
+    default_ctx: int = 8192
+    default_gpu_layers: int = 999           # offload all layers to Arc by default
+
+    # --- Arc tuning defaults (overridden by dispatch profile at runtime) ---
+    oneapi_setvars: str = "/opt/intel/oneapi/setvars.sh"
+    oneapi_device_selector: str = "level_zero:gpu"  # pin to the Arc via Level-Zero
+    enable_sysman: bool = True              # ZES_ENABLE_SYSMAN=1 for telemetry
+
+    # --- Behaviour ------------------------------------------------------
+    log_level: str = "INFO"
+    hf_token: str = ""                      # optional, for gated repos
+
+    def ensure_dirs(self) -> None:
+        for p in (self.models_dir, self.cache_dir, self.run_dir):
+            p.mkdir(parents=True, exist_ok=True)
+
+
+_settings: Settings | None = None
+
+
+def get_settings() -> Settings:
+    """Process-wide settings singleton (hot-reload replaces it via reload())."""
+    global _settings
+    if _settings is None:
+        _settings = Settings()
+        _settings.ensure_dirs()
+    return _settings
+
+
+def reload() -> Settings:
+    """Force a fresh read (settings hotload)."""
+    global _settings
+    _settings = None
+    return get_settings()

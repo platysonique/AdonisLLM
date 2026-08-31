@@ -1,0 +1,134 @@
+"""OpenAI-compatible request/response schemas (superset).
+
+snake_case wire fields exactly as OpenAI/llama.cpp spell them, plus the full
+llama.cpp sampler surface as first-class optional fields (min_p, dry_*, xtc_*,
+mirostat, samplers, grammar, json_schema) — the knobs LM Studio/Ollama hide.
+Namespaced extensions use the `x_adonis_` prefix so no OpenAI client breaks.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from ..engines.base import (
+    ChatMessage,
+    GenerationRequest,
+    SamplingParams,
+    Workload,
+)
+
+
+class ChatCompletionRequest(BaseModel):
+    model: str
+    messages: list[dict[str, Any]]
+    # --- standard OpenAI sampling ---
+    temperature: float = 0.8
+    top_p: float = 0.95
+    n: int = 1
+    stream: bool = False
+    stream_options: dict[str, Any] | None = None
+    stop: str | list[str] | None = None
+    max_tokens: int | None = None
+    max_completion_tokens: int | None = None
+    presence_penalty: float = 0.0
+    frequency_penalty: float = 0.0
+    logit_bias: dict[str, float] | None = None
+    logprobs: bool = False
+    top_logprobs: int | None = None
+    seed: int = -1
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any = None
+    parallel_tool_calls: bool = True
+    response_format: dict[str, Any] | None = None
+    user: str | None = None
+    # --- extended llama.cpp sampler surface (the differentiators) ---
+    top_k: int = 40
+    min_p: float = 0.05
+    typical_p: float = 1.0
+    top_n_sigma: float = -1.0
+    dynatemp_range: float = 0.0
+    dynatemp_exponent: float = 1.0
+    repeat_penalty: float = 1.0
+    repeat_last_n: int = 64
+    penalize_newline: bool = False
+    dry_multiplier: float = 0.0
+    dry_base: float = 1.75
+    dry_allowed_length: int = 2
+    dry_penalty_last_n: int = -1
+    xtc_probability: float = 0.0
+    xtc_threshold: float = 0.1
+    mirostat: int = 0
+    mirostat_tau: float = 5.0
+    mirostat_eta: float = 0.1
+    grammar: str | None = None
+    json_schema: dict[str, Any] | None = None
+    samplers: list[str] | None = None
+    # --- AdonisLLM native ---
+    x_adonis_workload: Literal["latency", "throughput", "balanced"] = "latency"
+    x_adonis_speculative: bool = False
+
+    def to_generation_request(self) -> GenerationRequest:
+        stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []
+        lb = {int(k): v for k, v in (self.logit_bias or {}).items()}
+        sp = SamplingParams(
+            max_tokens=self.max_completion_tokens or self.max_tokens,
+            temperature=self.temperature,
+            dynatemp_range=self.dynatemp_range,
+            dynatemp_exponent=self.dynatemp_exponent,
+            top_k=self.top_k, top_p=self.top_p, min_p=self.min_p,
+            top_n_sigma=self.top_n_sigma, typical_p=self.typical_p,
+            repeat_penalty=self.repeat_penalty, repeat_last_n=self.repeat_last_n,
+            presence_penalty=self.presence_penalty,
+            frequency_penalty=self.frequency_penalty,
+            penalize_newline=self.penalize_newline,
+            dry_multiplier=self.dry_multiplier, dry_base=self.dry_base,
+            dry_allowed_length=self.dry_allowed_length,
+            dry_penalty_last_n=self.dry_penalty_last_n,
+            xtc_probability=self.xtc_probability, xtc_threshold=self.xtc_threshold,
+            mirostat=self.mirostat, mirostat_tau=self.mirostat_tau,
+            mirostat_eta=self.mirostat_eta, seed=self.seed, stop=stop,
+            logit_bias=lb, samplers=self.samplers or [],
+        )
+        msgs = [
+            ChatMessage(
+                role=m.get("role", "user"), content=m.get("content", ""),
+                name=m.get("name"), tool_call_id=m.get("tool_call_id"),
+                tool_calls=m.get("tool_calls"),
+            )
+            for m in self.messages
+        ]
+        return GenerationRequest(
+            model=self.model, messages=msgs, sampling=sp,
+            tools=self.tools, tool_choice=self.tool_choice,
+            grammar=self.grammar, json_schema=self.json_schema,
+            response_format=self.response_format,
+            logprobs=self.logprobs, top_logprobs=self.top_logprobs,
+            stream=self.stream, speculative=self.x_adonis_speculative,
+            workload=Workload(self.x_adonis_workload),
+        )
+
+
+class EmbeddingsRequest(BaseModel):
+    model: str
+    input: str | list[str]
+    encoding_format: Literal["float", "base64"] = "float"
+    dimensions: int | None = None
+    user: str | None = None
+
+
+class DownloadRequest(BaseModel):
+    repo_id: str
+    filename: str | None = None
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def model_card(model_id: str, extra: dict | None = None) -> dict:
+    card = {"id": model_id, "object": "model", "created": now(), "owned_by": "adonisllm"}
+    if extra:
+        card.update(extra)
+    return card

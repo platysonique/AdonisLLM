@@ -1,0 +1,263 @@
+"""llama.cpp SYCL engine — manages a `llama-server` child tuned for Intel Arc and
+proxies inference to its OpenAI-compatible endpoint.
+
+This is AdonisLLM's default engine on Alchemist/Battlemage. It launches
+`llama-server` with the Arc-validated flags (`-sm none -fa auto -ub 512`,
+`ZES_ENABLE_SYSMAN=1`, `ONEAPI_DEVICE_SELECTOR=level_zero:0`) and forwards our
+full sampling surface through llama.cpp's rich `/completion` + OpenAI shims.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+
+from ..config import ROOT, get_settings
+from ..models.hardware import detect as detect_hw
+from .base import (
+    Engine,
+    EngineCapabilities,
+    EngineError,
+    GenerationRequest,
+    GenerationResult,
+    StreamDelta,
+    TokenUsage,
+)
+
+_DEFAULT_BIN = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
+_INTERNAL_PORT = 11510  # child llama-server; AdonisLLM front is 11500
+
+
+def _find_binary() -> str | None:
+    s = get_settings()
+    for cand in (s.llama_server_bin, str(_DEFAULT_BIN), shutil.which("llama-server")):
+        if cand and Path(cand).exists():
+            return str(cand)
+    return None
+
+
+class LlamaCppSyclEngine(Engine):
+    name = "llamacpp_sycl"
+
+    def __init__(self) -> None:
+        self._proc: asyncio.subprocess.Process | None = None
+        self._model: str | None = None
+        self._port = _INTERNAL_PORT
+        self._base = f"http://127.0.0.1:{self._port}"
+
+    def capabilities(self) -> EngineCapabilities:
+        return EngineCapabilities(
+            chat=True, completion=True, stream=True, embeddings=True,
+            tools=True, vision_input=True, tokenize=True, logprobs=True,
+            grammar=True, json_schema=True, speculative=True,
+            continuous_batching=True, lora=True, kv_cache_quant=True,
+            flash_attention=True,
+        )
+
+    def is_available(self) -> bool:
+        return _find_binary() is not None
+
+    @property
+    def loaded_model(self) -> str | None:
+        return self._model
+
+    # --- lifecycle ------------------------------------------------------
+    def _arc_env(self) -> dict[str, str]:
+        s = get_settings()
+        env = os.environ.copy()
+        if s.enable_sysman:
+            env["ZES_ENABLE_SYSMAN"] = "1"
+        env["ONEAPI_DEVICE_SELECTOR"] = s.oneapi_device_selector
+        return env
+
+    def _launch_flags(self, model_path: str, **opts) -> list[str]:
+        s = get_settings()
+        hw = detect_hw()
+        prof = hw.dispatch_profile()
+        ub = str(opts.get("ubatch", max(512, prof.recommend_min_ubatch)))
+        ctx = str(opts.get("ctx", s.default_ctx))
+        ngl = str(opts.get("gpu_layers", s.default_gpu_layers))
+        flags = [
+            "-m", model_path,
+            "--host", "127.0.0.1", "--port", str(self._port),
+            "-ngl", ngl,
+            "-sm", "none",              # single Arc GPU — key flag
+            "-mg", "0",
+            "-fa", "auto",              # oneDNN XMX flash-attn
+            "-b", "2048", "-ub", ub,
+            "-ctk", opts.get("cache_type_k", "q8_0"),
+            "-ctv", opts.get("cache_type_v", "q8_0"),
+            "-c", ctx,
+            "--jinja",                  # correct chat templates / tool calling
+            "-np", str(opts.get("parallel", 1)),
+        ]
+        if opts.get("continuous_batching", True):
+            flags.append("-cb")
+        # vision projector if present alongside the model
+        mmproj = next(Path(model_path).parent.glob("mmproj*.gguf"), None)
+        if mmproj:
+            flags += ["--mmproj", str(mmproj)]
+        # speculative / MTP draft model
+        if opts.get("draft_model"):
+            flags += ["-md", opts["draft_model"], "--draft-max", str(opts.get("draft_max", 2))]
+        return flags
+
+    async def load(self, model_ref: str, **opts) -> None:
+        binary = _find_binary()
+        if not binary:
+            raise EngineError(
+                "llama-server binary not found. Build it: scripts/build_llama_sycl.sh"
+            )
+        if self._proc and self._model == model_ref:
+            return
+        await self.unload()
+        flags = self._launch_flags(model_ref, **opts)
+        self._proc = await asyncio.create_subprocess_exec(
+            binary, *flags, env=self._arc_env(),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await self._wait_healthy()
+        self._model = model_ref
+
+    async def _wait_healthy(self, timeout: float = 180.0) -> None:
+        async with httpx.AsyncClient() as client:
+            for _ in range(int(timeout * 2)):
+                if self._proc and self._proc.returncode is not None:
+                    raise EngineError("llama-server exited during startup")
+                try:
+                    r = await client.get(f"{self._base}/health", timeout=2.0)
+                    if r.status_code == 200:
+                        return
+                except (httpx.HTTPError, OSError):
+                    pass
+                await asyncio.sleep(0.5)
+        raise EngineError("llama-server did not become healthy in time")
+
+    async def unload(self) -> None:
+        if self._proc and self._proc.returncode is None:
+            self._proc.terminate()
+            try:
+                await asyncio.wait_for(self._proc.wait(), timeout=10)
+            except asyncio.TimeoutError:
+                self._proc.kill()
+        self._proc = None
+        self._model = None
+
+    # --- request translation -------------------------------------------
+    def _payload(self, req: GenerationRequest, stream: bool) -> dict:
+        sp = req.sampling
+        body: dict = {
+            "model": self._model or req.model,
+            "messages": [self._msg(m) for m in req.messages],
+            "stream": stream,
+            "temperature": sp.temperature,
+            "top_p": sp.top_p,
+            "top_k": sp.top_k,
+            "min_p": sp.min_p,
+            "typical_p": sp.typical_p,
+            "repeat_penalty": sp.repeat_penalty,
+            "repeat_last_n": sp.repeat_last_n,
+            "presence_penalty": sp.presence_penalty,
+            "frequency_penalty": sp.frequency_penalty,
+            "dry_multiplier": sp.dry_multiplier,
+            "dry_base": sp.dry_base,
+            "dry_allowed_length": sp.dry_allowed_length,
+            "xtc_probability": sp.xtc_probability,
+            "xtc_threshold": sp.xtc_threshold,
+            "mirostat": sp.mirostat,
+            "mirostat_tau": sp.mirostat_tau,
+            "mirostat_eta": sp.mirostat_eta,
+            "seed": sp.seed,
+        }
+        if sp.max_tokens is not None:
+            body["max_tokens"] = sp.max_tokens
+        if sp.stop:
+            body["stop"] = sp.stop
+        if sp.samplers:
+            body["samplers"] = sp.samplers
+        if sp.logit_bias:
+            body["logit_bias"] = sp.logit_bias
+        if req.tools:
+            body["tools"] = req.tools
+            if req.tool_choice is not None:
+                body["tool_choice"] = req.tool_choice
+        if req.grammar:
+            body["grammar"] = req.grammar
+        if req.json_schema:
+            body["json_schema"] = req.json_schema
+        elif req.response_format:
+            body["response_format"] = req.response_format
+        return body
+
+    @staticmethod
+    def _msg(m) -> dict:
+        d: dict = {"role": m.role, "content": m.content}
+        if m.name:
+            d["name"] = m.name
+        if m.tool_call_id:
+            d["tool_call_id"] = m.tool_call_id
+        if m.tool_calls:
+            d["tool_calls"] = m.tool_calls
+        return d
+
+    # --- inference ------------------------------------------------------
+    async def generate(self, req: GenerationRequest) -> GenerationResult:
+        self.ensure_supports(req)
+        async with httpx.AsyncClient(timeout=None) as client:
+            r = await client.post(
+                f"{self._base}/v1/chat/completions", json=self._payload(req, False)
+            )
+            r.raise_for_status()
+            data = r.json()
+        choice = data["choices"][0]
+        msg = choice.get("message", {})
+        usage = data.get("usage", {})
+        return GenerationResult(
+            text=msg.get("content") or "",
+            finish_reason=choice.get("finish_reason", "stop"),
+            tool_calls=msg.get("tool_calls", []) or [],
+            usage=TokenUsage(
+                prompt_tokens=usage.get("prompt_tokens", 0),
+                completion_tokens=usage.get("completion_tokens", 0),
+            ),
+        )
+
+    async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
+        self.ensure_supports(req)
+        import json as _json
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with client.stream(
+                "POST", f"{self._base}/v1/chat/completions",
+                json=self._payload(req, True),
+            ) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    chunk = line[5:].strip()
+                    if chunk == "[DONE]":
+                        break
+                    try:
+                        obj = _json.loads(chunk)
+                    except ValueError:
+                        continue
+                    ch = (obj.get("choices") or [{}])[0]
+                    delta = ch.get("delta", {})
+                    if delta.get("content"):
+                        yield StreamDelta(text=delta["content"], channel="content")
+                    if delta.get("tool_calls"):
+                        yield StreamDelta(tool_call=delta["tool_calls"][0], channel="tool")
+                    if ch.get("finish_reason"):
+                        yield StreamDelta(finish_reason=ch["finish_reason"])
+
+    async def embed(self, texts: list[str], model_ref: str | None = None) -> list[list[float]]:
+        async with httpx.AsyncClient(timeout=None) as client:
+            r = await client.post(
+                f"{self._base}/v1/embeddings", json={"input": texts, "model": self._model}
+            )
+            r.raise_for_status()
+            return [d["embedding"] for d in r.json()["data"]]
