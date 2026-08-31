@@ -37,7 +37,7 @@ _EXTRA_MODEL_PATHS = [
     "~/Downloads",
 ]
 
-_ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan")
+_ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera")
 
 
 class LoadRequest(BaseModel):

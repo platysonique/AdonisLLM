@@ -174,7 +174,8 @@ async function pick(id){MODEL=id;refreshModels();
     <div class="row" style="margin-top:8px">
       <select id="engsel"><option value="auto">engine: auto</option>
         <option value="llamacpp_sycl">llamacpp_sycl</option>
-        <option value="llamacpp_vulkan">llamacpp_vulkan</option></select>
+        <option value="llamacpp_vulkan">llamacpp_vulkan</option>
+        <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option></select>
       <button onclick="loadModel()">${m.loaded_on?"Reload":"Load"}</button>
       ${m.loaded_on?`<button class="danger" onclick="unloadModel('${esc(m.loaded_on)}')">Unload</button>`:""}
       <span id="loadstate" class="tag"></span></div>`;
