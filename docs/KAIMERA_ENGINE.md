@@ -1,8 +1,8 @@
-# CHIMERA LANE — cross-backend prefill/decode disaggregation on ONE Arc GPU
+# KAIMERA ENGINE — cross-backend prefill/decode disaggregation on ONE Arc GPU
 
 **The operator's Venn diagram, made an engine.** Measured on this A770 (Qwen3-4B
 Q8, warm): SYCL prefill 101 t/s / decode 26 t/s · Vulkan prefill 94 / decode 38.
-Each backend is great at one half. Chimera = one logical engine that runs
+Each backend is great at one half. Kaimera = one logical engine that runs
 **prefill on SYCL (XMX/oneDNN)** and **decode on Vulkan (leaner dispatch on
 Alchemist/ANV)**, same model, same card.
 
@@ -21,7 +21,7 @@ Alchemist/ANV)**, same model, same card.
    build tree (KV layouts identical): SYCL child prefills, `POST /slots/0?action=save`
    → Vulkan child `action=restore` → decodes. KV travels through a tmpfs file.
    Cost: one host round-trip (~tens of MB, ~10-50ms). Router exposes it as
-   engine `chimera`.
+   engine `kaimera`.
 2. **v1 — RAM handoff:** shared-memory slot files (already tmpfs) + pipelining:
    while Vulkan decodes request N, SYCL prefills N+1 — the card's XMX and
    dispatch paths overlap; single-GPU "both halves busy."
@@ -35,5 +35,5 @@ Alchemist/ANV)**, same model, same card.
   model (prefill gap grows with prompt length; tiny prompts hid it).
 - [ ] Verify slot save/restore compatibility across backends (same ctk/ctv!).
 - [ ] Disaggregation-payoff math per arXiv:2608.03741: handoff cost < prefill
-  gain × prompt length. Chimera should auto-engage only past the breakeven
+  gain × prompt length. Kaimera should auto-engage only past the breakeven
   prompt size — router decides per request.
