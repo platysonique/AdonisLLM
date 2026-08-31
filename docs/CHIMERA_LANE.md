@@ -1,0 +1,39 @@
+# CHIMERA LANE — cross-backend prefill/decode disaggregation on ONE Arc GPU
+
+**The operator's Venn diagram, made an engine.** Measured on this A770 (Qwen3-4B
+Q8, warm): SYCL prefill 101 t/s / decode 26 t/s · Vulkan prefill 94 / decode 38.
+Each backend is great at one half. Chimera = one logical engine that runs
+**prefill on SYCL (XMX/oneDNN)** and **decode on Vulkan (leaner dispatch on
+Alchemist/ANV)**, same model, same card.
+
+## Where this sits in the literature (paper MCPs, 2026-08-31)
+- **Nexus** (arXiv:2507.06608) — intra-GPU prefill/decode disaggregation, but
+  within ONE runtime. Closest prior art.
+- **SPAD** (arXiv:2510.08544) — shows prefill/decode want *different hardware*;
+  proposes new silicon.
+- **Disaggregation payoff simulation** (arXiv:2608.03741) — when the split wins.
+- **White space (ours):** disaggregating across *APIs/backends* on one GPU —
+  treating one card's two software personalities as SPAD's two chips. No prior
+  art found for cross-runtime KV handoff on a single consumer GPU.
+
+## The engineering ladder (head start → invention)
+1. **v0 — slot handoff (no invention):** two llama-server children of the SAME
+   build tree (KV layouts identical): SYCL child prefills, `POST /slots/0?action=save`
+   → Vulkan child `action=restore` → decodes. KV travels through a tmpfs file.
+   Cost: one host round-trip (~tens of MB, ~10-50ms). Router exposes it as
+   engine `chimera`.
+2. **v1 — RAM handoff:** shared-memory slot files (already tmpfs) + pipelining:
+   while Vulkan decodes request N, SYCL prefills N+1 — the card's XMX and
+   dispatch paths overlap; single-GPU "both halves busy."
+3. **v2 — the science:** zero-copy KV via dma-buf: Level-Zero exports the KV
+   buffer, Vulkan imports (`VK_EXT_external_memory_dma_buf`). Same VRAM, no
+   round trip. This is publishable/patentable territory — cross-API tensor
+   sharing for LLM inference on consumer GPUs.
+
+## Honest gates before building
+- [ ] Real benchmark: `llama-bench` pp512/tg128 both backends, 4B AND a big
+  model (prefill gap grows with prompt length; tiny prompts hid it).
+- [ ] Verify slot save/restore compatibility across backends (same ctk/ctv!).
+- [ ] Disaggregation-payoff math per arXiv:2608.03741: handoff cost < prefill
+  gain × prompt length. Chimera should auto-engage only past the breakeven
+  prompt size — router decides per request.

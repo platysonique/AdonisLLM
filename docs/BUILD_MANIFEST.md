@@ -69,3 +69,11 @@ verified in the running server), then checked off. Newest status at top.
 - earlier-project brain reuse-map (provider abstraction, template translator, streaming, memory)
 - Reference-app + OpenAI endpoint/parameter spec (LM Studio / Ollama / AnythingLLM / llama-server)
 - Intel Arc optimization playbook (SYCL/Vulkan/OpenVINO/IPEX build + dispatch mitigation)
+
+## Phase 6 — CHIMERA LANE (new science: cross-backend disaggregation)
+- [ ] llama-bench pp512/tg128 both backends, small+large model (size the real win)
+- [ ] v0: SYCL-prefill -> slot save/restore -> Vulkan-decode, tmpfs handoff
+- [ ] router: chimera engine, auto-engage past breakeven prompt length
+- [ ] v1: pipelined prefill/decode overlap (both halves of the card busy)
+- [ ] v2: zero-copy KV via dma-buf (L0 export -> VK_EXT_external_memory_dma_buf)
+- [ ] paper-worthy writeup: cross-API KV sharing on consumer GPUs (see docs/CHIMERA_LANE.md)
