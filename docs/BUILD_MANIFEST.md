@@ -31,6 +31,17 @@ verified in the running server), then checked off. Newest status at top.
       mirostat/DRY/XTC/grammar/JSON-schema/seed/stop/spec-decode-MTP)
 - [x] VERIFY: Qwen3-4B Q8_0 on Vulkan0 — decode 38.1 t/s, prefill 94 t/s warm; silicon evidence via xpu-smi
 
+## SYCL engine status (2026-08-31)
+- [x] ROOT CAUSE 1 (compile wall) FIXED: shell-sourced oneAPI setvars exports CPATH
+      (umf/dev-utilities/ccl) breaking icpx include_next for <cfenv>. Proven by
+      controlled experiment; fix = unset CPATH in build script. Binary builds,
+      enumerates SYCL0: Arc A770 16288MiB.
+- [!] RUNTIME ISSUE 2 (open): the icpx-built llama-server segfaults after
+      threadpool init during model load — EVEN CPU-only (-ngl 0), so not GPU init.
+      Vulkan build of same source is stable. Lead suspect: oneAPI 2026.1 toolchain
+      (upstream validates against 2025.x). NEXT: gdb backtrace; try llama.cpp
+      release tag; consider oneAPI 2025.x pin. No blind patching.
+
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
 - [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)
