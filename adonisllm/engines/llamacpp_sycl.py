@@ -73,6 +73,11 @@ class LlamaCppSyclEngine(Engine):
         if s.enable_sysman:
             env["ZES_ENABLE_SYSMAN"] = "1"
         env["ONEAPI_DEVICE_SELECTOR"] = s.oneapi_device_selector
+        # Known llama.cpp SYCL issue #20368: the persistent JIT cache
+        # (SYCL_CACHE_PERSISTENT=1, set globally on some boxes) segfaults
+        # model load when an entry corrupts. Upstream: persistent cache is
+        # not recommended. Force it off for our children.
+        env["SYCL_CACHE_PERSISTENT"] = "0"
         return env
 
     def _launch_flags(self, model_path: str, **opts) -> list[str]:
