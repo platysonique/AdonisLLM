@@ -52,6 +52,8 @@ git -C "$VENDOR" checkout FETCH_HEAD
 
 # --- configure + build --------------------------------------------------
 cmake -B "$VENDOR/build" -S "$VENDOR" \
+  -DCMAKE_CXX_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12" \
+  -DCMAKE_C_FLAGS="--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/12" \
   -DGGML_SYCL=ON -DGGML_SYCL_F16=ON \
   -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
   -DCMAKE_BUILD_TYPE=Release \

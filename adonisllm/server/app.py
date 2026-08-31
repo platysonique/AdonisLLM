@@ -18,9 +18,11 @@ import json
 import time
 import uuid
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
@@ -61,6 +63,13 @@ def create_app() -> FastAPI:
     async def _warm():
         # Warm the model-scan cache so the first /v1/models is instant.
         await _scan()
+
+    # --- UI -------------------------------------------------------------
+    _ui_index = Path(__file__).resolve().parent.parent / "ui" / "static" / "index.html"
+
+    @app.get("/ui")
+    async def ui():
+        return FileResponse(_ui_index, media_type="text/html")
 
     # --- liveness -------------------------------------------------------
     @app.get("/health")

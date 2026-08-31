@@ -10,10 +10,12 @@ from ..config import get_settings
 from ..models.registry import ModelInfo
 from .base import Engine, Workload
 from .llamacpp_sycl import LlamaCppSyclEngine
+from .llamacpp_vulkan import LlamaCppVulkanEngine
 
 # name -> factory. New engines register here as they're implemented.
 _ENGINE_FACTORIES: dict[str, type[Engine]] = {
     "llamacpp_sycl": LlamaCppSyclEngine,
+    "llamacpp_vulkan": LlamaCppVulkanEngine,
 }
 
 # Live singletons (one instance per engine kind; each manages its own child).

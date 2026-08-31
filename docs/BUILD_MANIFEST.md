@@ -12,25 +12,24 @@ verified in the running server), then checked off. Newest status at top.
 - [x] Project scaffold, git init, proprietary LICENSE (© Adonis Carcamo)
 - [x] Architecture doc + thesis (Arc-aware multi-engine router)
 - [x] pyproject (uv/hatchling), .gitignore, port map (:11500)
-- [~] `hardware.py` — Arc/oneAPI/VRAM/dispatch detection
-- [ ] `config.py` — settings + hot-reload
-- [ ] Bootable FastAPI server shell (`adonisllm serve`) with `/health`, `/v1/models`
+- [x] `hardware.py` — Arc/oneAPI/VRAM/dispatch detection (regex-free, /sys+xpu-smi typed)
+- [x] `config.py` — settings (hot-reload wiring later)
+- [x] Bootable FastAPI server on :11500 — verified live
 
 ## Phase 1 — Model manager (download any model)
-- [ ] `downloader.py` — HF Hub pull into `models/`, streaming progress, resume
-- [ ] `registry.py` — scan local models, arch-detect (GGUF metadata / config.json),
-      quant-vs-VRAM sizing for A770 16GB, engine recommendation
-- [ ] Admin API: `POST /admin/models/download`, `GET /admin/models`, delete, load/unload
-- [ ] UI: model browser + downloader (search HF, pick quant, pull with progress bar)
+- [x] `downloader.py` — HF Hub search + pull into `models/`
+- [x] `registry.py` — regex-free typed GGUF metadata (arch/file_type/ctx); found 19 local models, 8 qwen
+- [x] Admin API: search/download/downloads/models/hardware/engines
+- [x] UI at /ui: HF search+download, model browser, playground, full knob panel
 
 ## Phase 2 — First engine (Qwen on Arc, end to end)
-- [ ] `engines/base.py` — Engine ABC (load/unload/generate/stream/embed/tokenize)
-- [ ] `engines/llamacpp_sycl.py` — drive llama-server (SYCL) as managed subprocess
-- [ ] `engines/router.py` — pick engine by (arch, quant, VRAM, workload)
-- [ ] `/v1/chat/completions` (+ SSE stream) wired to Qwen3.x on the A770
+- [x] `engines/base.py` — Engine ABC + capabilities contract + full SamplingParams
+- [x] `engines/llamacpp_sycl.py` + `llamacpp_vulkan.py` — managed llama-server children (child logs to run/)
+- [x] `engines/router.py` — availability+workload routing (SYCL→Vulkan fallback verified)
+- [x] `/v1/chat/completions` + SSE — FIRST TOKENS on A770 verified (Qwen3-4B, 38 tok/s decode, GPU at 41W/850MHz = dispatch wall live)
 - [ ] Full sampling param surface passthrough (temp/top_p/top_k/min_p/penalties/
       mirostat/DRY/XTC/grammar/JSON-schema/seed/stop/spec-decode-MTP)
-- [ ] VERIFY: download a Qwen GGUF → load → stream a completion on GPU, measure tok/s
+- [x] VERIFY: Qwen3-4B Q8_0 on Vulkan0 — decode 38.1 t/s, prefill 94 t/s warm; silicon evidence via xpu-smi
 
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`

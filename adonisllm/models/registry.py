@@ -1,13 +1,13 @@
-"""Model registry — discover local models, detect architecture/family, size them.
+"""Model registry — discover local models via their OWN typed metadata.
 
-Scans the models/ repo dir (and any extra configured paths) for GGUF files,
-derives a stable model id, detects the family (for chat-template selection) and
-estimates VRAM fit. Listing uses fast filename heuristics; the (bounded, safe)
-GGUF metadata reader is used on demand, not on the hot path.
+LAW: no regex, no keyword patterns. A model's family and quant come from the
+GGUF file's own typed fields (`general.architecture`, `general.file_type`) —
+the format's declared vocabulary, not filename guessing. Files whose metadata
+can't be read are listed with family/quant unknown (fail-closed, never a
+plausible guess).
 """
 from __future__ import annotations
 
-import re
 import struct
 import time
 from dataclasses import dataclass, asdict
@@ -16,19 +16,19 @@ from pathlib import Path
 from ..config import get_settings
 from .hardware import detect as detect_hw
 
-_FAMILY_PATTERNS = [
-    ("qwen", re.compile(r"qwen", re.I)),
-    ("llama", re.compile(r"llama|dolphin", re.I)),
-    ("deepseek", re.compile(r"deepseek", re.I)),
-    ("mistral", re.compile(r"mistral|mixtral", re.I)),
-    ("gemma", re.compile(r"gemma", re.I)),
-    ("phi", re.compile(r"phi-?\d", re.I)),
-]
-_QUANT_RE = re.compile(r"(IQ?\d[_A-Z0-9]*K?_?[A-Z0-9]*|Q\d[_A-Z0-9]*|BF16|F16|F32)", re.I)
-
 _MAX_GGUFS = 500              # safety cap on a single scan
 _MAX_STR = 4 * 1024 * 1024   # never read a GGUF string longer than 4MB
 _SCAN_TTL = 10.0             # seconds; cache scan results between requests
+
+# GGUF general.file_type — typed enum from the llama.cpp format spec.
+_FILE_TYPE = {
+    0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1",
+    10: "Q2_K", 11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L", 14: "Q4_K_S",
+    15: "Q4_K_M", 16: "Q5_K_S", 17: "Q5_K_M", 18: "Q6_K", 19: "IQ2_XXS",
+    20: "IQ2_XS", 21: "Q2_K_S", 22: "IQ3_XS", 23: "IQ3_XXS", 24: "IQ1_S",
+    25: "IQ4_NL", 26: "IQ3_S", 27: "IQ3_M", 28: "IQ2_S", 29: "IQ2_M",
+    30: "IQ4_XS", 31: "IQ1_M", 32: "BF16",
+}
 
 
 @dataclass
@@ -36,9 +36,9 @@ class ModelInfo:
     id: str
     path: str
     format: str
-    family: str = "unknown"
-    architecture: str = ""
-    quant: str = ""
+    family: str = "unknown"        # GGUF general.architecture, digits stripped
+    architecture: str = ""         # GGUF general.architecture verbatim
+    quant: str = ""                # GGUF general.file_type (typed enum)
     size_bytes: int = 0
     context_length: int | None = None
     has_mmproj: bool = False
@@ -47,18 +47,6 @@ class ModelInfo:
 
     def to_dict(self) -> dict:
         return asdict(self)
-
-
-def _family_from_name(name: str) -> str:
-    for fam, rx in _FAMILY_PATTERNS:
-        if rx.search(name):
-            return fam
-    return "unknown"
-
-
-def _quant_from_name(name: str) -> str:
-    m = _QUANT_RE.search(name)
-    return m.group(1).upper() if m else ""
 
 
 # GGUF value type ids
@@ -72,11 +60,8 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
     """Bounded, safe GGUF metadata reader.
 
     Fully consumes every KV (including arrays) so offsets stay aligned, and
-    refuses absurd string lengths (corrupt/misread → bail instead of hang).
-    Returns {} on any problem.
+    refuses absurd string lengths. Returns {} on any problem — fail-closed.
     """
-    want = {"general.architecture", "general.name"}
-    ctx_rx = re.compile(r"\.context_length$")
     out: dict = {}
     try:
         with open(path, "rb") as f:
@@ -94,8 +79,8 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                     raise ValueError("gguf string too long")
                 return f.read(n).decode("utf-8", "replace")
 
-            def skip_val(vtype: int) -> object | None:
-                """Consume one value; return it for scalars/strings, None for arrays."""
+            def read_val(vtype: int) -> object | None:
+                """Consume one value; return scalars/strings, None for arrays."""
                 if vtype in _FIXED:
                     return struct.unpack(_FIXED[vtype], f.read(_FIXED_SIZE[vtype]))[0]
                 if vtype == _T_STR:
@@ -107,52 +92,76 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                         f.seek(_FIXED_SIZE[elem_t] * n, 1)
                     else:
                         for _ in range(n):
-                            skip_val(elem_t)
+                            read_val(elem_t)
                     return None
                 raise ValueError(f"unknown gguf vtype {vtype}")
 
             for _ in range(min(kv_count, max_kv)):
                 key = rd_str()
                 vtype = struct.unpack("<I", f.read(4))[0]
-                val = skip_val(vtype)
-                if val is not None and (key in want or ctx_rx.search(key)):
+                val = read_val(vtype)
+                if val is None:
+                    continue
+                # Keep the small set of typed fields we key decisions on.
+                if key in ("general.architecture", "general.name",
+                           "general.file_type") or key.endswith(".context_length"):
                     out[key] = val
     except (OSError, struct.error, ValueError, UnicodeDecodeError):
         return {}
     return out
 
 
+def _family_of(arch: str) -> str:
+    """Family = the architecture id with trailing version digits stripped.
+
+    'qwen3' -> 'qwen', 'gemma3' -> 'gemma', 'llama' -> 'llama'. Pure string
+    method on the file's own typed field; no pattern table.
+    """
+    return arch.rstrip("0123456789.") or arch
+
+
+def _info_for(p: Path, root: Path, usable_vram_mb: int | None) -> ModelInfo | None:
+    try:
+        size = p.stat().st_size
+    except OSError:
+        return None
+    meta = read_gguf_metadata(p)
+    arch = str(meta.get("general.architecture", "") or "")
+    ft = meta.get("general.file_type")
+    quant = _FILE_TYPE.get(ft, "") if isinstance(ft, int) else ""
+    ctx = next((int(v) for k, v in meta.items()
+                if k.endswith(".context_length") and isinstance(v, int)), None)
+    has_mmproj = any(
+        q.name.lower().startswith("mmproj") for q in p.parent.glob("*.gguf")
+    )
+    fits = None
+    if usable_vram_mb:
+        fits = (size / (1024 * 1024)) < (usable_vram_mb - 1200)
+    return ModelInfo(
+        id=f"{p.parent.name}/{p.stem}" if p.parent != root else p.stem,
+        path=str(p), format="gguf",
+        family=_family_of(arch) if arch else "unknown",
+        architecture=arch, quant=quant, size_bytes=size, context_length=ctx,
+        has_mmproj=has_mmproj, fits_vram=fits,
+        recommended_engine="llamacpp_sycl",
+    )
+
+
 def _scan_dir(root: Path, usable_vram_mb: int | None) -> list[ModelInfo]:
-    """Fast, filename-based listing (no per-file metadata reads)."""
     models: list[ModelInfo] = []
     if not root.exists():
         return models
     count = 0
     try:
         for p in root.rglob("*.gguf"):
-            if "mmproj" in p.name.lower():
+            if p.name.lower().startswith("mmproj"):
                 continue
             count += 1
             if count > _MAX_GGUFS:
                 break
-            try:
-                size = p.stat().st_size
-            except OSError:
-                continue
-            name = p.stem
-            has_mmproj = any(
-                q.name.lower().startswith("mmproj") for q in p.parent.glob("*.gguf")
-            )
-            fits = None
-            if usable_vram_mb:
-                fits = (size / (1024 * 1024)) < (usable_vram_mb - 1200)
-            models.append(ModelInfo(
-                id=f"{p.parent.name}/{name}" if p.parent != root else name,
-                path=str(p), format="gguf",
-                family=_family_from_name(name), quant=_quant_from_name(name),
-                size_bytes=size, has_mmproj=has_mmproj, fits_vram=fits,
-                recommended_engine="llamacpp_sycl",
-            ))
+            m = _info_for(p, root, usable_vram_mb)
+            if m:
+                models.append(m)
     except OSError:
         pass
     return models
@@ -181,17 +190,6 @@ def scan(extra_paths: list[str] | None = None) -> list[ModelInfo]:
     result = sorted(seen.values(), key=lambda m: m.id.lower())
     _CACHE = (now, key, result)
     return result
-
-
-def enrich(m: ModelInfo) -> ModelInfo:
-    """Read GGUF metadata for one model (arch, real context length) on demand."""
-    meta = read_gguf_metadata(Path(m.path))
-    if meta.get("general.architecture"):
-        m.architecture = str(meta["general.architecture"])
-    ctx = next((int(v) for k, v in meta.items() if k.endswith("context_length")), None)
-    if ctx:
-        m.context_length = ctx
-    return m
 
 
 def get(model_id: str, extra_paths: list[str] | None = None) -> ModelInfo | None:

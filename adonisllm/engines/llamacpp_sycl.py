@@ -28,26 +28,27 @@ from .base import (
     TokenUsage,
 )
 
-_DEFAULT_BIN = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
 _INTERNAL_PORT = 11510  # child llama-server; AdonisLLM front is 11500
-
-
-def _find_binary() -> str | None:
-    s = get_settings()
-    for cand in (s.llama_server_bin, str(_DEFAULT_BIN), shutil.which("llama-server")):
-        if cand and Path(cand).exists():
-            return str(cand)
-    return None
 
 
 class LlamaCppSyclEngine(Engine):
     name = "llamacpp_sycl"
+    default_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
+    child_port = _INTERNAL_PORT
 
     def __init__(self) -> None:
         self._proc: asyncio.subprocess.Process | None = None
         self._model: str | None = None
-        self._port = _INTERNAL_PORT
+        self._port = self.child_port
         self._base = f"http://127.0.0.1:{self._port}"
+
+    def _find_binary(self) -> str | None:
+        s = get_settings()
+        for cand in (s.llama_server_bin, str(self.default_bin),
+                     shutil.which("llama-server")):
+            if cand and Path(cand).exists():
+                return str(cand)
+        return None
 
     def capabilities(self) -> EngineCapabilities:
         return EngineCapabilities(
@@ -59,7 +60,7 @@ class LlamaCppSyclEngine(Engine):
         )
 
     def is_available(self) -> bool:
-        return _find_binary() is not None
+        return self._find_binary() is not None
 
     @property
     def loaded_model(self) -> str | None:
@@ -107,7 +108,7 @@ class LlamaCppSyclEngine(Engine):
         return flags
 
     async def load(self, model_ref: str, **opts) -> None:
-        binary = _find_binary()
+        binary = self._find_binary()
         if not binary:
             raise EngineError(
                 "llama-server binary not found. Build it: scripts/build_llama_sycl.sh"
@@ -116,10 +117,17 @@ class LlamaCppSyclEngine(Engine):
             return
         await self.unload()
         flags = self._launch_flags(model_ref, **opts)
-        self._proc = await asyncio.create_subprocess_exec(
-            binary, *flags, env=self._arc_env(),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
+        s = get_settings()
+        s.run_dir.mkdir(parents=True, exist_ok=True)
+        self._log_path = s.run_dir / f"{self.name}.log"
+        log_fh = open(self._log_path, "w")   # child log — GPU-use evidence
+        try:
+            self._proc = await asyncio.create_subprocess_exec(
+                binary, *flags, env=self._arc_env(),
+                stdout=log_fh, stderr=asyncio.subprocess.STDOUT,
+            )
+        finally:
+            log_fh.close()                    # child holds its own fd copy
         await self._wait_healthy()
         self._model = model_ref
 
