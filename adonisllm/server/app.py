@@ -101,6 +101,10 @@ def create_app() -> FastAPI:
     async def _scan():
         return await run_in_threadpool(registry.scan, _EXTRA_MODEL_PATHS)
 
+    async def _get_model(model_id: str):
+        # registry.get can trigger a cold scan — keep it off the event loop.
+        return await run_in_threadpool(registry.get, model_id, _EXTRA_MODEL_PATHS)
+
     @app.on_event("startup")
     async def _warm():
         await _scan()
@@ -184,7 +188,7 @@ def create_app() -> FastAPI:
 
     @app.get("/admin/models/card")
     async def model_card_full(id: str):
-        m = registry.get(id, _EXTRA_MODEL_PATHS)
+        m = await _get_model(id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {id!r} not found")
         loaded = _loaded_map()
@@ -198,24 +202,50 @@ def create_app() -> FastAPI:
         if body.engine not in _ENGINE_CHOICES:
             raise HTTPException(status_code=400,
                                 detail=f"engine must be one of {_ENGINE_CHOICES}")
-        m = registry.get(body.model_id, _EXTRA_MODEL_PATHS)
+        m = await _get_model(body.model_id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
-        engine = (select_engine(m) if body.engine == "auto"
-                  else get_engine(body.engine))
-        if not engine.is_available():
-            raise HTTPException(status_code=503,
-                                detail=f"engine {engine.name} is not built/available")
         opts = {k: v for k, v in {
             "ctx": body.ctx, "gpu_layers": body.gpu_layers,
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
             "draft_model": body.draft_model,
         }.items() if v is not None}
-        try:
-            await engine.load(m.path, **opts)
-        except EngineError as e:
-            raise HTTPException(status_code=503, detail=str(e)) from e
-        return {"loaded": m.id, "engine": engine.name, "path": m.path}
+
+        if body.engine != "auto":
+            # Pinned engine: no fallback — the honest error is the answer.
+            engine = get_engine(body.engine)
+            if not engine.is_available():
+                raise HTTPException(status_code=503,
+                                    detail=f"engine {engine.name} is not built/available")
+            try:
+                await engine.load(m.path, **opts)
+            except EngineError as e:
+                raise HTTPException(status_code=503,
+                                    detail=f"{engine.name}: {e}") from e
+            return {"loaded": m.id, "engine": engine.name, "path": m.path}
+
+        # auto: walk the preference chain; an engine whose binary exists can
+        # still fail at runtime (e.g. a broken toolchain build) — fall through
+        # to the next and report every failure.
+        st = get_settings()
+        errors: list[str] = []
+        for name in st.engine_preference:
+            try:
+                engine = get_engine(name)
+            except KeyError:
+                continue
+            if not engine.is_available():
+                continue
+            try:
+                await engine.load(m.path, **opts)
+                return {"loaded": m.id, "engine": engine.name, "path": m.path,
+                        "fallback_errors": errors or None}
+            except EngineError as e:
+                errors.append(f"{name}: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="no engine could load the model — " + ("; ".join(errors) or
+                   "no engines available"))
 
     @app.post("/admin/models/unload")
     async def unload_model(body: UnloadRequest):
@@ -259,7 +289,7 @@ def create_app() -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat_completions(body: ChatCompletionRequest):
         req = body.to_generation_request()
-        minfo = registry.get(req.model, _EXTRA_MODEL_PATHS)
+        minfo = await _get_model(req.model)
         model_path = minfo.path if minfo else req.model
 
         engine = _engine_holding(model_path)
@@ -336,7 +366,7 @@ def create_app() -> FastAPI:
     @app.post("/v1/embeddings")
     async def embeddings(body: EmbeddingsRequest):
         texts = [body.input] if isinstance(body.input, str) else body.input
-        minfo = registry.get(body.model, _EXTRA_MODEL_PATHS)
+        minfo = await _get_model(body.model)
         model_path = minfo.path if minfo else body.model
         engine = _engine_holding(model_path)
         if engine is None:

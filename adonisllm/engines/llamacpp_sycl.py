@@ -113,7 +113,10 @@ class LlamaCppSyclEngine(Engine):
             raise EngineError(
                 "llama-server binary not found. Build it: scripts/build_llama_sycl.sh"
             )
-        if self._proc and self._model == model_ref:
+        # Already serving this model on a live child? Done. (A dead child —
+        # returncode set — must NOT count as loaded.)
+        if (self._proc and self._proc.returncode is None
+                and self._model == model_ref):
             return
         await self.unload()
         flags = self._launch_flags(model_ref, **opts)
@@ -128,7 +131,13 @@ class LlamaCppSyclEngine(Engine):
             )
         finally:
             log_fh.close()                    # child holds its own fd copy
-        await self._wait_healthy()
+        try:
+            await self._wait_healthy()
+        except EngineError as e:
+            self.last_error = str(e)          # remembered; surfaced in /admin/engines
+            await self.unload()
+            raise
+        self.last_error = None
         self._model = model_ref
 
     async def _wait_healthy(self, timeout: float = 180.0) -> None:

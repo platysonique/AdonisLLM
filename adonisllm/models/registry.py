@@ -18,7 +18,11 @@ from .hardware import detect as detect_hw
 
 _MAX_GGUFS = 500              # safety cap on a single scan
 _MAX_STR = 4 * 1024 * 1024   # never read a GGUF string longer than 4MB
-_SCAN_TTL = 10.0             # seconds; cache scan results between requests
+_SCAN_TTL = 60.0             # seconds; cache scan results between requests
+
+# Per-file metadata cache keyed by (mtime, size) — a GGUF header never changes
+# unless the file does, so cold scans stop re-reading every header.
+_META_CACHE: dict[str, tuple[float, int, dict]] = {}
 
 # GGUF general.file_type — typed enum from the llama.cpp format spec.
 _FILE_TYPE = {
@@ -120,20 +124,30 @@ def _family_of(arch: str) -> str:
     return arch.rstrip("0123456789.") or arch
 
 
-def _info_for(p: Path, root: Path, usable_vram_mb: int | None) -> ModelInfo | None:
+def _cached_metadata(p: Path, mtime: float, size: int) -> dict:
+    key = str(p)
+    hit = _META_CACHE.get(key)
+    if hit and hit[0] == mtime and hit[1] == size:
+        return hit[2]
+    meta = read_gguf_metadata(p)
+    _META_CACHE[key] = (mtime, size, meta)
+    return meta
+
+
+def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
+              dir_has_mmproj: bool) -> ModelInfo | None:
     try:
-        size = p.stat().st_size
+        st = p.stat()
+        size = st.st_size
     except OSError:
         return None
-    meta = read_gguf_metadata(p)
+    meta = _cached_metadata(p, st.st_mtime, size)
     arch = str(meta.get("general.architecture", "") or "")
     ft = meta.get("general.file_type")
     quant = _FILE_TYPE.get(ft, "") if isinstance(ft, int) else ""
     ctx = next((int(v) for k, v in meta.items()
                 if k.endswith(".context_length") and isinstance(v, int)), None)
-    has_mmproj = any(
-        q.name.lower().startswith("mmproj") for q in p.parent.glob("*.gguf")
-    )
+    has_mmproj = dir_has_mmproj
     fits = None
     if usable_vram_mb:
         fits = (size / (1024 * 1024)) < (usable_vram_mb - 1200)
@@ -151,15 +165,18 @@ def _scan_dir(root: Path, usable_vram_mb: int | None) -> list[ModelInfo]:
     models: list[ModelInfo] = []
     if not root.exists():
         return models
-    count = 0
     try:
+        ggufs = []
+        mmproj_dirs: set[Path] = set()
         for p in root.rglob("*.gguf"):
             if p.name.lower().startswith("mmproj"):
-                continue
-            count += 1
-            if count > _MAX_GGUFS:
+                mmproj_dirs.add(p.parent)      # one dir pass, no per-file globbing
+            else:
+                ggufs.append(p)
+            if len(ggufs) > _MAX_GGUFS:
                 break
-            m = _info_for(p, root, usable_vram_mb)
+        for p in ggufs:
+            m = _info_for(p, root, usable_vram_mb, p.parent in mmproj_dirs)
             if m:
                 models.append(m)
     except OSError:

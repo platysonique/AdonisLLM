@@ -196,6 +196,7 @@ class Engine(abc.ABC):
     """Base class for all inference backends."""
 
     name: str = "base"
+    last_error: str | None = None   # most recent load/runtime failure, for honest UI
 
     @abc.abstractmethod
     def capabilities(self) -> EngineCapabilities: ...

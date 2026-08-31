@@ -72,7 +72,10 @@ class ChatCompletionRequest(BaseModel):
 
     def to_generation_request(self) -> GenerationRequest:
         stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []
-        lb = {int(k): v for k, v in (self.logit_bias or {}).items()}
+        # OpenAI logit_bias keys are token-id strings; ignore non-numeric keys
+        # rather than 500 on a malformed client payload.
+        lb = {int(k): v for k, v in (self.logit_bias or {}).items()
+              if str(k).lstrip("-").isdigit()}
         sp = SamplingParams(
             max_tokens=self.max_completion_tokens or self.max_tokens,
             temperature=self.temperature,
