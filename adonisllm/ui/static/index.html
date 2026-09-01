@@ -206,6 +206,7 @@ async function refreshModels(){try{const d=await j("/admin/models");
   $("models").innerHTML=d.models.map(m=>`<div class="card ${MODEL===m.id?'sel':''}" onclick="pick('${esc(m.id)}')">
     <div class="id">${m.id}</div>
     <div class="meta">${m.architecture||m.family} · ${m.quant||"?"} · ${(m.size_bytes/1e9).toFixed(1)} GB
+      ${m.is_embedder?`<span class="pill" style="background:#2c2440;color:#c4a8e8">embedder</span>`:""}
       ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}”</span>`).join("")}
       <span class="pill ${m.loaded_on?'loaded':'unloaded'}">${m.loaded_on?('loaded @ '+m.loaded_on):'not loaded'}</span>
       <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")}catch(e){}}
@@ -221,6 +222,7 @@ async function pick(id){MODEL=id;refreshModels();
       <tr><td>architecture</td><td>${m.architecture||"unknown"} (family: ${m.family})</td></tr>
       <tr><td>quant</td><td>${m.quant||"?"} · ${(m.size_bytes/1e9).toFixed(2)} GB</td></tr>
       <tr><td>context</td><td>${m.context_length?m.context_length.toLocaleString():"?"}</td></tr>
+      <tr><td>type</td><td>${m.is_embedder?"embedding model (encoder) — /v1/embeddings only, cannot chat":"generative (chat + embeddings)"}</td></tr>
       <tr><td>vision</td><td>${m.has_mmproj?"mmproj present":"no"}</td></tr>
       <tr><td>VRAM fit</td><td>${m.fits_vram?"fits":"tight / partial offload"}</td></tr>
       <tr><td>path</td><td>${m.path}</td></tr>

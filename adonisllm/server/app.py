@@ -314,6 +314,8 @@ def create_app() -> FastAPI:
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
             "draft_model": body.draft_model, "pooling": body.pooling,
         }.items() if v is not None}
+        if m.is_embedder:
+            opts["embedder"] = True
 
         if body.engine != "auto":
             # Pinned engine: no fallback — the honest error is the answer.
@@ -423,6 +425,11 @@ def create_app() -> FastAPI:
                             "Address one by its exact id."),
                 )
         minfo = await _get_model(req.model)
+        if minfo and minfo.is_embedder:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"{req.model!r} is an embedding model (encoder) — it has "
+                        "no chat capability. Use POST /v1/embeddings."))
         model_path = minfo.path if minfo else req.model
 
         engine = _engine_holding(model_path)

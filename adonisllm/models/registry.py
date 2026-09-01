@@ -16,6 +16,9 @@ from pathlib import Path
 from ..config import get_settings
 from .hardware import detect as detect_hw
 
+# Embedding-model architectures — typed GGUF architecture ids (encoder-style).
+_EMBEDDER_ARCHS = {"bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2"}
+
 _MAX_GGUFS = 500              # safety cap on a single scan
 _MAX_STR = 4 * 1024 * 1024   # never read a GGUF string longer than 4MB
 _SCAN_TTL = 60.0             # seconds; cache scan results between requests
@@ -46,6 +49,7 @@ class ModelInfo:
     size_bytes: int = 0
     context_length: int | None = None
     has_mmproj: bool = False
+    is_embedder: bool = False      # encoder arch: embeddings only, cannot chat
     fits_vram: bool | None = None
     recommended_engine: str = ""
 

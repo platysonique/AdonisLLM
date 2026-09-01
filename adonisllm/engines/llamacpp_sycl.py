@@ -117,14 +117,19 @@ class LlamaCppSyclEngine(Engine):
             "-ctk", opts.get("cache_type_k", "q8_0"),
             "-ctv", opts.get("cache_type_v", "q8_0"),
             "-c", ctx,
-            "--jinja",                  # correct chat templates / tool calling
             "--embeddings",             # enable /v1/embeddings on the child
-            # generative models ship pooling=none, which the OAI embeddings
-            # endpoint rejects; last-token pooling is the causal-LM standard.
-            # Dedicated embedder models can override via load opts.
-            "--pooling", opts.get("pooling", "last"),
             "-np", str(opts.get("parallel", 1)),
         ]
+        if opts.get("embedder"):
+            # Dedicated embedder: its GGUF metadata declares the correct pooling
+            # (mean/cls) — forcing ours would silently degrade vectors. No chat
+            # template either. Explicit `pooling` opt still wins if given.
+            if opts.get("pooling"):
+                flags += ["--pooling", opts["pooling"]]
+        else:
+            # Generative models ship pooling=none, which the OAI embeddings
+            # endpoint rejects; last-token pooling is the causal-LM standard.
+            flags += ["--jinja", "--pooling", opts.get("pooling", "last")]
         if opts.get("continuous_batching", True):
             flags.append("-cb")
         # vision projector if present alongside the model
