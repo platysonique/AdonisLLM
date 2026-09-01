@@ -65,7 +65,15 @@ verified in the running server), then checked off. Newest status at top.
 
 ---
 
-## Research feeding this manifest (in flight)
+## Testing campaign 2026-08-31 — COMPLETE
+- [x] 16-model census, both engines (per-model placement table) — census_results.txt
+- [x] Pair + trio assignment matrices (24 combos) — matrix_results.txt
+- [x] 20B+1B co-serving: 115.3 t/s combined; mixed-vs-same backend 2.3x
+- [x] Variety trio incl. mamba-hybrid (capability-aware routing) 57.3 t/s
+- [x] Kaimera 4B A/B (break-even, token-verified) · [!] 8B A/B inconclusive — rerun token-normalized
+- [x] Deliverables: INTEL_REPORT.md, README, INSTALL.md, MATRIX_BENCH_REPORT.md
+
+## Research feeding this manifest (archived)
 - earlier-project brain reuse-map (provider abstraction, template translator, streaming, memory)
 - Reference-app + OpenAI endpoint/parameter spec (LM Studio / Ollama / AnythingLLM / llama-server)
 - Intel Arc optimization playbook (SYCL/Vulkan/OpenVINO/IPEX build + dispatch mitigation)

@@ -1,0 +1,117 @@
+# AdonisLLM — Installation Guide (Linux / Intel Arc)
+
+Target platform: Ubuntu 24.04-family Linux with an Intel Arc GPU
+(Alchemist A-series verified; Battlemage expected). Python ≥ 3.11.
+
+---
+
+## 1. GPU prerequisites
+
+### 1.1 Intel compute stack (required)
+```bash
+sudo apt install intel-opencl-icd libze-intel-gpu1 libze1 clinfo
+# verify the Arc enumerates:
+clinfo -l          # expect: Intel(R) OpenCL Graphics -> Arc GPU
+```
+
+### 1.2 oneAPI Base Toolkit (for the SYCL engine)
+Install from Intel's apt repo (compiler + MKL + TBB are used at build time):
+```bash
+sudo apt install intel-oneapi-base-toolkit
+```
+Note: llama.cpp upstream validates against oneAPI **2025.3.x**; 2026.x works
+on this project after the fixes documented in `docs/RESEARCH_FINDINGS.md`
+(CPATH conflict, JIT-cache issue — both handled automatically by our build
+script and engine).
+
+### 1.3 Vulkan stack (for the Vulkan engine)
+```bash
+sudo apt install libvulkan-dev glslc spirv-headers mesa-vulkan-drivers vulkan-tools
+vulkaninfo --summary   # expect the Arc as a Vulkan physical device
+```
+
+## 2. Get AdonisLLM
+
+```bash
+cd ~/Projects
+git clone <private-repo-url> AdonisLLM     # proprietary — access by permission
+cd AdonisLLM
+```
+
+## 3. Python environment
+
+```bash
+uv venv .venv && source .venv/bin/activate
+uv pip install -e .
+# optional extras:
+#   uv pip install -e ".[openvino]"   # native OpenVINO IR engine (future lane)
+#   uv pip install -e ".[xpu]"        # PyTorch XPU / IPEX (training lane)
+```
+
+## 4. Build the inference backends
+
+Both engines come from the same llama.cpp source tree (this identical-build
+property is what makes the Kaimera cross-backend KV handoff byte-compatible).
+
+```bash
+scripts/build_llama_vulkan.sh    # g++ + Vulkan — no oneAPI needed (~5 min)
+scripts/build_llama_sycl.sh      # icpx + SYCL/XMX (~10 min)
+```
+
+The SYCL script automatically works around two environment landmines we
+diagnosed on real hardware (see RESEARCH_FINDINGS):
+- strips `CPATH` set by `setvars.sh` (breaks icpx `<cfenv>` include chain);
+- the engine forces `SYCL_CACHE_PERSISTENT=0` for its children
+  (upstream llama.cpp issue #20368 — corrupt persistent JIT cache segfaults
+  model load).
+
+## 5. Run
+
+```bash
+adonisllm serve            # -> http://127.0.0.1:11500
+```
+
+- Web console: `http://127.0.0.1:11500/ui`
+- OpenAI-compatible API base: `http://127.0.0.1:11500/v1`
+  (any OpenAI SDK works: set `base_url`, any non-empty API key)
+- Swagger: `http://127.0.0.1:11500/docs`
+
+CLI checks:
+```bash
+adonisllm hardware   # Arc detection + dispatch profile
+adonisllm engines    # engine availability
+adonisllm models     # discovered local models
+```
+
+## 6. First model
+
+In the console: search HuggingFace → pick a repo → pick a quant file → Get.
+Files land in `models/` inside the project. Optional HF token (gated/private
+repos) is stored in the local `.env` (git-ignored), never echoed back.
+
+Load explicitly (nothing loads automatically): select the model → choose an
+engine (`auto`, `sycl`, `vulkan`, or `kaimera`) → Load. The VRAM budget guard
+refuses loads that cannot fit, with the arithmetic shown.
+
+## 7. Configuration
+
+Environment (prefix `ADONIS_`, e.g. in `.env`):
+
+| Var | Default | Meaning |
+|---|---|---|
+| `ADONIS_PORT` | 11500 | server port |
+| `ADONIS_MODELS_DIR` | `<repo>/models` | model repository |
+| `ADONIS_DEFAULT_CTX` | 8192 | default context |
+| `ADONIS_ONEAPI_DEVICE_SELECTOR` | `level_zero:gpu` | SYCL device pin |
+| `ADONIS_HF_TOKEN` | — | HuggingFace token |
+| `ADONIS_ENGINE_PREFERENCE` | sycl,vulkan,… | auto-load order |
+
+## 8. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| SYCL engine "not built" | run `scripts/build_llama_sycl.sh`; check oneAPI installed |
+| SYCL child "exited during startup" | corrupt persistent JIT cache — engine already forces it off; if a *system-wide* `SYCL_CACHE_PERSISTENT=1` exists, consider clearing `~/.cache/libsycl_cache` |
+| Vulkan child on CPU / 0 GPUs | `mesa-vulkan-drivers` missing, or check `vulkaninfo` |
+| icpx build fails on `<cfenv>` | `CPATH` from a sourced `setvars.sh` — our script unsets it |
+| "insufficient VRAM" on load | the guard's arithmetic is shown; unload something or pick a smaller quant |

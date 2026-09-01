@@ -1,57 +1,81 @@
 # AdonisLLM
 
 **A server-first, Intel Arc-native, OpenAI-compatible LLM inference engine.**
-LM Studio's worst nightmare: multi-engine, fully parameterized, any-model, and
-actually built for Arc.
+Multi-engine, fully parameterized, any-model — built for Arc from the first line.
 
 © 2026 Adonis Carcamo. Proprietary — see [LICENSE](LICENSE).
 
 ---
 
-## Why
+## Why it exists
 
-Every desktop LLM app on Arc is a single-engine wrapper (one `llama.cpp` build,
-knobs hidden). AdonisLLM is different on three axes that are its moat:
+Every desktop LLM tool treats an Intel Arc GPU as "a GPU with one backend."
+It isn't. One Arc card carries **two distinct software personalities** —
+SYCL/XMX and Vulkan — with opposite strengths. AdonisLLM is the first server
+built on that fact:
 
-1. **Arc-aware multi-engine router** — runs each model on the *optimal* Arc engine
-   (llama.cpp SYCL for newest-arch single-stream, OpenVINO-IR for batched
-   throughput, vLLM/IPEX for scale + training) behind one OpenAI API.
-2. **Attacks the Arc dispatch wall** — Arc decode is dispatch/latency-bound, not
-   compute-bound. We target fewest Level-Zero submissions per token
-   (immediate-command-list graph replay, fused SwiGLU + XMX attention, MTP).
-3. **Every knob reachable** — the full llama.cpp sampler chain (min_p, DRY, XTC,
-   mirostat, GBNF grammar, JSON-schema decode, logit_bias, ordered samplers) that
-   LM Studio and Ollama hide.
+- **Measured, per-model engine routing.** A 16-model census on real silicon
+  drives placement: Vulkan for speed (up to **+59%** decode on small models),
+  SYCL for capability (the *only* backend running MXFP4-MoE and mamba-hybrid
+  architectures here) and prefill.
+- **Multi-model on one card.** A 20B MoE + a 1B assistant co-served on a single
+  16GB A770 at **115.3 tok/s combined** — the 1B keeping 91% of its solo speed.
+  Mixed-backend placement beat same-backend by **2.3×**.
+- **Kaimera Engine (research lane).** Cross-backend prefill/decode
+  disaggregation on ONE GPU: SYCL prefills, the KV slot transfers
+  byte-compatibly, Vulkan decodes — demonstrated with 100% prompt-cache reuse
+  across the API boundary. See [docs/KAIMERA_ENGINE.md](docs/KAIMERA_ENGINE.md).
+- **Every knob reachable.** The full llama.cpp sampler surface (min_p, DRY,
+  XTC, mirostat, dynatemp, GBNF grammar, JSON-schema decode, ordered sampler
+  chains) as first-class API fields — knobs most tools hide.
+- **Honest by construction.** Explicit load/unload (nothing loads behind your
+  back), cancel-mid-load, a VRAM guard that refuses with arithmetic instead of
+  crashing, per-engine error memory surfaced in the UI, and every claim in the
+  docs backed by a committed log.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/RESEARCH_FINDINGS.md](docs/RESEARCH_FINDINGS.md).
-
-## Status (v0)
-
-Bootable OpenAI-compatible server, Arc hardware detection, model registry +
-HuggingFace downloader, engine abstraction + Arc-aware router. First engine
-(llama.cpp SYCL) wired; binary build in progress. Starts with **Qwen**.
-
-## Run
+## Quick start
 
 ```bash
-uv venv .venv && source .venv/bin/activate
-uv pip install -e .
-adonisllm serve            # http://127.0.0.1:11500  (docs at /docs)
-adonisllm hardware         # Arc detection + dispatch profile
-adonisllm models           # discovered local models
-adonisllm engines          # engines + availability
+uv venv .venv && source .venv/bin/activate && uv pip install -e .
+scripts/build_llama_vulkan.sh && scripts/build_llama_sycl.sh
+adonisllm serve                 # http://127.0.0.1:11500
 ```
 
-## API (v0)
+Web console at `/ui` (HuggingFace browse-and-download, model cards, explicit
+load with engine choice, playground with the full parameter panel). Any OpenAI
+SDK works against `http://127.0.0.1:11500/v1`.
 
-| Endpoint | Purpose |
+Full guide: [docs/INSTALL.md](docs/INSTALL.md).
+
+## Engines
+
+| Engine | Role | Status |
+|---|---|---|
+| `llamacpp_vulkan` | speed lane (dense models) | ✅ verified on A770 |
+| `llamacpp_sycl` | capability + prefill lane | ✅ verified on A770 |
+| `kaimera` | cross-backend prefill/decode split | ✅ v0 working (research) |
+| `openvino_ir`, `vllm_xpu` | serving/training lanes | planned |
+
+`auto` walks the preference chain with capability rules first, VRAM guard
+always, and falls through runtime failures with the reason reported.
+
+## The evidence
+
+| Document | Contents |
 |---|---|
-| `GET /v1/models` | OpenAI model list (local registry) |
-| `POST /v1/chat/completions` | chat, SSE streaming, full sampler surface |
-| `POST /v1/embeddings` | embeddings |
-| `GET /admin/hardware` | Arc detection + dispatch profile |
-| `GET /admin/engines` | engine availability + capabilities |
-| `GET /admin/models` | full registry (sizes, quants, VRAM fit) |
-| `POST /admin/models/search` | search HuggingFace |
-| `POST /admin/models/download` | pull a repo/file into `models/` |
+| [docs/INTEL_REPORT.md](docs/INTEL_REPORT.md) | The findings report: 16-model census, concurrency matrices, toolchain discoveries, research references |
+| [docs/MATRIX_BENCH_REPORT.md](docs/MATRIX_BENCH_REPORT.md) | Multi-model × multi-engine matrix (24 combos) |
+| [docs/KAIMERA_ENGINE.md](docs/KAIMERA_ENGINE.md) | Cross-backend disaggregation design + ladder |
+| [docs/RESEARCH_FINDINGS.md](docs/RESEARCH_FINDINGS.md) | The locked research base (engines, Arc tuning, reuse map) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System design + the dispatch-wall thesis |
+| [docs/BUILD_MANIFEST.md](docs/BUILD_MANIFEST.md) | The work queue, honest state |
+
+Raw benchmark logs are committed under `logs/` and reproducible via
+`scripts/matrix_bench.py` and `scripts/census_bench.py`.
+
+## API surface (v0)
+
+OpenAI-compatible: `/v1/models`, `/v1/chat/completions` (SSE, tools, grammar,
+JSON-schema, full sampler set), `/v1/embeddings`. Admin: hardware/engines/
+models, HF search + per-file quant download, explicit load/unload/cancel,
+server info. Swagger at `/docs`.
