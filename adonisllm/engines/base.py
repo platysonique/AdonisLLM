@@ -168,6 +168,7 @@ class TokenUsage:
 @dataclass
 class GenerationResult:
     text: str
+    reasoning: str = ""            # <think> trace, kept OUT of the answer
     finish_reason: str = "stop"
     tool_calls: list[dict] = field(default_factory=list)
     usage: TokenUsage = field(default_factory=TokenUsage)

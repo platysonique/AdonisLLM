@@ -74,6 +74,8 @@ verified in the running server), then checked off. Newest status at top.
 - [ ] Vision E2E (mmproj wired, never image-tested)
 - [ ] Embedding batch-crossover sweep (pin the >1 threshold)
 
+- [x] Model-correctness layer: reasoning separation (--reasoning-format), chat-template override + kwargs, /admin/models/template inspection, family tool-dialect gate
+
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
 - [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)

@@ -132,6 +132,15 @@ class LlamaCppSyclEngine(Engine):
             # Generative models ship pooling=none, which the OAI embeddings
             # endpoint rejects; last-token pooling is the causal-LM standard.
             flags += ["--jinja", "--pooling", opts.get("pooling", "last")]
+            # Reasoning models (R1, Qwen3-thinking, ...) emit <think> traces.
+            # Without this they leak into message.content as the "answer".
+            flags += ["--reasoning-format", opts.get("reasoning_format", "auto")]
+            if opts.get("chat_template"):
+                flags += ["--chat-template", opts["chat_template"]]
+            if opts.get("chat_template_file"):
+                flags += ["--chat-template-file", opts["chat_template_file"]]
+            if opts.get("chat_template_kwargs"):
+                flags += ["--chat-template-kwargs", opts["chat_template_kwargs"]]
         if opts.get("continuous_batching", True):
             flags.append("-cb")
         # vision projector if present alongside the model
@@ -288,6 +297,7 @@ class LlamaCppSyclEngine(Engine):
         msg = choice.get("message", {})
         usage = data.get("usage", {})
         return GenerationResult(
+            reasoning=msg.get("reasoning_content") or "",
             text=msg.get("content") or "",
             finish_reason=choice.get("finish_reason", "stop"),
             tool_calls=msg.get("tool_calls", []) or [],
@@ -319,6 +329,9 @@ class LlamaCppSyclEngine(Engine):
                         continue
                     ch = (obj.get("choices") or [{}])[0]
                     delta = ch.get("delta", {})
+                    if delta.get("reasoning_content"):
+                        yield StreamDelta(text=delta["reasoning_content"],
+                                          channel="reasoning")
                     if delta.get("content"):
                         yield StreamDelta(text=delta["content"], channel="content")
                     if delta.get("tool_calls"):

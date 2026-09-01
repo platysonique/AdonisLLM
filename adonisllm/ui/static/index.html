@@ -405,6 +405,9 @@ const TIPS={
  nickname:{n:"Aliases map a stable, purpose-driven name to a concrete model id; any API call may use the alias as the model parameter, and repointing the alias re-targets every caller without code changes.",
   l:"Give a model a job title. Your apps ask for the job title; you decide which model holds the job.",
   ex:"Nickname a model 'coder' → your scripts call model:'coder' forever, even when you swap the underlying model."},
+ template:{n:"Chat templates are Jinja programs stored in the GGUF that turn a message list into the exact token sequence the model was trained on; tool dialects (openai-json vs Hermes-XML) and reasoning tags (<think>) are per-family conventions layered on top.",
+  l:"Every model expects its own punctuation and stage directions. Get it wrong and a smart model sounds stupid \u2014 so we read the model's own template instead of guessing.",
+  ex:"Qwen speaks Hermes-XML tool calls; R1 wraps its thinking in <think>...</think> \u2014 we split that out of the answer."},
  loadctl:{n:"Loading spawns a dedicated llama-server child pinned to this model with your chosen backend; the VRAM guard refuses combinations that cannot fit, showing its arithmetic.",
   l:"Nothing loads secretly — you press Load, you see exactly where it lives, you can Unload or Cancel anytime.",
   ex:"engine=auto lets the router pick using measured per-model data."},
@@ -484,6 +487,7 @@ const EP=[
   ["POST","/v1/chat/completions","Chat with SSE streaming, tools, GBNF grammar, json_schema, and the full sampler chain; model accepts ids, nicknames, or MAIN (sole loaded model).","The main talk-to-a-model door. Any OpenAI SDK works unchanged.","curl :11500/v1/chat/completions -d '{\"model\":\"coder\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'"],
   ["POST","/v1/embeddings","Vectors from the loaded model. Generative models default to last-token pooling; dedicated embedders (BERT-family, auto-detected) use their own declared pooling.","Turns text into numbers for search/memory features — works with chat models and purpose-built embedders alike.","curl :11500/v1/embeddings -d '{\"model\":\"coder\",\"input\":[\"hello\"]}'"]]],
  ["Models & lifecycle",[
+  ["GET","/admin/models/template","What chat template, tool dialect and reasoning tags are actually in force for each loaded model \u2014 read from the live child plus our family table.","Shows how the model is really being talked to, not how you hope it is.","curl :11500/admin/models/template"],
   ["GET","/admin/models","Full registry with sizes, quants, context, VRAM-fit, aliases, loaded_on, and the router's recommendation with its reason. ?refresh=true busts the scan cache (downloads also do this automatically).","The catalog behind the left panel.","curl :11500/admin/models"],
   ["GET","/admin/models/card?id=X","One model's complete typed-metadata card.","The details pane, as JSON.","curl ':11500/admin/models/card?id=coder'"],
   ["POST","/admin/models/load","Explicit load onto auto|sycl|vulkan|kaimera with ctx/gpu_layers/kv/pooling opts; spec_type:'draft-mtp'+draft_max enable embedded-MTP speculative decode; VRAM-guarded. engine:auto returns routing_reason.","Nothing loads by itself — this is the on switch.","-d '{\"model_id\":\"coder\",\"engine\":\"auto\"}'"],

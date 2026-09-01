@@ -134,6 +134,16 @@ only, 4,578x)** — the KV tensor bytes crossed the backend boundary as VRAM,
 never through the host. This is the deep rung of the I-1 ladder, reduced to
 practice in the product.
 
+**Model-correctness layer (2026-09-01).** Serving a model right is more than
+kernels: reasoning models emit `<think>` traces and families disagree on tool
+dialects. AdonisLLM now passes `--reasoning-format` so thought traces land in
+`message.reasoning_content` instead of masquerading as the answer (verified on
+an R1-distill: content empty, reasoning populated), exposes
+`--chat-template`/`-kwargs` overrides per load, and serves
+`GET /admin/models/template` reporting the live chat template, the family's
+tool dialect (e.g. Qwen = Hermes-XML) and reasoning tags. Uncertified families
+have tools withheld rather than mis-dialected (fail-closed).
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at

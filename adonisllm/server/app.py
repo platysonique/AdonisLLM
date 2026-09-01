@@ -49,6 +49,10 @@ class LoadRequest(BaseModel):
     cache_type_v: str | None = None
     draft_model: str | None = None  # speculative / MTP draft
     pooling: str | None = None      # embeddings pooling (last|mean|cls|none)
+    reasoning_format: str | None = None   # auto|deepseek|none — <think> handling
+    chat_template: str | None = None      # named built-in template override
+    chat_template_file: str | None = None # custom Jinja template path
+    chat_template_kwargs: str | None = None
     force: bool = False             # override the VRAM budget guard
 
 
@@ -322,6 +326,10 @@ def create_app() -> FastAPI:
             "ctx": body.ctx, "gpu_layers": body.gpu_layers,
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
             "draft_model": body.draft_model, "pooling": body.pooling,
+            "reasoning_format": body.reasoning_format,
+            "chat_template": body.chat_template,
+            "chat_template_file": body.chat_template_file,
+            "chat_template_kwargs": body.chat_template_kwargs,
         }.items() if v is not None}
         if m.is_embedder:
             opts["embedder"] = True
@@ -419,6 +427,38 @@ def create_app() -> FastAPI:
     async def downloads():
         return {"jobs": [j.__dict__ for j in downloader.all_jobs()]}
 
+    @app.get("/admin/models/template")
+    async def model_template():
+        """What chat template and tool dialect is actually in force."""
+        import httpx as _hx
+        from ..brain.families import caps_for
+        out = {}
+        for e in available_engines():
+            if not e["loaded_model"]:
+                continue
+            eng = get_engine(e["name"])
+            base = getattr(eng, "_base", None) or \
+                   f"http://127.0.0.1:{getattr(eng, 'child_port', 0)}"
+            try:
+                async with _hx.AsyncClient(timeout=10) as c:
+                    props = (await c.get(f"{base}/props")).json()
+            except Exception as ex:
+                out[e["name"]] = {"error": f"{type(ex).__name__}: {ex}"}
+                continue
+            m = await _get_model(Path(e["loaded_model"]).stem)
+            fam = (m.family if m else "unknown")
+            fc = caps_for(fam)
+            out[e["name"]] = {
+                "family": fam,
+                "tool_dialect": fc.tool_dialect,
+                "tools_certified": fc.tool_certified,
+                "reasoning_tags": [fc.reasoning_open, fc.reasoning_close],
+                "default_temperature": fc.default_temperature,
+                "chat_template": (props.get("chat_template") or "")[:600],
+                "model_path": props.get("model_path"),
+            }
+        return out or {"detail": "no model loaded"}
+
     # --- OpenAI: chat completions --------------------------------------
     @app.post("/v1/chat/completions")
     async def chat_completions(body: ChatCompletionRequest):
@@ -481,6 +521,7 @@ def create_app() -> FastAPI:
                 "choices": [{
                     "index": 0,
                     "message": {"role": "assistant", "content": res.text,
+                                "reasoning_content": res.reasoning or None,
                                 "tool_calls": res.tool_calls or None},
                     "finish_reason": res.finish_reason,
                 }],
@@ -500,7 +541,9 @@ def create_app() -> FastAPI:
             try:
                 async for d in engine.stream(req):
                     delta: dict = {}
-                    if d.text:
+                    if d.text and d.channel == "reasoning":
+                        delta["reasoning_content"] = d.text
+                    elif d.text:
                         delta["content"] = d.text
                     if d.tool_call:
                         delta["tool_calls"] = [d.tool_call]
