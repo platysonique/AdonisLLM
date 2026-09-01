@@ -5,8 +5,9 @@
 **Software:** llama.cpp (single source tree, two backend builds: SYCL/oneAPI 2026.1 + Vulkan/Mesa ANV 26.1), AdonisLLM orchestration server
 **Raw data:** `logs/census_results.txt`, `logs/matrix_results.txt` · harnesses in `scripts/`
 
-*Every number in this report was measured on the hardware above. Where a result
-is inconclusive or a test could not run, that is stated. Nothing is projected.*
+*Every number in this report was measured on the hardware above unless
+explicitly marked "projected" (one figure, §6, derived from measured phase
+splits). Where a test could not run, that is stated.*
 
 ---
 
@@ -74,8 +75,8 @@ to a tie as models grow memory-bound:
 models are dispatch-latency-bound, where Vulkan's leaner submission path wins
 big; at bandwidth-bound sizes (Q8 7–9B) the backends converge. Meanwhile SYCL
 is the **compatibility lane**: it is the only backend that runs the two newest
-architecture classes in the set, and it wins prompt-processing (measured
-101 vs 94 tok/s prefill at 4B).
+architecture classes in the set, and it dominates prompt-processing —
+**4.9–6.0× faster prefill** (pp512: 2489 vs 512 t/s at 4B; 1662 vs 276 at 8B; §6).
 
 **The complementarity is the finding:** Vulkan = speed lane for common dense
 models; SYCL = capability lane for emerging architectures + prefill. A
