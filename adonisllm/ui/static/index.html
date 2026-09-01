@@ -68,6 +68,7 @@
   #help{position:fixed;inset:4% 8%;z-index:50;background:var(--bg);border:1px solid var(--acc);
     border-radius:12px;padding:22px 28px;overflow-y:auto;display:none}
   #help h1{font-size:20px;margin-bottom:4px}
+  #help .sub,#help h3,#help .nerd,#help .plain,#help .ex{max-width:68ch}
   #help .sub{color:var(--dim);font-size:13px;margin-bottom:16px}
   #help h3{color:var(--acc);margin:18px 0 6px;font-size:15px}
   #help .nerd{color:var(--fg);line-height:1.55}
@@ -81,7 +82,7 @@
 <body>
 <header>
   <div class="hrow"><h1>AdonisLLM</h1><span class="tag">server-first · Arc-native · every knob</span>
-    <button id="helpbtn" onclick="toggleHelp()">? Help &amp; Learn</button></div>
+    <button id="helpbtn" onclick="toggleHelp()">HELP</button></div>
   <div id="srv">loading server info…</div>
 </header>
 <main>
@@ -422,7 +423,7 @@ document.querySelectorAll("h2").forEach(h=>{
   g.forEach(s=>{if(s.textContent.includes("Structured")){mark(s,"grammar")}})})();
 /* help overlay */
 $("help").innerHTML=`<button class="close ghost" onclick="toggleHelp()">✕ close</button>
-  <h1>Help &amp; Learn</h1>
+  <h1>HELP</h1>
   <div class="sub">Each topic gives you the engineer's truth first, then the same idea in plain words, then a tiny example. Read one — you'll have learned both languages without noticing.</div>`+
   HELP.map(([h,n,l,ex])=>`<h3>${h}</h3><div class="nerd">${n}</div><div class="plain">${l}</div>`+(ex?`<div class="ex">${ex}</div>`:"")).join("");
 function toggleHelp(){const h=$("help");h.style.display=h.style.display==="block"?"none":"block"}
