@@ -180,15 +180,19 @@ restored cache, zero prompt re-processing.
 faster than SYCL.** This is the quantified case for cross-backend
 disaggregation: each backend is decisively better at one phase.
 
-**Kaimera measured results (token-normalized, temperature=0, identical
-80-token outputs):** at 8B with ~820-token prompts, Kaimera completed in
-**3.12s vs 3.32s for SYCL-only (−6%)**, measured end-to-end through the
-server. The pure-Vulkan arm could not be compared directly (see D6 below);
-projected from the phase measurements above (819/276 prefill + 80/35.9
-decode ≈ 5.2s), Kaimera's 3.12s would be **≈40% faster than pure Vulkan** at
-this prompt length — consistent with the measured pp/tg split. At 4B/600
-tokens the handoff was break-even (2.01 vs 2.11s), matching the payoff model:
-the win grows with prompt length and model size. The v2 design (dma-buf
+**Three-way comparison — same 8B model, ~820-token prompt, 80-token output
+(temperature=0, end-to-end through the server, warm):**
+
+| Engine | Time | Vs Kaimera | Basis |
+|---|---|---|---|
+| **Kaimera** (SYCL prefill → KV handoff → Vulkan decode) | **3.12s** | — | measured, 3 runs, identical output |
+| SYCL only | 3.32s | +6% slower | measured, 3 runs, identical output |
+| Vulkan only | ≈5.2s | ≈40% slower | **projected**: 819 tok ÷ 276 t/s prefill + 80 ÷ 35.9 t/s decode; direct measurement impossible — its greedy run deterministically stops at 13 tokens (D6) |
+
+Kaimera beats both of its own parents at this prompt length: it borrows SYCL's
+5× prefill and Vulkan's faster decode, paying only the slot-transfer cost. At
+4B/600 tokens the handoff was break-even (2.01s vs 2.11s Vulkan, measured),
+matching the payoff model: the win grows with prompt length and model size. The v2 design (dma-buf
 zero-copy KV between Level-Zero and Vulkan) removes the remaining transfer
 cost; it is designed, not yet built.
 
