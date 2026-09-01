@@ -95,6 +95,8 @@ class LlamaCppSyclEngine(Engine):
         # model load when an entry corrupts. Upstream: persistent cache is
         # not recommended. Force it off for our children.
         env["SYCL_CACHE_PERSISTENT"] = "0"
+        if getattr(self, "_kaimera_sock", None):
+            env["KAIMERA_KV_SOCK"] = self._kaimera_sock   # v2 zero-copy handoff
         return env
 
     def _launch_flags(self, model_path: str, **opts) -> list[str]:

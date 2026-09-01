@@ -92,6 +92,16 @@ class KaimeraEngine(Engine):
     async def load(self, model_ref: str, **opts: Any) -> None:
         # Both children must hold the same model with identical KV settings —
         # a KV-type mismatch would corrupt the handoff.
+        import os as _os
+        if _os.environ.get("KAIMERA_V2") == "1":
+            # v2 zero-copy: children exchange KV VRAM over this socket instead
+            # of the tmpfs slot file (gated until the correctness gates pass).
+            sock = str(get_settings().run_dir / "kaimera_kv.sock")
+            self._prefill._kaimera_sock = sock
+            self._decode._kaimera_sock = sock
+        else:
+            self._prefill._kaimera_sock = None
+            self._decode._kaimera_sock = None
         await self._prefill.load(model_ref, **opts)
         try:
             await self._decode.load(model_ref, **opts)
@@ -122,12 +132,25 @@ class KaimeraEngine(Engine):
             "prompt": prompt, "n_predict": 0, "cache_prompt": True, "id_slot": 0,
         })
         r.raise_for_status()
-        # 2) save + 3) restore (shared tmpfs dir; filename-only per API)
+        # 2)+3) save + restore. v0: sequential through the tmpfs slot file.
+        # v2 (KAIMERA_KV_SOCK armed): the exporter blocks in accept() until the
+        # importer connects, so the two calls MUST run concurrently — the
+        # socket handshake is their rendezvous; KV data never touches the host.
         fname = "kaimera_h0.bin"
-        r = await client.post(f"{pre}/slots/0?action=save", json={"filename": fname})
-        r.raise_for_status()
-        r = await client.post(f"{dec}/slots/0?action=restore", json={"filename": fname})
-        r.raise_for_status()
+        import asyncio as _aio
+        if getattr(self._prefill, "_kaimera_sock", None):
+            save_t = client.post(f"{pre}/slots/0?action=save",
+                                 json={"filename": fname})
+            rest_t = client.post(f"{dec}/slots/0?action=restore",
+                                 json={"filename": fname})
+            r_save, r_rest = await _aio.gather(save_t, rest_t)
+            r_save.raise_for_status()
+            r_rest.raise_for_status()
+        else:
+            r = await client.post(f"{pre}/slots/0?action=save", json={"filename": fname})
+            r.raise_for_status()
+            r = await client.post(f"{dec}/slots/0?action=restore", json={"filename": fname})
+            r.raise_for_status()
 
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)

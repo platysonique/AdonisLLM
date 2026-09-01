@@ -1,0 +1,110 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 8718bd2cf..356e1d991 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -6639,6 +6639,11 @@ static vk_device ggml_vk_get_device(size_t idx) {
+             last_struct = (VkBaseOutStructure *)&memory_priority_features;
+             device_extensions.push_back("VK_EXT_memory_priority");
+         }
++        {   // KAIMERA v2: cross-API zero-copy KV import (c) Adonis Carcamo
++            device_extensions.push_back("VK_KHR_external_memory");
++            device_extensions.push_back("VK_KHR_external_memory_fd");
++            device_extensions.push_back("VK_EXT_external_memory_dma_buf");
++        }
+ 
+         VkPhysicalDeviceSubgroupSizeControlFeaturesEXT subgroup_size_control_features;
+         subgroup_size_control_features.pNext = nullptr;
+@@ -19406,11 +19411,92 @@ static ggml_backend_dev_t ggml_backend_vk_reg_get_device(ggml_backend_reg_t reg,
+     return devices[device];
+ }
+ 
++
++// ===== KAIMERA v2: import the SYCL child's KV VRAM zero-copy =====
++#include "kaimera_arena.h"
++struct kaimera_kv_range { void * tensor; size_t offset; size_t size; };
++
++extern "C" bool ggml_backend_vk_kaimera_import(const kaimera_kv_range * ranges,
++                                               int n, const char * sock) {
++    if (n <= 0) return true;
++    ggml_tensor * t0 = (ggml_tensor *) ranges[0].tensor;
++    ggml_backend_vk_buffer_context * bctx =
++        (ggml_backend_vk_buffer_context *) t0->buffer->context;
++    vk_device device = bctx->dev_buffer->device;   // strong ref via the buffer
++
++    std::vector<uint64_t> meta(1 + 2 * (size_t) n);
++    size_t meta_len = 0; int ack_fd = -1;
++    int fd = kaimera_arena_recv(sock, meta.data(), meta.size() * sizeof(uint64_t),
++                                &meta_len, &ack_fd);
++    if (fd < 0) { GGML_LOG_ERROR("kaimera: fd recv failed\n"); return false; }
++
++    // total source span = last offset + size (buffer is one pooled allocation)
++    uint64_t span = 0;
++    for (int i = 0; i < n; i++) {
++        uint64_t off = meta[1 + 2*i], sz = meta[2 + 2*i];
++        if (off + sz > span) span = off + sz;
++    }
++
++    // import the peer's whole KV buffer as a VkBuffer (zero copy)
++    vk::ExternalMemoryBufferCreateInfo ext_ci{
++        vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT };
++    vk::BufferCreateInfo bci{ {}, span, vk::BufferUsageFlagBits::eTransferSrc,
++                              vk::SharingMode::eExclusive };
++    bci.pNext = &ext_ci;
++    vk::Buffer src_buf = device->device.createBuffer(bci);
++    vk::MemoryRequirements mr = device->device.getBufferMemoryRequirements(src_buf);
++    uint32_t mti = 0; while (!((mr.memoryTypeBits >> mti) & 1)) mti++;
++    vk::ImportMemoryFdInfoKHR imp{
++        vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT, fd };
++    vk::MemoryAllocateInfo mai{ mr.size, mti };
++    mai.pNext = &imp;
++    vk::DeviceMemory src_mem = device->device.allocateMemory(mai);
++    device->device.bindBufferMemory(src_buf, src_mem, 0);
++
++    // device-to-device copies into our own KV tensors — no host traffic.
++    // Idiom mirrors ggml_vk_buffer_write_2d's synchronous path exactly.
++    {
++        std::lock_guard<std::recursive_mutex> guard(device->mutex);
++        vk_context subctx = ggml_vk_create_temporary_context(
++            device->transfer_queue->cmd_pool);
++        ggml_vk_ctx_begin(device, subctx);
++        for (int i = 0; i < n; i++) {
++            ggml_tensor * ti = (ggml_tensor *) ranges[i].tensor;
++            ggml_backend_vk_buffer_context * bc =
++                (ggml_backend_vk_buffer_context *) ti->buffer->context;
++            uint64_t dst_off = vk_tensor_offset(ti) + ti->view_offs + ranges[i].offset;
++            vk::BufferCopy cp{ meta[1 + 2*i], dst_off, meta[2 + 2*i] };
++            subctx->s->buffer->buf.copyBuffer(src_buf, bc->dev_buffer->buffer, { cp });
++        }
++        ggml_vk_ctx_end(subctx);
++        ggml_vk_submit(subctx, device->fence);
++        VK_CHECK(device->device.waitForFences({ device->fence }, true, UINT64_MAX),
++                 "kaimera import waitForFences", device);
++        device->device.resetFences({ device->fence });
++        ggml_vk_queue_command_pools_cleanup(device);
++    }
++
++    // copies are done: ack so the peer may release its allocation
++    if (ack_fd >= 0) { char a = 1; ssize_t w = write(ack_fd, &a, 1); (void) w; close(ack_fd); }
++    device->device.destroyBuffer(src_buf);
++    device->device.freeMemory(src_mem);
++    return true;
++}
++
++static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
++    GGML_UNUSED(reg);
++    if (strcmp(name, "ggml_backend_vk_kaimera_import") == 0) {
++        return (void *) ggml_backend_vk_kaimera_import;
++    }
++    return NULL;
++}
++// ===== end KAIMERA v2 import =====
++
+ static const struct ggml_backend_reg_i ggml_backend_vk_reg_i = {
+     /* .get_name         = */ ggml_backend_vk_reg_get_name,
+     /* .get_device_count = */ ggml_backend_vk_reg_get_device_count,
+     /* .get_device       = */ ggml_backend_vk_reg_get_device,
+-    /* .get_proc_address = */ NULL,
++    /* .get_proc_address = */ ggml_backend_vk_reg_get_proc_address,
+ };
+ 
+ ggml_backend_reg_t ggml_backend_vk_reg() {

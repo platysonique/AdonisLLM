@@ -22,4 +22,6 @@ class LlamaCppVulkanEngine(LlamaCppSyclEngine):
         env = os.environ.copy()
         if s.enable_sysman:
             env["ZES_ENABLE_SYSMAN"] = "1"
+        if getattr(self, "_kaimera_sock", None):
+            env["KAIMERA_KV_SOCK"] = self._kaimera_sock   # v2 zero-copy handoff
         return env
