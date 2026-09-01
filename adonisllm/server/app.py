@@ -465,13 +465,20 @@ def create_app() -> FastAPI:
     _TPL_DIR = Path(__file__).resolve().parent.parent / "brain" / "chat_templates"
 
     @app.get("/admin/chat_templates")
-    async def list_chat_templates():
-        """Jinja templates available for models with missing/broken ones."""
-        return {"templates": {
-            p.stem: {"bytes": p.stat().st_size,
-                     "validates": "raise_exception" in p.read_text(),
-                     "head": p.read_text().strip().splitlines()[0][:70]}
-            for p in sorted(_TPL_DIR.glob("*.jinja"))}}
+    async def list_chat_templates(q: str | None = None):
+        """Jinja templates for models with missing/broken ones. ?q= filters."""
+        out = {}
+        for p in sorted(_TPL_DIR.glob("*.jinja")):
+            if q and q.lower() not in p.stem.lower():
+                continue
+            txt = p.read_text()
+            out[p.stem] = {
+                "bytes": p.stat().st_size,
+                "validates": "raise_exception" in txt,
+                "tools": "tools" in txt,
+                "thinking": "enable_thinking" in txt or "thinking" in txt,
+            }
+        return {"count": len(out), "templates": out}
 
     @app.get("/admin/prompts")
     async def list_prompts():

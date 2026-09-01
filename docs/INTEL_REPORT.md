@@ -156,6 +156,16 @@ opt-in for honesty. AdonisLLM drives raw `llama-server`, which accepts
 families whose templates declare the key, and leaves the template's own
 default alone on `auto`.
 
+**Chat-template library (70).** A GGUF with a missing or wrong embedded chat
+template produces a subtly mis-prompted model that looks like a quality
+problem. AdonisLLM ships 69 canonical per-family templates (vendored from
+llama.cpp `models/templates/`, MIT) plus a multimodal reference, queryable at
+`GET /admin/chat_templates?q=` with each entry reporting whether it validates
+input, declares tools, and carries a thinking switch (61 declare tools, 37
+carry a thinking switch, 22 validate). Any of them applies per load via
+`chat_template_file` — a one-field fix for a class of failure that otherwise
+looks like the model being bad.
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at
