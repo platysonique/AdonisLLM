@@ -220,12 +220,17 @@ async function pick(id){MODEL=id;refreshModels();
     <div class="row" style="margin-top:6px">
       <input id="nick" placeholder="nickname… (e.g. coder, rozi-main)" style="max-width:230px">
       <button class="ghost" onclick="addNick()">Set nickname</button><span class="qm" data-tip="nickname">?</span>
-      ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}” <b style="cursor:pointer" onclick="rmNick('${esc(a)}')">✕</b></span>`).join("")}
+      ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8"><b style="cursor:pointer" title="click to rename" onclick="renameNick('${esc(a)}')">“${a}”</b> <b style="cursor:pointer" onclick="rmNick('${esc(a)}')">✕</b></span>`).join("")}
     </div>`;
   }catch(e){$("modelcard").style.display="none"}}
 
 async function addNick(){const a=$("nick").value.trim();if(!a||!MODEL)return;
   try{await P("/admin/aliases",{alias:a,model_id:MODEL});$("nick").value="";
+    await refreshModels();pick(MODEL)}catch(e){$("loadstate").textContent="✗ "+e.message}}
+async function renameNick(a){const n=prompt("Rename nickname “"+a+"” to:",a);
+  if(!n||n===a)return;
+  try{await j("/admin/aliases/"+encodeURIComponent(a),{method:"PATCH",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({new_alias:n})});
     await refreshModels();pick(MODEL)}catch(e){$("loadstate").textContent="✗ "+e.message}}
 async function rmNick(a){await j("/admin/aliases/"+encodeURIComponent(a),{method:"DELETE"});
   await refreshModels();pick(MODEL)}

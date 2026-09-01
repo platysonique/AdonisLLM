@@ -60,6 +60,24 @@ def set_alias(alias: str, model_id: str) -> None:
         _save(d)
 
 
+def rename(old: str, new: str) -> bool:
+    """Change an alias's NAME, keeping its target. False if old doesn't exist."""
+    new = new.strip()
+    if not new:
+        raise ValueError("alias must not be empty")
+    if new in RESERVED:
+        raise ValueError(f"{new!r} is reserved")
+    if "/" in new:
+        raise ValueError("alias must not contain '/'")
+    with _LOCK:
+        d = _load()
+        if old not in d:
+            return False
+        d[new] = d.pop(old)
+        _save(d)
+        return True
+
+
 def remove(alias: str) -> bool:
     with _LOCK:
         d = _load()

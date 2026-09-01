@@ -69,6 +69,13 @@ class AliasRequest(BaseModel):
     model_id: str
 
 
+class AliasPatch(BaseModel):
+    new_alias: str | None = None    # rename (target kept)
+    model_id: str | None = None     # repoint to a different model
+    hot_swap: bool = False          # if repointing and the old target is loaded,
+                                    # load the new target on that same engine
+
+
 def _persist_env(key: str, value: str) -> None:
     """Write KEY=value into the project .env (gitignored), replacing any prior."""
     env_path = ROOT / ".env"
@@ -233,6 +240,39 @@ def create_app() -> FastAPI:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return {"alias": body.alias.strip(), "model_id": m.id}
+
+    @app.patch("/admin/aliases/{alias}")
+    async def patch_alias(alias: str, body: AliasPatch):
+        target = aliases.resolve(alias)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"alias {alias!r} not found")
+        out = {"alias": alias, "model_id": target}
+        if body.model_id is not None:
+            m = await _get_model(body.model_id)
+            if not m:
+                raise HTTPException(status_code=404,
+                                    detail=f"model {body.model_id!r} not found")
+            old_m = await _get_model(target)
+            aliases.set_alias(alias, m.id)
+            out["model_id"] = m.id
+            if body.hot_swap and old_m:
+                eng = _engine_holding(old_m.path)
+                if eng is not None:
+                    try:
+                        await eng.load(m.path)     # same engine, new occupant
+                        out["hot_swapped_on"] = eng.name
+                    except EngineError as e:
+                        raise HTTPException(status_code=503,
+                                            detail=f"hot swap failed: {e}") from e
+        if body.new_alias:
+            try:
+                if not aliases.rename(alias, body.new_alias):
+                    raise HTTPException(status_code=404,
+                                        detail=f"alias {alias!r} not found")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+            out["alias"] = body.new_alias.strip()
+        return out
 
     @app.delete("/admin/aliases/{alias}")
     async def delete_alias(alias: str):
