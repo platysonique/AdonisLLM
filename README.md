@@ -82,7 +82,7 @@ Raw benchmark logs are committed under `logs/` and reproducible via
 
 OpenAI-compatible: `/v1/models` (incl. nickname cards), `/v1/chat/completions`
 (SSE, tools, grammar, JSON-schema, full sampler set), `/v1/embeddings`
-(last-token pooling default, per-load override). Admin: hardware/engines/models,
+(generative: last-token pooling; dedicated embedders auto-detected with native pooling — measured: SYCL +48% on batch, Vulkan best single-shot). Admin: hardware/engines/models,
 HF search + per-file quant download, explicit load/unload/cancel, nicknames
 CRUD + rename/hot-swap (`/admin/aliases`), server info. Swagger at `/docs`.
 
