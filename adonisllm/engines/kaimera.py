@@ -56,6 +56,12 @@ class _DecodeChild(LlamaCppVulkanEngine):
         return flags + ["--slot-save-path", str(slot_dir)]
 
 
+# Measured break-even (docs/KAIMERA_ENGINE.md): at 4B the handoff pays for
+# itself from ~600 prompt tokens; at 8B/820 it clearly wins. Below the line,
+# save+restore costs more than SYCL prefill saves — go straight to decode.
+ENGAGE_THRESHOLD_TOKENS = 600
+
+
 class KaimeraEngine(Engine):
     """One logical engine; two backend children splitting prefill/decode."""
 
@@ -65,6 +71,7 @@ class KaimeraEngine(Engine):
         self._prefill = _PrefillChild()
         self._decode = _DecodeChild()
         self._model: str | None = None
+        self.last_decision: str | None = None   # citable per-request routing
 
     def capabilities(self) -> EngineCapabilities:
         # Decode side serves the request; its capabilities are Kaimera's.
@@ -117,16 +124,55 @@ class KaimeraEngine(Engine):
         self._model = None
 
     # ---- the handoff -----------------------------------------------------
-    async def _handoff(self, req: GenerationRequest, client: httpx.AsyncClient) -> None:
+    async def _rendered_prompt(self, req: GenerationRequest,
+                               client: httpx.AsyncClient) -> tuple[str, int]:
+        """(prompt_text, token_count). Raw completions skip the template;
+        chat renders on the decode child (owner of the request) so both
+        children process the byte-identical prompt string."""
+        dec = f"http://127.0.0.1:{self._decode.child_port}"
+        if req.prompt is not None:
+            prompt = req.prompt
+        else:
+            r = await client.post(f"{dec}/apply-template",
+                                  json={"messages": [self._decode._msg(m) for m in req.messages]})
+            r.raise_for_status()
+            prompt = r.json()["prompt"]
+        r = await client.post(f"{dec}/tokenize", json={"content": prompt})
+        r.raise_for_status()
+        return prompt, len(r.json().get("tokens", []))
+
+    async def _engage(self, req: GenerationRequest,
+                      client: httpx.AsyncClient) -> None:
+        """AUTO-ENGAGE: run the cross-backend handoff only past the measured
+        break-even; below it the save/restore overhead exceeds what SYCL
+        prefill saves, so the request goes straight to the decode child.
+        Either way the decision is recorded, citable, per request."""
+        try:
+            prompt, n_tok = await self._rendered_prompt(req, client)
+        except (httpx.HTTPError, KeyError) as e:
+            self.last_decision = (f"engage check failed ({type(e).__name__}); "
+                                  "direct decode")
+            return
+        if n_tok < ENGAGE_THRESHOLD_TOKENS:
+            self.last_decision = (
+                f"direct decode: prompt {n_tok} tok < break-even "
+                f"{ENGAGE_THRESHOLD_TOKENS} (measured 4B/600, KAIMERA_ENGINE.md)")
+            return
+        try:
+            await self._handoff(prompt, client)
+            self.last_decision = (
+                f"handoff engaged: prompt {n_tok} tok ≥ break-even "
+                f"{ENGAGE_THRESHOLD_TOKENS} — SYCL prefill → zero/low-copy "
+                "KV → Vulkan decode")
+        except (httpx.HTTPError, KeyError) as e:
+            # Fail-open to plain decode-side generation — never a dead end.
+            self.last_error = f"handoff failed ({type(e).__name__}: {e}); direct decode"
+            self.last_decision = self.last_error
+
+    async def _handoff(self, prompt: str, client: httpx.AsyncClient) -> None:
         """Prefill on SYCL, save the KV slot, restore it into the Vulkan child."""
         pre = f"http://127.0.0.1:{self._prefill.child_port}"
         dec = f"http://127.0.0.1:{self._decode.child_port}"
-        # Render the chat template on the decode child (owner of the request),
-        # so both children process the byte-identical prompt string.
-        r = await client.post(f"{dec}/apply-template",
-                              json={"messages": [self._decode._msg(m) for m in req.messages]})
-        r.raise_for_status()
-        prompt = r.json()["prompt"]
         # 1) prefill only (n_predict=0) into slot 0 on SYCL
         r = await client.post(f"{pre}/completion", json={
             "prompt": prompt, "n_predict": 0, "cache_prompt": True, "id_slot": 0,
@@ -144,21 +190,13 @@ class KaimeraEngine(Engine):
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
         async with httpx.AsyncClient(timeout=None) as client:
-            try:
-                await self._handoff(req, client)
-            except (httpx.HTTPError, KeyError) as e:
-                # Fail-open to plain decode-side generation — never a dead end;
-                # record honestly so the UI shows the handoff didn't engage.
-                self.last_error = f"handoff failed ({type(e).__name__}: {e}); direct decode"
+            await self._engage(req, client)
         return await self._decode.generate(req)
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
         self.ensure_supports(req)
         async with httpx.AsyncClient(timeout=None) as client:
-            try:
-                await self._handoff(req, client)
-            except (httpx.HTTPError, KeyError) as e:
-                self.last_error = f"handoff failed ({type(e).__name__}: {e}); direct decode"
+            await self._engage(req, client)
         async for d in self._decode.stream(req):
             yield d
 
