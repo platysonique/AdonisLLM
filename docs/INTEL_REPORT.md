@@ -50,6 +50,7 @@ By architecture class (specific checkpoints anonymized; sizes are on-disk GGUF):
 | Reasoning-distill (R1-style) | 1 | 5.0GB Q4_K_M | |
 | Dense (Gemma-family) | 1 | 5.1GB Q4_K_M | |
 | Legacy small arch (Phi-2-era) | 1 | 3.0GB Q8_0 | failed to load on both engines (conversion-era format) |
+| **Dedicated embedder (BERT-family encoder)** | 1 | 0.7GB F16 | embeddings-only; validated separately (§3, end) |
 | Vision-capable (mmproj present) | 2 of the above | — | text path measured |
 
 Quant coverage: MXFP4, Q3_K_M, Q4_K_S, Q4_K_M (incl. imatrix), Q8_0.
@@ -86,6 +87,22 @@ architecture classes in the set, and it dominates prompt-processing —
 **The complementarity is the finding:** Vulkan = speed lane for common dense
 models; SYCL = capability lane for emerging architectures + prefill. A
 single-backend server forfeits one or the other.
+
+**Dedicated embedders (validated separately — encoders cannot decode, so they
+are excluded from the census above by design).** The BERT-family embedder is
+detected from its typed GGUF architecture field and launched embedder-aware:
+no chat templating, the model's own declared pooling honored (forcing a
+causal-LM pooling default onto an encoder silently degrades vectors — a
+fail-open class we closed), and chat requests refused with an honest 400.
+Measured through `/v1/embeddings` (1024-dim output):
+
+| Engine | Single (1 text/req) | Batch-32 |
+|---|---|---|
+| Vulkan | **23.8 req/s** | 19 texts/s (batching *hurt*) |
+| SYCL | 21.0 req/s | **31 texts/s (+48%)** |
+
+Routing law #6 (§4.3) extends to embeddings: Vulkan for interactive
+single-text calls, SYCL for bulk vectorization.
 
 ## 4. Concurrent serving (multi-model, one GPU)
 
