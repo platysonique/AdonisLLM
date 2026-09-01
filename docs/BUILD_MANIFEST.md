@@ -218,3 +218,10 @@ this section still read as untouched.)*
       create (the wire heals on save), edit-in-place, insert-into-prompt.
       Verified in-browser end to end.
 - [x] Composer keys fixed: Enter sends; Shift/Ctrl+Enter = new line.
+- [x] **Trainer-lineage tier for auto-params** (root fix, 2026-09-01): the
+      arch-keyed vendor lookup gave DeepSeek-R1-0528-Qwen3-8B Qwen's numbers —
+      wrong, because a recommendation follows the TRAINER, not the silicon.
+      New tier reads the model's own typed identity (general.name/basename/
+      organization); exactly-one foreign known vendor = the trainer, whose
+      card outranks the arch default. Fleet re-swept: 21/21 OK, only the
+      wrong model changed, no false positives (OmniClaw/Dolphin untouched).

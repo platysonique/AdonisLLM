@@ -117,6 +117,7 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                     # keep only the length — the template itself can be huge
                     out["_chat_template_len"] = len(val) if isinstance(val, str) else 0
                 elif (key in ("general.architecture", "general.name",
+                              "general.basename", "general.organization",
                               "general.file_type")
                       or key.endswith(".context_length")
                       or key.startswith("general.sampling.")):

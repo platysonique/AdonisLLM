@@ -179,8 +179,12 @@ wire heals**. Select a node to edit it in place or insert it into your prompt.
 **Auto-set parameters.** `GET /admin/models/params?model_id=` returns
 suggested sampling settings with provenance, in tiers: (1) the GGUF's own
 embedded `general.sampling.*` keys — the model author's declared settings;
-(2) `generation_config.json` beside the model; (3) vendor-published family
-defaults; otherwise an honest none. The UI applies suggestions when you pick
+(2) `generation_config.json` beside the model; (3) **trainer lineage** — the
+model's own typed identity fields (`general.name`/`basename`/`organization`);
+when exactly one known vendor appears there that is not the architecture's
+vendor, that trainer's card outranks the arch default (a DeepSeek-R1 distill
+on a Qwen architecture gets DeepSeek's numbers, not Qwen's); (4)
+vendor-published family defaults; otherwise an honest none. The UI applies suggestions when you pick
 a model and prints the source; your hand-set knobs are never silently
 overwritten mid-session.
 

@@ -310,8 +310,28 @@ def suggested_params(family: str, gguf_meta: dict,
                     return keep, f"generation_config.json in the model repo ({gc})"
             except (OSError, ValueError):
                 pass
-    key = family.rstrip("0123456789.").replace("-", "").replace("_", "").lower()
-    if key in VENDOR_SAMPLING:
-        params, src = VENDOR_SAMPLING[key]
+    arch_key = family.rstrip("0123456789.").replace("-", "").replace("_", "").lower()
+    # Tier 3 — LINEAGE: a recommendation follows the TRAINER, not the
+    # silicon. The model declares its own identity in typed GGUF fields
+    # (general.name/basename/organization); when exactly ONE vendor from the
+    # table appears there and it is NOT the architecture's vendor, that is a
+    # distill/finetune by that vendor and their card outranks the arch
+    # default (e.g. DeepSeek-R1-0528-Qwen3-8B: arch qwen, trainer DeepSeek).
+    from .templates import _tokens
+    lineage = " ".join(str((gguf_meta or {}).get(k, "")) for k in
+                       ("general.name", "general.basename",
+                        "general.organization"))
+    present = {v for v in VENDOR_SAMPLING
+               if v in _tokens(lineage)} if lineage.strip() else set()
+    foreign = present - {arch_key}
+    if len(foreign) == 1:
+        trainer = foreign.pop()
+        params, src = VENDOR_SAMPLING[trainer]
+        return dict(params), (f"trainer lineage — the model's own "
+                              f"general.name declares a {trainer} model on a "
+                              f"{arch_key} architecture; {src}")
+    # Tier 4 — architecture-family vendor defaults
+    if arch_key in VENDOR_SAMPLING:
+        params, src = VENDOR_SAMPLING[arch_key]
         return dict(params), f"vendor-published family defaults — {src}"
     return {}, f"no typed source for family {family!r} — knobs left as they are"
