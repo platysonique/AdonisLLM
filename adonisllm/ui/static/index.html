@@ -71,7 +71,7 @@
   #tip .nerd{color:var(--fg)} #tip .plain{color:#9fbfae;margin-top:5px}
   #tip .ex{color:var(--dim);margin-top:5px;font:11px var(--mono)}
   #helpbtn{margin-left:8px;background:transparent;border:1px solid var(--edge);color:var(--dim)}
-  #help{position:fixed;top:4%;bottom:4%;left:50%;transform:translateX(-50%);
+  #help,#endpoints{position:fixed;top:4%;bottom:4%;left:50%;transform:translateX(-50%);
     width:min(860px,94vw);z-index:50;background:var(--bg);border:1px solid var(--acc);
     border-radius:12px;padding:24px 34px;overflow-y:auto;display:none}
   #help h1{font-size:20px;margin-bottom:4px}
@@ -84,6 +84,17 @@
   #help .ex{color:var(--dim);font:12px var(--mono);margin-top:4px;padding-left:10px;
     border-left:2px solid var(--edge)}
   #help .close{position:sticky;float:right;top:0;background:var(--panel)}
+  #endpoints h1{font-size:20px;margin-bottom:4px}
+  #endpoints .sub{color:var(--dim);font-size:13px;margin-bottom:16px;max-width:68ch}
+  #endpoints h3{color:#7fa3dd;margin:18px 0 6px;font-size:15px}
+  #endpoints .nerd{color:#c9d3e6;line-height:1.55;max-width:68ch}
+  #endpoints .plain{color:#9fbfae;margin-top:4px;line-height:1.55;max-width:68ch}
+  #endpoints .plain::before{content:"— plainly: ";color:var(--dim)}
+  #endpoints .ex{color:var(--dim);font:12px var(--mono);margin-top:4px;padding-left:10px;
+    border-left:2px solid var(--edge);max-width:68ch;white-space:pre-wrap}
+  #endpoints .close{position:sticky;float:right;top:0;background:var(--panel)}
+  .mth{display:inline-block;font:10px var(--mono);border-radius:4px;padding:1px 6px;
+    margin-right:7px;background:#233047;color:#8fb4e8;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -165,7 +176,7 @@ const esc=s=>s.split("'").join("\\'");   // no regex — house law
 async function refreshServer(){try{const d=await j("/admin/server");
   const loaded=Object.entries(d.loaded||{});
   $("srv").innerHTML=[
-    `<span class="kv">OpenAI API <b>${d.openai_base_url}</b></span>`,
+    `<span class="kv">OpenAI API <b>${d.openai_base_url}</b> <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="toggleEndpoints()">More Endpoints</button></span>`,
     `<span class="kv">key <b class="${d.api_key_required?'warn':'on'}">${d.api_key_required?'required':'none'}</b></span>`,
     `<span class="kv">GPU <b>${d.gpu??'—'}</b> <b>${d.vram_mb??'?'} MB</b></span>`,
     `<span class="kv">models dir <b>${d.models_dir}</b></span>`,
@@ -308,6 +319,7 @@ setInterval(()=>{refreshServer();refreshEngines()},8000);
 </script>
 <div id="tip"></div>
 <div id="help"></div>
+<div id="endpoints"></div>
 <script>
 /* ================= EDUCATION LAYER =================
    Every entry: nerd truth first, then the plain segue, then a tiny example.
@@ -457,6 +469,45 @@ $("help").innerHTML=`<button class="close ghost" onclick="toggleHelp()">✕ clos
   <div class="sub">Each topic gives you the engineer's truth first, then the same idea in plain words, then a tiny example. Read one — you'll have learned both languages without noticing.</div>`+
   HELP.map(([h,n,l,ex])=>`<h3>${h}</h3><div class="nerd">${n}</div><div class="plain">${l}</div>`+(ex?`<div class="ex">${ex}</div>`:"")).join("");
 function toggleHelp(){const h=$("help");h.style.display=h.style.display==="block"?"none":"block"}
+/* ---------- endpoints reference (same teaching voice) ---------- */
+const EP=[
+ ["OpenAI-compatible",[
+  ["GET","/v1/models","Lists local models AND nickname cards (aliases carry x_adonis_alias_of and live loaded state).","Everything you can call, by file id or by job title.","curl :11500/v1/models"],
+  ["POST","/v1/chat/completions","Chat with SSE streaming, tools, GBNF grammar, json_schema, and the full sampler chain; model accepts ids, nicknames, or MAIN (sole loaded model).","The main talk-to-a-model door. Any OpenAI SDK works unchanged.","curl :11500/v1/chat/completions -d '{\"model\":\"coder\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'"],
+  ["POST","/v1/embeddings","Vectors from the loaded model (last-token pooling default; override per-load).","Turns text into numbers for search/memory features.","curl :11500/v1/embeddings -d '{\"model\":\"coder\",\"input\":[\"hello\"]}'"]]],
+ ["Models & lifecycle",[
+  ["GET","/admin/models","Full registry with sizes, quants, context, VRAM-fit, aliases, loaded_on.","The catalog behind the left panel.","curl :11500/admin/models"],
+  ["GET","/admin/models/card?id=X","One model's complete typed-metadata card.","The details pane, as JSON.","curl ':11500/admin/models/card?id=coder'"],
+  ["POST","/admin/models/load","Explicit load onto auto|sycl|vulkan|kaimera with ctx/gpu_layers/kv/pooling/draft opts; VRAM-guarded.","Nothing loads by itself — this is the on switch.","-d '{\"model_id\":\"coder\",\"engine\":\"auto\"}'"],
+  ["POST","/admin/models/unload","Unload one engine's model, or all with {}.","The off switch.","-d '{\"engine\":\"llamacpp_vulkan\"}'"],
+  ["POST","/admin/engines/cancel","Abort an in-flight load (engine or all); reports 'cancelled', never a fake crash.","The mid-load Cancel button, as an API.","-d '{}'"]]],
+ ["Nicknames (roles)",[
+  ["GET","/admin/aliases","All nickname → model mappings.","Your list of job titles.","curl :11500/admin/aliases"],
+  ["POST","/admin/aliases","Create/repoint a nickname (reserved: MAIN, auto, engine names).","Hire a model into a job.","-d '{\"alias\":\"coder\",\"model_id\":\"<id>\"}'"],
+  ["PATCH","/admin/aliases/{a}","Rename (new_alias) and/or repoint (model_id) — hot_swap:true swaps the loaded occupant on the same engine, live.","Change the job title, or change who holds the job — mid-session.","-d '{\"model_id\":\"<new>\",\"hot_swap\":true}'"],
+  ["DELETE","/admin/aliases/{a}","Remove a nickname (models are untouched).","Retire the job title.","curl -X DELETE :11500/admin/aliases/coder"]]],
+ ["Discovery & downloads",[
+  ["POST","/admin/models/search","Search HuggingFace (gguf_only, limit).","The search box.","-d '{\"query\":\"Qwen3.6 GGUF\"}'"],
+  ["POST","/admin/models/files","List a repo's files w/ sizes — pick your quant.","See what's inside before downloading.","-d '{\"repo_id\":\"org/repo\"}'"],
+  ["POST","/admin/models/download","Pull a repo or single file into models/ (background job).","The Get button.","-d '{\"repo_id\":\"org/repo\",\"filename\":\"m.Q4_K_M.gguf\"}'"],
+  ["GET","/admin/models/downloads","Job statuses.","The progress list.","curl :11500/admin/models/downloads"]]],
+ ["System",[
+  ["GET","/admin/server","Plug-in info: base URLs, key requirement, GPU/VRAM, models dir, loaded map.","Everything the top banner shows.","curl :11500/admin/server"],
+  ["GET","/admin/hardware","Arc detection + dispatch profile (typed /sys + xpu-smi sources).","What card you have and how we tune for it.","curl :11500/admin/hardware"],
+  ["GET","/admin/engines","Engine availability, loaded model, loading state, last_error.","The Engines panel, as JSON.","curl :11500/admin/engines"],
+  ["POST","/admin/settings","Store the HF token (.env, never echoed).","Saves your HuggingFace key.","-d '{\"hf_token\":\"hf_...\"}'"],
+  ["GET","/health","Liveness.","Is the server up?","curl :11500/health"],
+  ["GET","/docs","Interactive Swagger with every schema.","The full technical reference, clickable.","open :11500/docs"]]],
+];
+$("endpoints").innerHTML=`<button class="close ghost" onclick="toggleEndpoints()">✕ close</button>
+  <h1>API Endpoints</h1>
+  <div class="sub">Every door into the server — the engineer's description first, the plain meaning, then a copy-paste example. Base: <b id="epbase"></b></div>`+
+  EP.map(([g,rows])=>`<h3>${g}</h3>`+rows.map(([m,path,n,l,ex])=>
+    `<div style="margin:10px 0"><span class="mth">${m}</span><b style="font:13px var(--mono)">${path}</b>
+     <div class="nerd">${n}</div><div class="plain">${l}</div><div class="ex">${ex}</div></div>`).join("")).join("");
+function toggleEndpoints(){const h=$("endpoints");
+  const b=$("epbase"); if(b)b.textContent=location.origin;
+  h.style.display=h.style.display==="block"?"none":"block"}
 </script>
 </body>
 </html>
