@@ -136,9 +136,13 @@ class LlamaCppSyclEngine(Engine):
         mmproj = next(Path(model_path).parent.glob("mmproj*.gguf"), None)
         if mmproj:
             flags += ["--mmproj", str(mmproj)]
-        # speculative / MTP draft model
+        # speculative decoding: separate draft model, or embedded MTP heads
         if opts.get("draft_model"):
-            flags += ["-md", opts["draft_model"], "--draft-max", str(opts.get("draft_max", 2))]
+            flags += ["-md", opts["draft_model"],
+                      "--spec-draft-n-max", str(opts.get("draft_max", 3))]
+        if opts.get("spec_type"):          # e.g. "draft-mtp" for MTP models
+            flags += ["--spec-type", opts["spec_type"],
+                      "--spec-draft-n-max", str(opts.get("draft_max", 2))]
         return flags
 
     async def load(self, model_ref: str, **opts) -> None:
@@ -160,8 +164,11 @@ class LlamaCppSyclEngine(Engine):
         self._log_path = s.run_dir / f"{self.name}.log"
         log_fh = open(self._log_path, "w")   # child log — GPU-use evidence
         try:
+            # argv[0] carries our identity so ps/top show a real app,
+            # not a generic 'llama-server'.
             self._proc = await asyncio.create_subprocess_exec(
-                binary, *flags, env=self._arc_env(),
+                f"adonisllm-engine:{self.name}", *flags, executable=binary,
+                env=self._arc_env(),
                 stdout=log_fh, stderr=asyncio.subprocess.STDOUT,
             )
         finally:

@@ -192,6 +192,12 @@ def _scan_dir(root: Path, usable_vram_mb: int | None) -> list[ModelInfo]:
 _CACHE: tuple[float, tuple, list[ModelInfo]] | None = None
 
 
+def invalidate() -> None:
+    """Bust the scan cache — next scan() re-walks the filesystem."""
+    global _CACHE
+    _CACHE = None
+
+
 def scan(extra_paths: list[str] | None = None) -> list[ModelInfo]:
     """Discover local models across the repo dir + extra paths (10s TTL cache)."""
     global _CACHE

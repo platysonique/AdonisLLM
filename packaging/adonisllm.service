@@ -1,0 +1,13 @@
+[Unit]
+Description=AdonisLLM — Intel Arc-native LLM inference server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/AdonisLLM
+ExecStart=%h/Projects/AdonisLLM/.venv/bin/python -m adonisllm serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -124,3 +124,15 @@ Environment (prefix `ADONIS_`, e.g. in `.env`):
 | icpx build fails on `<cfenv>` | `CPATH` from a sourced `setvars.sh` — our script unsets it |
 | "insufficient VRAM" on load | the guard's arithmetic is shown; unload something or pick a smaller quant |
 | embeddings 400 "pooling" | generative models need pooling: default is `--pooling last`; dedicated embedders can pass `pooling` in the load request |
+
+## 9. Run as a real service (systemd)
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp packaging/adonisllm.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now adonisllm
+```
+
+The server shows in ps/top as `adonisllm-server`; engine children as
+`adonisllm-engine:<name>` — identifiable, never generic.

@@ -48,6 +48,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "serve":
+        try:
+            from setproctitle import setproctitle
+            setproctitle("adonisllm-server")
+        except ImportError:
+            pass
         import uvicorn
         from .config import get_settings
         s = get_settings()

@@ -92,6 +92,8 @@ def start_download(repo_id: str, filename: str | None = None) -> DownloadJob:
                 job.dest = path
                 job.files = [str(p) for p in Path(path).rglob("*") if p.is_file()]
             job.status = "done"
+            from . import registry
+            registry.invalidate()      # new files appear without waiting for TTL
         except Exception as exc:  # noqa: BLE001 — surface any hub error to the caller
             job.status = "error"
             job.error = f"{type(exc).__name__}: {exc}"

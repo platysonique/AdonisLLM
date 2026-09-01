@@ -125,7 +125,7 @@
     <div id="hfresults"></div>
     <div id="hffiles"></div>
     <div id="dljobs"></div>
-    <h2>Local models</h2>
+    <h2>Local models <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="refreshModels(true)">↻ Refresh</button></h2>
     <div id="models"></div>
   </section>
 
@@ -202,7 +202,7 @@ async function cancelLoad(engine){await P("/admin/engines/cancel",{engine:engine
   await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);if(MODEL)pick(MODEL)}
 
 /* ---------- local models + card + load ---------- */
-async function refreshModels(){try{const d=await j("/admin/models");
+async function refreshModels(force){try{const d=await j("/admin/models"+(force?"?refresh=true":""));
   $("models").innerHTML=d.models.map(m=>`<div class="card ${MODEL===m.id?'sel':''}" onclick="pick('${esc(m.id)}')">
     <div class="id">${m.id}</div>
     <div class="meta">${m.architecture||m.family} · ${m.quant||"?"} · ${(m.size_bytes/1e9).toFixed(1)} GB
@@ -286,7 +286,7 @@ async function pollJobs(){const d=await j("/admin/models/downloads");
   $("dljobs").innerHTML=d.jobs.map(x=>`<div class="card" style="cursor:default"><div class="id">${x.repo_id}${x.filename?" / "+x.filename:""}</div>
     <div class="meta">${x.status}${x.error?" — "+x.error:""}</div></div>`).join("");
   if(d.jobs.some(x=>x.status==="queued"||x.status==="downloading"))setTimeout(pollJobs,2000);
-  else refreshModels()}
+  else refreshModels(true)}
 
 /* ---------- chat ---------- */
 function addMsg(role,text){const el=document.createElement("div");el.className="msg "+role;

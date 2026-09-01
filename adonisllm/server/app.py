@@ -203,7 +203,9 @@ def create_app() -> FastAPI:
         return {"engines": available_engines()}
 
     @app.get("/admin/models")
-    async def admin_models():
+    async def admin_models(refresh: bool = False):
+        if refresh:
+            registry.invalidate()
         loaded = _loaded_map()
         models = []
         for m in await _scan():
