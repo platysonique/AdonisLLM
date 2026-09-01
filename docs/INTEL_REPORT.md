@@ -102,7 +102,11 @@ Measured through `/v1/embeddings` (1024-dim output):
 | SYCL | 21.0 req/s | **31 texts/s (+48%)** |
 
 Routing law #6 (§4.3) extends to embeddings: Vulkan for interactive
-single-text calls, SYCL for bulk vectorization.
+single-text calls, SYCL for bulk vectorization. **Kaimera applies this
+automatically**: embeddings are prefill-class work (no decode phase, so the
+KV handoff is moot), and its phase-specialist rule routes batches to the
+SYCL child and single texts to the Vulkan child — measured through Kaimera:
+both lanes hit their engine-native throughput.
 
 ## 4. Concurrent serving (multi-model, one GPU)
 

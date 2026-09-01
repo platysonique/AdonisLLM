@@ -151,4 +151,10 @@ class KaimeraEngine(Engine):
             yield d
 
     async def embed(self, texts: list[str], model_ref: str | None = None):
-        return await self._decode.embed(texts, model_ref)
+        # Embeddings are prefill-class work (one forward pass, no decode phase)
+        # — so Kaimera's phase-specialist rule applies here too: batches go to
+        # the XMX/SYCL child (+48% measured at batch-32), single texts to the
+        # Vulkan child (best single-shot). Crossover between 1 and 32 is
+        # unmeasured; >1 is the working threshold.
+        child = self._prefill if len(texts) > 1 else self._decode
+        return await child.embed(texts, model_ref)

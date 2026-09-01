@@ -35,3 +35,9 @@ Alchemist/ANV)**, same model, same card.
   model (prefill gap grows with prompt length; tiny prompts hid it).
 - [x] Verified: f_sim=1.000 restore; 8B A/B Kaimera 3.12s vs SYCL 3.32s (measured), ~40% vs Vulkan (projected).
 - [x] Payoff math VALIDATED: break-even at 4B/600tok; wins at 8B/820tok (3.12s vs 3.32 SYCL / ~5.2 Vulkan-projected). Auto-engage threshold for the router: prompt-length-based, from these curves.
+
+## Embeddings note (2026-08-31)
+Embeddings have no decode phase — the handoff is irrelevant — but Kaimera's
+phase-specialist rule still applies: `embed()` routes batches (>1 text) to the
+SYCL/XMX child (+48% measured at batch-32) and single texts to the Vulkan
+child (best single-shot). Verified live at engine-native throughput both ways.
