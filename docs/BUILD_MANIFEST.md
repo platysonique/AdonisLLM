@@ -58,6 +58,18 @@ verified in the running server), then checked off. Newest status at top.
 - [x] Hardening waves 1+2: lifecycle/crash/soak/constrained-decode certified; findings folded into INTEL_REPORT §7
 - [x] UI: education layer (tooltips + HELP), softened palette, styled scrollbars, cancel/unload controls
 - [x] Tuning defaults from measurement: -b/-ub 1024, FA per-backend, q8_0 KV documented tradeoff
+- [x] Placement brain: 7 measured routing laws w/ citable reasons (placement.py); 'router says' on cards
+- [x] HOMECOMING: founding Qwen3.6-27B GDN runs both backends (SYCL 7.0 t/s); I-quant rule born + wired
+- [x] Reranker validated at child level (/v1/rerank, correct top doc) — first-class lane queued
+- [x] Real-app identity: adonisllm-server + adonisllm-<engine> processes; systemd unit (INSTALL §9)
+- [x] Self-refreshing registry: downloader invalidates cache on completion; UI ↻ Refresh; ?refresh=true
+- [x] MTP: spec_type/draft_max load opts wired (--spec-type draft-mtp); A/B harness armed on download
+- [ ] MTP verdict (awaiting 14.5GB download + armed test)
+- [ ] First-class rerank lane (engine --rerank + /v1/rerank proxy)
+- [ ] Idle-TTL auto-unload (last_used tracking already live)
+- [ ] Kaimera auto-engage on long prompts (breakeven curves exist)
+- [ ] Vision E2E (mmproj wired, never image-tested)
+- [ ] Embedding batch-crossover sweep (pin the >1 threshold)
 
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`

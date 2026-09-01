@@ -80,7 +80,8 @@ knobs. That leaves three things on the table, and those three things are our moa
 | **Downloader** | `adonisllm/models/downloader.py` | Pull any repo from HuggingFace into `models/`. Streaming progress. |
 | **Nicknames** | `adonisllm/models/aliases.py` | Persistent role-names → model ids; rename + hot-swap; resolves at the `_get_model` chokepoint. |
 | **Engine ABC** | `adonisllm/engines/base.py` | `load / unload / generate / stream / embed / tokenize` contract. |
-| **Router** | `adonisllm/engines/router.py` | Arc-aware engine selection + fallback chain. |
+| **Router** | `adonisllm/engines/router.py` | Engine selection + fallback chain; surfaces idle_seconds. |
+| **Placement brain** | `adonisllm/engines/placement.py` | The seven measured routing laws as pure logic; returns (engine, citable reason). |
 | **Engines** | `adonisllm/engines/*.py` | LIVE: `llamacpp_sycl`, `llamacpp_vulkan`, `kaimera` (cross-backend prefill/decode). Planned: `openvino_ir`, `vllm_xpu`. |
 | **Brain** | `adonisllm/brain/*.py` | Chat-template translator, system-prompt, memory, embeddings. |
 | **Server** | `adonisllm/server/*.py` | FastAPI app + OpenAI-compatible routers + schemas. |

@@ -33,6 +33,13 @@ built on that fact:
   first-class `/v1/models` cards, and PATCH supports live rename and
   **hot-swap** — repoint the role and the new model takes over the same engine
   mid-session. Your software calls the role; you decide who holds the job.
+- **A router that cites its sources.** Placement is measurement-driven
+  (capability crashes, workload lanes, co-serving, I-quant and embedder rules —
+  the seven laws of INTEL_REPORT §4.3); every auto-load returns a
+  `routing_reason`, and each model card shows "router says" with the reason.
+- **A real app on the system.** `adonisllm-server` and `adonisllm-<engine>`
+  in ps/top (never a generic process); systemd user unit included. Model list
+  self-refreshes when downloads finish (↻ button for manual).
 - **Honest by construction.** Explicit load/unload (nothing loads behind your
   back), cancel-mid-load, a VRAM guard that refuses with arithmetic instead of
   crashing, per-engine error memory surfaced in the UI, and every claim in the

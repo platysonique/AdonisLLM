@@ -160,6 +160,12 @@ backends**. Same-backend placement collapsed combined throughput 2.3×.
    parallel slots reached **84.7 tok/s aggregate (3.2× its single-stream)**
    and beat Vulkan (≈62 t/s plateau) — SYCL is the throughput lane, Vulkan
    the latency lane (§7).
+7. **I-quants → SYCL**: the 27B IQ3_M was the first dual-runner where SYCL
+   won decode (7.0 vs 5.9 t/s) *and* long-prompt e2e — importance-matrix
+   dequant favors XMX (§3, homecoming).
+
+All seven laws are implemented in the router (`engines/placement.py`); every
+auto-placement returns a `routing_reason` citing the measurement behind it.
 
 ## 5. Discoveries: toolchain + engine capability (with reproductions)
 

@@ -484,9 +484,9 @@ const EP=[
   ["POST","/v1/chat/completions","Chat with SSE streaming, tools, GBNF grammar, json_schema, and the full sampler chain; model accepts ids, nicknames, or MAIN (sole loaded model).","The main talk-to-a-model door. Any OpenAI SDK works unchanged.","curl :11500/v1/chat/completions -d '{\"model\":\"coder\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'"],
   ["POST","/v1/embeddings","Vectors from the loaded model. Generative models default to last-token pooling; dedicated embedders (BERT-family, auto-detected) use their own declared pooling.","Turns text into numbers for search/memory features — works with chat models and purpose-built embedders alike.","curl :11500/v1/embeddings -d '{\"model\":\"coder\",\"input\":[\"hello\"]}'"]]],
  ["Models & lifecycle",[
-  ["GET","/admin/models","Full registry with sizes, quants, context, VRAM-fit, aliases, loaded_on.","The catalog behind the left panel.","curl :11500/admin/models"],
+  ["GET","/admin/models","Full registry with sizes, quants, context, VRAM-fit, aliases, loaded_on, and the router's recommendation with its reason. ?refresh=true busts the scan cache (downloads also do this automatically).","The catalog behind the left panel.","curl :11500/admin/models"],
   ["GET","/admin/models/card?id=X","One model's complete typed-metadata card.","The details pane, as JSON.","curl ':11500/admin/models/card?id=coder'"],
-  ["POST","/admin/models/load","Explicit load onto auto|sycl|vulkan|kaimera with ctx/gpu_layers/kv/pooling/draft opts; VRAM-guarded.","Nothing loads by itself — this is the on switch.","-d '{\"model_id\":\"coder\",\"engine\":\"auto\"}'"],
+  ["POST","/admin/models/load","Explicit load onto auto|sycl|vulkan|kaimera with ctx/gpu_layers/kv/pooling opts; spec_type:'draft-mtp'+draft_max enable embedded-MTP speculative decode; VRAM-guarded. engine:auto returns routing_reason.","Nothing loads by itself — this is the on switch.","-d '{\"model_id\":\"coder\",\"engine\":\"auto\"}'"],
   ["POST","/admin/models/unload","Unload one engine's model, or all with {}.","The off switch.","-d '{\"engine\":\"llamacpp_vulkan\"}'"],
   ["POST","/admin/engines/cancel","Abort an in-flight load (engine or all); reports 'cancelled', never a fake crash.","The mid-load Cancel button, as an API.","-d '{}'"]]],
  ["Nicknames (roles)",[

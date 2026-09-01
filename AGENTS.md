@@ -15,8 +15,10 @@ Proprietary © Adonis Carcamo. Private, local-only repo (no remote by design).
   education layer: nerd truth → plain segue → example) + verification together.
 
 ## Layout
-`adonisllm/` server (FastAPI :11500), engines (llamacpp_sycl/vulkan, kaimera),
-models (registry/downloader/aliases/hardware), ui/static/index.html (whole UI).
+`adonisllm/` server (FastAPI :11500), engines (llamacpp_sycl/vulkan, kaimera,
+placement.py = the 7 routing laws), models (registry/downloader/aliases/
+hardware), ui/static/index.html (whole UI). Processes are named:
+adonisllm-server + adonisllm-<engine> (symlink exec — keep it).
 `scripts/` builds + benchmark harnesses. `docs/` — `INTEL_REPORT.md` is the
 official findings document (integrate, don't add parallel reports).
 
