@@ -101,6 +101,23 @@ Measured through `/v1/embeddings` (1024-dim output):
 | Vulkan | **23.8 req/s** | 19 texts/s (batching *hurt*) |
 | SYCL | 21.0 req/s | **31 texts/s (+48%)** |
 
+**The founding model runs (homecoming, 2026-08-31).** The 27B
+hybrid-linear-attention model (Gated-DeltaNet class, IQ3_M importance-matrix
+quant, 14.1GB, 262k declared context) — the checkpoint this project was
+started to serve — loads and generates on BOTH backends on the 16GB card:
+SYCL **7.0 t/s** decode / 17.0s long-prompt e2e vs Vulkan 5.9 t/s / 18.7s.
+Two findings: (1) no capability edge — the newest attention class runs on
+both lanes; (2) **the first dual-runner where SYCL wins decode** — the
+differentiator is the IQ (importance-matrix) quant format, whose dequant
+favors XMX → new placement rule: I-quants → SYCL (implemented, citable to
+this run). Kaimera at 27B is not attemptable in v0 (two full weight copies);
+this is the concrete case for v2 shared-weights/zero-copy.
+
+**Reranker lane validated.** A BERT-family reranker served llama-server's
+native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
+the retrieval trio (embed → rerank → generate) is now proven end-to-end at
+the child level; first-class engine lane is queued.
+
 Routing law #6 (§4.3) extends to embeddings: Vulkan for interactive
 single-text calls, SYCL for bulk vectorization. **Kaimera applies this
 automatically**: embeddings are prefill-class work (no decode phase, so the

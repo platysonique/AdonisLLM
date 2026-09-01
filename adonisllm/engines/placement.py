@@ -12,13 +12,22 @@ SYCL_ONLY_ARCHS = {"gpt-oss", "granitehybrid"}
 
 
 def decide(arch: str, is_embedder: bool, workload: str,
-           loaded_map: dict[str, str], kaimera_available: bool) -> tuple[str, str]:
+           loaded_map: dict[str, str], kaimera_available: bool,
+           quant: str = "") -> tuple[str, str]:
     """(engine_name, reason). loaded_map: engine -> model path currently held."""
     # 1) capability rules outrank everything (a crash is slower than any lane)
     if arch in SYCL_ONLY_ARCHS:
         return ("llamacpp_sycl",
                 f"capability rule: '{arch}' crashes the Vulkan backend "
                 "(INTEL_REPORT D3/D4) — SYCL is its only lane")
+
+    # 1b) I-quants (importance-matrix): measured on the GDN-27B IQ3_M —
+    #     SYCL beat Vulkan on BOTH decode (+19%) and long-prompt e2e, the only
+    #     dual-runner where Vulkan lost decode. IQ dequant favors XMX.
+    if quant.startswith("IQ") and "llamacpp_sycl" not in loaded_map:
+        return ("llamacpp_sycl",
+                "I-quant rule: SYCL wins both phases on IQ quants "
+                "(27B IQ3_M homecoming run: 7.0 vs 5.9 t/s decode)")
 
     # 2) embedders: Kaimera gives both measured lanes automatically
     if is_embedder:
