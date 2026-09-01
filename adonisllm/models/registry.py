@@ -160,7 +160,8 @@ def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
         path=str(p), format="gguf",
         family=_family_of(arch) if arch else "unknown",
         architecture=arch, quant=quant, size_bytes=size, context_length=ctx,
-        has_mmproj=has_mmproj, fits_vram=fits,
+        has_mmproj=has_mmproj, is_embedder=arch in _EMBEDDER_ARCHS,
+        fits_vram=fits,
         recommended_engine="llamacpp_sycl",
     )
 
