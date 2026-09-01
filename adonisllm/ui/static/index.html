@@ -508,7 +508,7 @@ $("endpoints").innerHTML=`<button class="close ghost" onclick="toggleEndpoints()
   <h1>API Endpoints</h1>
   <div class="sub">Every door into the server — the engineer's description first, the plain meaning, then a copy-paste example. Base: <b id="epbase"></b></div>`+
   EP.map(([g,rows])=>`<h3>${g}</h3>`+rows.map(([m,path,n,l,ex])=>
-    `<div class="ep"><span class="mth">${m}</span><b style="font:700 13.5px var(--mono);color:var(--fg);letter-spacing:.3px">${path}</b>
+    `<div class="ep"><span class="mth">${m}</span><b style="font:700 15px var(--mono);color:var(--fg);letter-spacing:.3px">${path}</b>
      <div class="nerd">${n}</div><div class="plain">${l}</div><div class="ex">${ex}</div></div>`).join("")).join("");
 function toggleEndpoints(){const h=$("endpoints");
   const b=$("epbase"); if(b)b.textContent=location.origin;
