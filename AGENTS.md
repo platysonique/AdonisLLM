@@ -11,6 +11,8 @@ Proprietary © Adonis Carcamo. Private, local-only repo (no remote by design).
   their reason (`last_error`); the VRAM guard refuses with arithmetic.
 - **Measure in the app.** Claims ship with logs (`logs/*_results.txt`); defaults
   trace to a measurement in `docs/INTEL_REPORT.md`.
+- **Invention bookkeeping**: anything novel lands in
+  `docs/INVENTION_INVENTORY.md` in the SAME commit that builds it.
 - **Every capability = one delivery**: API + UI + docs (incl. the in-app HELP
   education layer: nerd truth → plain segue → example) + verification together.
 

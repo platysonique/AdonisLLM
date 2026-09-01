@@ -76,6 +76,7 @@ always, and falls through runtime failures with the reason reported.
 | Document | Contents |
 |---|---|
 | [docs/INTEL_REPORT.md](docs/INTEL_REPORT.md) | The findings report: 16-model census, concurrency matrices, toolchain discoveries, research references |
+| [docs/INVENTION_INVENTORY.md](docs/INVENTION_INVENTORY.md) | What's OURS: inventions (prior-art-checked), discoveries, candidates — IP holder Adonis Carcamo |
 | [docs/MATRIX_BENCH_REPORT.md](docs/MATRIX_BENCH_REPORT.md) | Multi-model × multi-engine matrix (24 combos) |
 | [docs/KAIMERA_ENGINE.md](docs/KAIMERA_ENGINE.md) | Cross-backend disaggregation design + ladder |
 | [docs/RESEARCH_FINDINGS.md](docs/RESEARCH_FINDINGS.md) | The locked research base (engines, Arc tuning, reuse map) |
