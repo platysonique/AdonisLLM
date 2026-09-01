@@ -40,8 +40,8 @@ knobs. That leaves three things on the table, and those three things are our moa
 ```
                        ┌───────────────────────────────────────────┐
    OpenAI clients ───▶ │  HTTP API  (FastAPI, :11500)               │
-   (any SDK, curl)     │  /v1/chat/completions  /v1/embeddings ...  │
-                       │  + native: /v1/rerank  /admin/*  /ui       │
+   (any SDK, curl)     │  /v1/chat|completions  /v1/embeddings      │
+                       │  /v1/tokenize|detokenize  /admin/*  /ui    │
                        └───────────────┬───────────────────────────┘
                                        │
                     ┌──────────────────▼──────────────────┐
@@ -102,6 +102,13 @@ knobs. That leaves three things on the table, and those three things are our moa
 - **Permissive deps only.** MIT / Apache-2.0 / BSD. The product itself is
   proprietary © Adonis Carcamo.
 - **Arc truth.** Never trust generic "Intel GPU" claims; measure on *this* A770.
+
+### Port ownership law (added 2026-09-01)
+A child port is adopted only if WE bound it. `port_owner()` resolves the
+listening PID straight from `/proc/net/tcp` + `/proc/<pid>/fd` (no subprocess,
+no parsing of tool output); load refuses a squatted port by PID, `/health`
+counts only while our own child is alive, and shutdown reaps every child.
+Lesson class: a port answering is not evidence your process is running.
 
 ## 5. Media / model surface (target)
 

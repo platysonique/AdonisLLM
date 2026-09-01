@@ -89,11 +89,34 @@ Raw benchmark logs are committed under `logs/` and reproducible via
 ## API surface (v0)
 
 OpenAI-compatible: `/v1/models` (incl. nickname cards), `/v1/chat/completions`
-(SSE, tools, grammar, JSON-schema, full sampler set), `/v1/embeddings`
-(generative: last-token pooling; dedicated embedders auto-detected with native pooling — measured: SYCL +48% on batch, Vulkan best single-shot). Admin: hardware/engines/models,
-HF search + per-file quant download, explicit load/unload/cancel, nicknames
-CRUD + rename/hot-swap (`/admin/aliases`), server info. Swagger at `/docs`.
+(SSE, tools, grammar, JSON-schema, full sampler set, per-token logprobs),
+`/v1/completions` (legacy raw-prompt — NO chat template, for code tools and
+continuation; `echo`/`suffix`/`best_of` refused with 400 rather than silently
+ignored), `/v1/embeddings` (generative: last-token pooling; dedicated
+embedders auto-detected with native pooling — measured: SYCL +48% on batch,
+Vulkan best single-shot), `/v1/tokenize` + `/v1/detokenize` (the loaded
+model's own tokenizer). Chat and completions share one sampler-surface
+definition, so the routes cannot drift on what they accept. Admin:
+hardware/engines/models, HF search + per-file quant download, explicit
+load/unload/cancel, nicknames CRUD + rename/hot-swap (`/admin/aliases`),
+chat-template browser (`/admin/chat_templates`), server info. Swagger at `/docs`.
+
+Model correctness: a 70-template chat-format library; models shipping without
+an embedded template get one selected automatically by **vocabulary
+validation** — candidates whose control tokens the model's GGUF vocabulary
+lacks are rejected as impossible; ties return *ambiguous* rather than a silent
+pick; every auto-selection carries a citable reason. Reasoning models get
+their `<think>` trace separated from the answer (`reasoning_content`), with a
+per-request thinking on/off switch for families whose template supports it.
 
 Reliability: certified by a two-wave hardening campaign — 384-generation soak
 with zero failures, honest crash recovery, constrained-decode conformance on
-both engines (INTEL_REPORT §7).
+both engines (INTEL_REPORT §7). Process honesty: children are reaped on
+shutdown, and a load refuses to adopt a port it did not bind (naming the
+squatting PID) — a health probe against a foreign process can never report a
+load that did not happen.
+
+The UI teaches itself: every knob hovers a nerd-truth → plain-language →
+example card, and HELP carries HOW-TO/WHEN-TO guides (forcing output shape,
+embeddings + the RAG recipe, chat vs raw completion, knob recipes by job,
+tool calling, logprobs/tokenize).

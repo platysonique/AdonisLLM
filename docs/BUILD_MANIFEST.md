@@ -173,4 +173,8 @@ this section still read as untouched.)*
       exactly twice in the package — the declaration and the dataclass default.
       No flag was ever passed. Now false until actually delivered.
 - [ ] LoRA adapters: pass `--lora`, validate, then re-declare the capability
+- [x] UI education layer round 2 (operator, 2026-09-01): six HOW-TO/WHEN-TO
+      help sections (force output, embeddings+RAG recipe, chat vs raw, knob
+      recipes, tool calling, logprobs/tokenize) + hover ?s on the grammar and
+      JSON-schema boxes; verified rendered in-browser, zero console errors
 - [ ] Download persistence: jobs die with the server process (in-memory) — persist job table + auto-resume on boot (flaw found 2026-08-31)
