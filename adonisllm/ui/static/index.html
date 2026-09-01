@@ -5,9 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdonisLLM</title>
 <style>
-  :root{--bg:#0b0e14;--panel:#131826;--edge:#232b3d;--fg:#dce3f2;--dim:#8b96ad;
+  :root{--bg:#131722;--panel:#1a2030;--edge:#2c3550;--fg:#dce3f2;--dim:#8b96ad;
         --acc:#4f8ff7;--good:#3fcf8e;--warn:#f7b955;--bad:#f76c6c;--mono:ui-monospace,monospace}
-  *{box-sizing:border-box;margin:0;padding:0}
+  *{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;
+     scrollbar-color:#323d5c transparent}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#323d5c;border-radius:5px;
+    border:2px solid var(--bg)}
+  ::-webkit-scrollbar-thumb:hover{background:#4f8ff7}
   body{background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;min-height:100vh}
   header{padding:10px 20px;border-bottom:1px solid var(--edge)}
   .hrow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -20,7 +26,7 @@
   section{border-right:1px solid var(--edge);overflow-y:auto;padding:14px}
   section:last-child{border-right:none}
   h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:12px 0 8px}
-  input,textarea,select,button{background:#0e1320;color:var(--fg);border:1px solid var(--edge);
+  input,textarea,select,button{background:#151b29;color:var(--fg);border:1px solid var(--edge);
     border-radius:6px;padding:7px 9px;font:inherit;width:100%}
   select{width:auto}
   button{cursor:pointer;width:auto;background:var(--acc);border:none;color:#fff;font-weight:600}
@@ -57,9 +63,9 @@
     font:12px var(--mono);padding:4px 0;border-bottom:1px solid var(--edge)}
   /* ---------- education layer ---------- */
   .qm{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;
-    border-radius:50%;background:#1c2233;color:var(--dim);font-size:10px;cursor:help;
+    border-radius:50%;background:#242c42;color:var(--dim);font-size:10px;cursor:help;
     margin-left:5px;flex:none}
-  #tip{position:fixed;z-index:60;max-width:360px;background:#0e1626;border:1px solid var(--acc);
+  #tip{position:fixed;z-index:60;max-width:360px;background:#1a2233;border:1px solid var(--acc);
     border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;display:none;
     box-shadow:0 8px 30px rgba(0,0,0,.5)}
   #tip .nerd{color:var(--fg)} #tip .plain{color:#9fbfae;margin-top:5px}
