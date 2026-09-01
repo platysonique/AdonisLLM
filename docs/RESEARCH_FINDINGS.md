@@ -145,3 +145,14 @@ reuse the *design* (role/content/embedding/scope + cosine recall) but implement 
   mmproj), Qwen2.5-Coder-7B-Q8, Llama-3.2-1B tool-calling, Dolphin-3B.
 - **Ports in use** (avoid): 1234 (LM Studio), 11434 (Ollama), 8766-9024 (Rozi/SeisMEC),
   5432 (pg), 3847 (rzbrowse). **AdonisLLM → :11500.**
+
+
+---
+
+## ADDENDUM (2026-08-31): measurement superseded parts of this base
+The live campaign refined this document — where they differ, MEASUREMENT wins:
+- Prefill/decode splits, census, concurrency laws, hardening: see
+  `INTEL_REPORT.md` (official findings, §§3-7).
+- Engine defaults now: `-b/-ub 1024`, FA on (per-backend truth in §7),
+  `--pooling last` for embeddings, SYCL_CACHE_PERSISTENT=0 forced.
+- D6: backend + KV-quant numerics are part of the generation contract.

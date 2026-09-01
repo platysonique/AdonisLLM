@@ -4,7 +4,7 @@
 > LM Studio's worst nightmare: multi-engine, fully parameterized, any-model,
 > and actually built for Arc.
 
-**Owner:** Adonis Carcamo · **Status:** v0 scaffold · **Primary target:** Intel Arc A770 (Alchemist) → Battlemage next.
+**Owner:** Adonis Carcamo · **Status:** v1 — engines live, hardened, documented · **Primary target:** Intel Arc A770 (Alchemist) → Battlemage next.
 
 ---
 
@@ -78,9 +78,10 @@ knobs. That leaves three things on the table, and those three things are our moa
 | **Hardware** | `adonisllm/models/hardware.py` | Detect Arc GPUs, VRAM, oneAPI/Level-Zero, dispatch profile. |
 | **Model registry** | `adonisllm/models/registry.py` | Catalog of local + known models; arch detection; quant-vs-VRAM sizing; engine hint. |
 | **Downloader** | `adonisllm/models/downloader.py` | Pull any repo from HuggingFace into `models/`. Streaming progress. |
+| **Nicknames** | `adonisllm/models/aliases.py` | Persistent role-names → model ids; rename + hot-swap; resolves at the `_get_model` chokepoint. |
 | **Engine ABC** | `adonisllm/engines/base.py` | `load / unload / generate / stream / embed / tokenize` contract. |
 | **Router** | `adonisllm/engines/router.py` | Arc-aware engine selection + fallback chain. |
-| **Engines** | `adonisllm/engines/*.py` | `llamacpp_sycl`, `llamacpp_vulkan`, `openvino_ir`, `vllm_xpu`. |
+| **Engines** | `adonisllm/engines/*.py` | LIVE: `llamacpp_sycl`, `llamacpp_vulkan`, `kaimera` (cross-backend prefill/decode). Planned: `openvino_ir`, `vllm_xpu`. |
 | **Brain** | `adonisllm/brain/*.py` | Chat-template translator, system-prompt, memory, embeddings. |
 | **Server** | `adonisllm/server/*.py` | FastAPI app + OpenAI-compatible routers + schemas. |
 | **UI** | `adonisllm/ui/` | Simple web console: browse/download models, load, playground, all params. |

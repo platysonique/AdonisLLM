@@ -93,6 +93,14 @@ Load explicitly (nothing loads automatically): select the model → choose an
 engine (`auto`, `sycl`, `vulkan`, or `kaimera`) → Load. The VRAM budget guard
 refuses loads that cannot fit, with the arithmetic shown.
 
+### Nicknames (roles)
+
+Give any model a purpose-name from its card (`Set nickname`) or the API:
+`POST /admin/aliases {"alias":"coder","model_id":"<id>"}`. Every endpoint then
+accepts `"coder"` as the model. Click a pill to rename; PATCH with
+`{"model_id":..., "hot_swap":true}` re-targets the role and swaps the loaded
+occupant live.
+
 ## 7. Configuration
 
 Environment (prefix `ADONIS_`, e.g. in `.env`):
@@ -115,3 +123,4 @@ Environment (prefix `ADONIS_`, e.g. in `.env`):
 | Vulkan child on CPU / 0 GPUs | `mesa-vulkan-drivers` missing, or check `vulkaninfo` |
 | icpx build fails on `<cfenv>` | `CPATH` from a sourced `setvars.sh` — our script unsets it |
 | "insufficient VRAM" on load | the guard's arithmetic is shown; unload something or pick a smaller quant |
+| embeddings 400 "pooling" | generative models need pooling: default is `--pooling last`; dedicated embedders can pass `pooling` in the load request |

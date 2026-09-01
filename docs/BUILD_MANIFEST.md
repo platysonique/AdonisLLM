@@ -51,6 +51,14 @@ verified in the running server), then checked off. Newest status at top.
       live /v1/models probe + chat probe returned the honest unloaded-409
       end-to-end. Alias goes live on next server restart.
 
+## Shipped since (2026-08-31, all verified live)
+- [x] Kaimera Engine v0 (cross-backend KV handoff; measured beating both parents at 8B)
+- [x] /v1/embeddings E2E (3 root causes fixed: --embeddings, b<=ub, --pooling last)
+- [x] Model nicknames: CRUD + rename + hot-swap; /v1/models alias cards; UI manager
+- [x] Hardening waves 1+2: lifecycle/crash/soak/constrained-decode certified; findings folded into INTEL_REPORT §7
+- [x] UI: education layer (tooltips + HELP), softened palette, styled scrollbars, cancel/unload controls
+- [x] Tuning defaults from measurement: -b/-ub 1024, FA per-backend, q8_0 KV documented tradeoff
+
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
 - [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)

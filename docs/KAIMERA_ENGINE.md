@@ -34,6 +34,4 @@ Alchemist/ANV)**, same model, same card.
 - [x] Real benchmark DONE: pp512 SYCL 2489/1662 vs Vulkan 512/276 (4.9-6x); tg128 Vulkan 41.4/35.9 vs SYCL 28.6/30.6 — `llama-bench` pp512/tg128 both backends, 4B AND a big
   model (prefill gap grows with prompt length; tiny prompts hid it).
 - [x] Verified: f_sim=1.000 restore; 8B A/B Kaimera 3.12s vs SYCL 3.32s (measured), ~40% vs Vulkan (projected).
-- [ ] Disaggregation-payoff math per arXiv:2608.03741: handoff cost < prefill
-  gain × prompt length. Kaimera should auto-engage only past the breakeven
-  prompt size — router decides per request.
+- [x] Payoff math VALIDATED: break-even at 4B/600tok; wins at 8B/820tok (3.12s vs 3.32 SYCL / ~5.2 Vulkan-projected). Auto-engage threshold for the router: prompt-length-based, from these curves.

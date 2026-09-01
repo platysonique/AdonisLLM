@@ -28,6 +28,11 @@ built on that fact:
 - **Every knob reachable.** The full llama.cpp sampler surface (min_p, DRY,
   XTC, mirostat, dynatemp, GBNF grammar, JSON-schema decode, ordered sampler
   chains) as first-class API fields — knobs most tools hide.
+- **Nicknames (roles).** Map a purpose-name ("coder", "rozi-main") to any
+  model; every API accepts the nickname as the model id, aliases appear as
+  first-class `/v1/models` cards, and PATCH supports live rename and
+  **hot-swap** — repoint the role and the new model takes over the same engine
+  mid-session. Your software calls the role; you decide who holds the job.
 - **Honest by construction.** Explicit load/unload (nothing loads behind your
   back), cancel-mid-load, a VRAM guard that refuses with arithmetic instead of
   crashing, per-engine error memory surfaced in the UI, and every claim in the
@@ -75,7 +80,12 @@ Raw benchmark logs are committed under `logs/` and reproducible via
 
 ## API surface (v0)
 
-OpenAI-compatible: `/v1/models`, `/v1/chat/completions` (SSE, tools, grammar,
-JSON-schema, full sampler set), `/v1/embeddings`. Admin: hardware/engines/
-models, HF search + per-file quant download, explicit load/unload/cancel,
-server info. Swagger at `/docs`.
+OpenAI-compatible: `/v1/models` (incl. nickname cards), `/v1/chat/completions`
+(SSE, tools, grammar, JSON-schema, full sampler set), `/v1/embeddings`
+(last-token pooling default, per-load override). Admin: hardware/engines/models,
+HF search + per-file quant download, explicit load/unload/cancel, nicknames
+CRUD + rename/hot-swap (`/admin/aliases`), server info. Swagger at `/docs`.
+
+Reliability: certified by a two-wave hardening campaign — 384-generation soak
+with zero failures, honest crash recovery, constrained-decode conformance on
+both engines (INTEL_REPORT §7).
