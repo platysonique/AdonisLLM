@@ -225,3 +225,11 @@ this section still read as untouched.)*
       organization); exactly-one foreign known vendor = the trainer, whose
       card outranks the arch default. Fleet re-swept: 21/21 OK, only the
       wrong model changed, no false positives (OmniClaw/Dolphin untouched).
+- [x] **Kaimera v2 source PRESERVED as integrated code** (2026-09-01): the
+      invention's changes existed only as uncommitted edits in the git-ignored
+      vendor tree + stale dev snapshots — one vendor update from destruction.
+      Now: committed inside vendor/llama.cpp (b0c461455 + 6af85ce70 on base
+      458681e1d), authoritative machine-generated full diff tracked in OUR
+      repo (kaimera_v2/integration/, 8 files, with rebuild+gate instructions),
+      dev snapshots archived for provenance. The invention is integrated
+      source with a durable record — not a folder of patches.
