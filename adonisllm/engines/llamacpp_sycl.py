@@ -116,6 +116,7 @@ class LlamaCppSyclEngine(Engine):
             "-ctv", opts.get("cache_type_v", "q8_0"),
             "-c", ctx,
             "--jinja",                  # correct chat templates / tool calling
+            "--embeddings",             # enable /v1/embeddings on the child
             "-np", str(opts.get("parallel", 1)),
         ]
         if opts.get("continuous_batching", True):
