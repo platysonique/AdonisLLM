@@ -65,8 +65,9 @@
   #tip .nerd{color:var(--fg)} #tip .plain{color:var(--good);margin-top:5px}
   #tip .ex{color:var(--dim);margin-top:5px;font:11px var(--mono)}
   #helpbtn{margin-left:8px;background:transparent;border:1px solid var(--edge);color:var(--dim)}
-  #help{position:fixed;inset:4% 8%;z-index:50;background:var(--bg);border:1px solid var(--acc);
-    border-radius:12px;padding:22px 28px;overflow-y:auto;display:none}
+  #help{position:fixed;top:4%;bottom:4%;left:50%;transform:translateX(-50%);
+    width:min(860px,94vw);z-index:50;background:var(--bg);border:1px solid var(--acc);
+    border-radius:12px;padding:24px 34px;overflow-y:auto;display:none}
   #help h1{font-size:20px;margin-bottom:4px}
   #help .sub,#help h3,#help .nerd,#help .plain,#help .ex{max-width:68ch}
   #help .sub{color:var(--dim);font-size:13px;margin-bottom:16px}
