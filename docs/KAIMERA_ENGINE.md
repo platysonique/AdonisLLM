@@ -48,3 +48,20 @@ KV handoff found). Watch item: llama.cpp #21266 proposes inter-instance P/D
 disaggregation — the field is walking toward this neighborhood. **v2 (dma-buf
 zero-copy cross-API KV) is promoted to the top of the research queue**: it is
 the rung that remains ours after general P/D disaggregation arrives elsewhere.
+
+## v2 PRIMITIVE PROVEN (2026-08-31 23:11 CDT)
+`kaimera_v2/dmabuf_bridge.c` — the load-bearing mechanism, reduced to practice
+on the A770 (i915/xe + Level-Zero + Mesa ANV):
+
+| Step | Result |
+|---|---|
+| L0 device alloc w/ dma-buf export | ✅ fd exported |
+| 64MB pattern written via immediate command list | 58.9 ms |
+| **Vulkan import of the SAME VRAM** | **0.031 ms — zero bytes copied** |
+| Read-back through Vulkan | **BYTES MATCH** (25.2 ms staging copy) |
+| v0 tmpfs round-trip (same 64MB) | 53.3 ms |
+| **Handoff-cost ratio** | **1746× — effectively eliminated** |
+
+What remains is engineering, not feasibility: teach ggml's SYCL backend to
+allocate KV slots exportable, teach the Vulkan backend to import them, keep
+llama.cpp's identical-layout property. The physics question is answered.

@@ -68,7 +68,8 @@ verified in the running server), then checked off. Newest status at top.
 - [x] MTP VERDICT: 6.87 vs 7.18 t/s — 4% SLOWER on Alchemist at 27B/IQ3_M (dispatch-bound verification overhead); serve non-MTP quant; revisit on Battlemage/Kaimera-v2
 - [ ] First-class rerank lane (engine --rerank + /v1/rerank proxy)
 - [ ] Idle-TTL auto-unload (last_used tracking already live)
-- [ ] **Kaimera v2: dma-buf zero-copy cross-API KV — PRIORITY RAISED** (field converging: llama.cpp #21266; this rung is the durable moat)
+- [x] **Kaimera v2 PRIMITIVE PROVEN**: L0→Vulkan dma-buf zero-copy on the A770 — 0.031ms import, byte-verified, 1746× vs v0 handoff (kaimera_v2/dmabuf_bridge.c)
+- [ ] Kaimera v2 integration: exportable KV allocs in ggml-sycl + import in ggml-vulkan (engineering, feasibility proven)
 - [ ] Kaimera auto-engage on long prompts (breakeven curves exist)
 - [ ] Vision E2E (mmproj wired, never image-tested)
 - [ ] Embedding batch-crossover sweep (pin the >1 threshold)

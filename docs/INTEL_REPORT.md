@@ -218,6 +218,13 @@ them across GPUs or proposes specialized silicon:
 - SPAD: specialized prefill/decode hardware — arXiv:2510.08544
 - Disaggregation payoff modeling — arXiv:2608.03741 (Forys et al.,
   provenance verified in-session via the arXiv API)
+- **v2 primitive proven (2026-08-31):** a standalone bridge program
+  allocated Level-Zero device memory with dma-buf export, imported the same
+  VRAM into Vulkan (`VK_EXT_external_memory_dma_buf`), and byte-verified 64MB
+  written by L0 and read by Vulkan — import cost **0.031 ms, zero copies**,
+  vs 53.3 ms for the v0 file handoff (**1746×**). Cross-API zero-copy sharing
+  works on Alchemist with the standard Linux driver stack; the remaining v2
+  work is llama.cpp KV-allocator integration.
 - *Watch item:* llama.cpp #21266 proposes inter-instance prefill/decode
   disaggregation (separate/RPC devices — different shape, same neighborhood).
   The field is converging on this space, which raises the priority of our
