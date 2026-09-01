@@ -188,7 +188,7 @@ that already exist rather than identifying a nameless model's format. The
 resolver was rebuilt on that finding: candidate templates are parsed for the
 control tokens they emit, and any candidate emitting a token **absent from the
 model's actual GGUF vocabulary is rejected as impossible** — on a Qwen-family
-model, 30 of 70 library templates are eliminated this way before ranking.
+model, 33 of 70 library templates are eliminated this way before ranking.
 Survivors rank by control-token agreement (with a bonus for emitting the
 model's real EOS), name overlap serving only as a weak tiebreaker. A tie
 between differing candidates returns **ambiguous rather than a silent pick**,
