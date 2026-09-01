@@ -647,6 +647,19 @@ def create_app() -> FastAPI:
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex)) from ex
 
+    # ROUTE-ORDER LAW: static /bindings MUST register before /{name},
+    # or FastAPI captures "bindings" as a project name and 404s.
+    @app.get("/admin/projects/bindings")
+    async def bindings_get():
+        return {"bindings": prompt_projects.get_bindings()}
+
+    @app.post("/admin/projects/bindings")
+    async def bindings_set(body: BindingSet):
+        try:
+            return {"bindings": prompt_projects.set_binding(body.model_id, body.project)}
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+
     @app.get("/admin/projects/{name}")
     async def projects_get(name: str):
         p = prompt_projects.get_project(name)
@@ -683,17 +696,6 @@ def create_app() -> FastAPI:
         e = prompt_projects.expand(name, body.text)
         return {"text": e.text, "used": e.used,
                 "unknown": e.unknown, "cycles": e.cycles}
-
-    @app.get("/admin/projects/bindings")
-    async def bindings_get():
-        return {"bindings": prompt_projects.get_bindings()}
-
-    @app.post("/admin/projects/bindings")
-    async def bindings_set(body: BindingSet):
-        try:
-            return {"bindings": prompt_projects.set_binding(body.model_id, body.project)}
-        except FileNotFoundError as ex:
-            raise HTTPException(status_code=404, detail=str(ex)) from ex
 
     @app.get("/admin/models/params")
     async def model_params(model_id: str):
