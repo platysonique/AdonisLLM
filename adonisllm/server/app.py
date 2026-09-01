@@ -64,6 +64,11 @@ class FilesRequest(BaseModel):
     repo_id: str
 
 
+class AliasRequest(BaseModel):
+    alias: str
+    model_id: str
+
+
 def _persist_env(key: str, value: str) -> None:
     """Write KEY=value into the project .env (gitignored), replacing any prior."""
     env_path = ROOT / ".env"
@@ -213,10 +218,6 @@ def create_app() -> FastAPI:
         return d
 
     # --- nicknames ------------------------------------------------------
-    class AliasRequest(BaseModel):
-        alias: str
-        model_id: str
-
     @app.get("/admin/aliases")
     async def list_aliases():
         return {"aliases": aliases.all_aliases()}
