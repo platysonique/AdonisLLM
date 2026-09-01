@@ -162,6 +162,14 @@ class KaimeraEngine(Engine):
         async for d in self._decode.stream(req):
             yield d
 
+    async def tokenize(self, text: str) -> list[int]:
+        # Both children hold the same model, so either tokenizes identically;
+        # use the decode child, which is the one always resident.
+        return await self._decode.tokenize(text)
+
+    async def detokenize(self, tokens: list[int]) -> str:
+        return await self._decode.detokenize(tokens)
+
     async def embed(self, texts: list[str], model_ref: str | None = None):
         # Embeddings are prefill-class work (one forward pass, no decode phase)
         # — so Kaimera's phase-specialist rule applies here too: batches go to

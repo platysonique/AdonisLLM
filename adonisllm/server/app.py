@@ -19,13 +19,16 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
 from ..config import ROOT, get_settings, reload as reload_settings
-from ..engines.base import EngineCapabilityError, EngineError
+from ..engines.base import (EngineCapabilityError, EngineError,
+                            GenerationRequest)
 from ..engines.router import (available_engines, get_engine, live_engines,
                               plan, select_engine)
 from ..models import aliases, downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
     CompletionRequest,
+    DetokenizeRequest,
+    TokenizeRequest,
     ChatCompletionRequest,
     DownloadRequest,
     EmbeddingsRequest,
@@ -620,6 +623,35 @@ def create_app() -> FastAPI:
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
+
+    @app.get("/admin/capabilities/audit")
+    async def capabilities_audit():
+        """Declared vs delivered. Any gap here is a defect, not a roadmap."""
+        from ..engines.audit import audit_all
+        return audit_all(live_engines() or [get_engine(n)
+                                            for n in ("llamacpp_sycl",
+                                                      "llamacpp_vulkan")])
+
+    # --- tokenizer surface ----------------------------------------------
+    @app.post("/v1/tokenize")
+    async def tokenize(body: TokenizeRequest):
+        req = GenerationRequest(model=body.model, prompt=body.content)
+        engine = await _resolve_engine(req, False)
+        try:
+            toks = await engine.tokenize(body.content)
+        except EngineCapabilityError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        return {"model": req.model, "tokens": toks, "count": len(toks)}
+
+    @app.post("/v1/detokenize")
+    async def detokenize(body: DetokenizeRequest):
+        req = GenerationRequest(model=body.model, prompt="")
+        engine = await _resolve_engine(req, False)
+        try:
+            text = await engine.detokenize(body.tokens)
+        except (EngineCapabilityError, AttributeError) as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        return {"model": req.model, "content": text}
 
     # --- OpenAI: legacy completions (raw prompt, NO chat template) -------
     @app.post("/v1/completions")

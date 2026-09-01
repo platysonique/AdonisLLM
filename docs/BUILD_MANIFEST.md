@@ -165,4 +165,21 @@ this section still read as untouched.)*
       alive; and a shutdown hook terminates children so orphans stop being
       created. Verified: refusal fires and is reported in `fallback_errors`;
       zero children survive server shutdown.
+- [x] **Capability audit — the instrument whose absence caused all of this**:
+      `EngineCapabilities` was authored as a DESIGN DOCUMENT (every flag set to
+      what llama.cpp can do, before anything was wired) and nothing ever
+      compared declaration to delivery. `engines/audit.py` now does it
+      mechanically — each capability names its evidence (an overridden method,
+      a launch flag, or a surviving payload field) and any flag that cannot
+      produce it is reported as a defect. Exposed at
+      GET /admin/capabilities/audit. Caught `tokenize` unimplemented on Kaimera
+      on its own. Currently: 0 gaps across all three engines.
+- [x] **`/v1/tokenize` + `/v1/detokenize`**: `tokenize=True` was declared while
+      the base class raised EngineCapabilityError and no route existed.
+      Delivered against the child's /tokenize; verified round-trip
+      'hello world' -> [15339, 1917] -> 'hello world'.
+- [x] **`lora` retracted**: declared true while the string "lora" appeared
+      exactly twice in the package — the declaration and the dataclass default.
+      No flag was ever passed. Now false until actually delivered.
+- [ ] LoRA adapters: pass `--lora`, validate, then re-declare the capability
 - [ ] Download persistence: jobs die with the server process (in-memory) — persist job table + auto-resume on boot (flaw found 2026-08-31)

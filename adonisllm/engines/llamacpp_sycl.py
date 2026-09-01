@@ -96,7 +96,9 @@ class LlamaCppSyclEngine(Engine):
             chat=True, completion=True, stream=True, embeddings=True,
             tools=True, vision_input=True, tokenize=True, logprobs=True,
             grammar=True, json_schema=True, speculative=True,
-            continuous_batching=True, lora=True, kv_cache_quant=True,
+            # lora stays FALSE until a --lora flag is actually passed and
+            # tested. Declaring it was the same lie as `completion: true`.
+            continuous_batching=True, lora=False, kv_cache_quant=True,
             flash_attention=True,
         )
 
@@ -458,6 +460,18 @@ class LlamaCppSyclEngine(Engine):
                         yield StreamDelta(tool_call=delta["tool_calls"][0], channel="tool")
                     if ch.get("finish_reason"):
                         yield StreamDelta(finish_reason=ch["finish_reason"])
+
+    async def tokenize(self, text: str) -> list[int]:
+        async with httpx.AsyncClient(timeout=None) as client:
+            r = await client.post(f"{self._base}/tokenize", json={"content": text})
+            r.raise_for_status()
+            return r.json()["tokens"]
+
+    async def detokenize(self, tokens: list[int]) -> str:
+        async with httpx.AsyncClient(timeout=None) as client:
+            r = await client.post(f"{self._base}/detokenize", json={"tokens": tokens})
+            r.raise_for_status()
+            return r.json()["content"]
 
     async def embed(self, texts: list[str], model_ref: str | None = None) -> list[list[float]]:
         async with httpx.AsyncClient(timeout=None) as client:

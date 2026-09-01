@@ -167,6 +167,16 @@ class CompletionRequest(_SamplerSurface):
         )
 
 
+class TokenizeRequest(BaseModel):
+    model: str
+    content: str
+
+
+class DetokenizeRequest(BaseModel):
+    model: str
+    tokens: list[int]
+
+
 class EmbeddingsRequest(BaseModel):
     model: str
     input: str | list[str]
