@@ -114,3 +114,5 @@ verified in the running server), then checked off. Newest status at top.
 - [ ] v1: pipelined prefill/decode overlap (both halves of the card busy)
 - [ ] v2: zero-copy KV via dma-buf (L0 export -> VK_EXT_external_memory_dma_buf)
 - [ ] paper-worthy writeup: cross-API KV sharing on consumer GPUs (see docs/KAIMERA_ENGINE.md)
+
+- [ ] Download persistence: jobs die with the server process (in-memory) — persist job table + auto-resume on boot (flaw found 2026-08-31)
