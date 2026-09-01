@@ -83,14 +83,23 @@ verified in the running server), then checked off. Newest status at top.
 - [x] **Automatic chat-template selection, vocabulary-validated**: registry detects missing embedded templates (4/22); candidates emitting tokens absent from the model's GGUF vocabulary are rejected as impossible (33/70 eliminated on a Qwen model); survivors rank by control-token agreement + real-EOS bonus, name overlap only as tiebreaker; ties return AMBIGUOUS not a silent pick; citable template_reason; explicit override always wins
 
 ## Phase 3 — Multi-engine + brain
-- [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
-- [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)
-- [ ] Brain: chat-template translator (ported/adapted from earlier-project)
-- [ ] `/v1/embeddings` (+ sentence-transformers / engine-native)
-- [ ] `/v1/rerank` (Cohere/Jina/vLLM convention)
+*(Reconciled 2026-09-01 against the tree and a live server — these shipped
+long ago and sat unchecked. A manifest that lags the code cannot be trusted to
+tell the operator what exists, which is the only job it has.)*
+- [x] `engines/llamacpp_vulkan.py` — shipped, subclasses the SYCL engine
+- [ ] `engines/openvino_ir.py`, `engines/vllm_xpu.py` — not started
+- [x] Router auto-selection + fallback chain; per-workload (latency|throughput) —
+      `router.py` + `placement.py`; verified live 2026-09-01: a refused Vulkan
+      load fell back to SYCL and reported the reason verbatim in `fallback_errors`
+- [x] Brain: chat-template translator — `brain/families.py` (Model-Family
+      Translator, tool-dialect gating) + `brain/templates.py` (vocabulary-
+      validated selection over a 70-template library)
+- [x] `/v1/embeddings` — engine-native, both backends (SYCL batch +48%)
+- [ ] `/v1/rerank` (Cohere/Jina/vLLM convention) — validated at child level only
 
 ## Phase 4 — Full media surface
-- [ ] Vision input (image message content) → VLM routing
+- [ ] Vision input (image message content) → VLM routing — mmproj is wired at
+      load; NEVER image-tested end to end, so it stays unchecked
 - [ ] `/v1/audio/transcriptions` (whisper on Arc), `/v1/audio/speech` (TTS)
 - [ ] `/v1/images/generations`
 - [ ] Files API + document ingestion (AnythingLLM-style RAG, optional)
@@ -101,7 +110,9 @@ verified in the running server), then checked off. Newest status at top.
 - [x] Multi-model concurrent serving PROVEN (operator, 2026-08-31: second model on llamacpp_sycl while kaimera held another — separate children, one card) · smart VRAM eviction still todo
 - [ ] Live metrics dashboard (tok/s, VRAM, dispatch %, queue depth)
 - [ ] Memory substrate (earlier-project-derived) for stateful sessions
-- [ ] Speculative/MTP auto-enable when acceptance > threshold
+- [ ] Speculative/MTP auto-enable when acceptance > threshold — measured on
+      Alchemist and it LOSES (6.87 vs 7.18 t/s, 4% slower), so auto-enable is
+      deliberately not built; revisit on hardware where MTP pays
 
 ---
 
@@ -119,11 +130,39 @@ verified in the running server), then checked off. Newest status at top.
 - Intel Arc optimization playbook (SYCL/Vulkan/OpenVINO/IPEX build + dispatch mitigation)
 
 ## Phase 6 — KAIMERA ENGINE (new science: cross-backend disaggregation)
-- [ ] llama-bench pp512/tg128 both backends, small+large model (size the real win)
-- [ ] v0: SYCL-prefill -> slot save/restore -> Vulkan-decode, tmpfs handoff
-- [ ] router: kaimera engine, auto-engage past breakeven prompt length
+*(Reconciled 2026-09-01: v0 and v2 were verified in-app and committed while
+this section still read as untouched.)*
+- [x] Prefill/decode benchmarked on both backends, small+large — census +
+      24-combo matrix (census_results.txt, matrix_results.txt, MATRIX_BENCH_REPORT.md)
+- [x] v0: SYCL-prefill → slot save/restore → Vulkan-decode, file handoff
+- [ ] router: kaimera auto-engage past breakeven prompt length — breakeven
+      curves exist; the trigger is not wired, so Kaimera is opt-in only
 - [ ] v1: pipelined prefill/decode overlap (both halves of the card busy)
-- [ ] v2: zero-copy KV via dma-buf (L0 export -> VK_EXT_external_memory_dma_buf)
+- [x] **v2: zero-copy KV via dma-buf** (L0 export → `VK_EXT_external_memory_dma_buf`)
+      — VERIFIED IN-APP: 5/5 requests, identical output, f_sim=1.000, decode
+      prompt-eval 1 token, slot file 63,701,084 B → 13,916 B (4,578x), warm
+      2.68-2.76s vs v0 3.12s vs SYCL-only 3.32s. Faster than both parents.
 - [ ] paper-worthy writeup: cross-API KV sharing on consumer GPUs (see docs/KAIMERA_ENGINE.md)
 
+- [x] **`/v1/completions` (legacy, raw prompt — NO chat template)**: the
+      capability was declared by every engine (`completion: true`) and by
+      `GenerationRequest.prompt`, but no route and no engine path existed — a
+      404 against our own advertisement. Engine now branches to the child's
+      `/v1/completions` (verified in llama.cpp source: `post_completions_oai`
+      is a straight passthrough, no template applied); `echo`/`suffix`/`best_of`
+      are REFUSED with 400 rather than silently ignored, matching upstream's
+      stated contract. Sampler surface shared with chat via one `_SamplerSurface`
+      so the two routes cannot drift.
+- [x] **logprobs actually returned**: the child sends `choices[].logprobs`; the
+      engine was dropping it, so a declared capability returned `null`. Wired
+      for both routes and for streaming, incl. the upstream-rejected
+      logprobs+tools+stream combination refused with a clear message.
+- [x] **Port-squatter refusal + shutdown reaping** (defect found 2026-09-01): an
+      orphaned child kept its port, answered `/health`, and made a FAILED load
+      report success — a green status over a dead process. `port_owner()` reads
+      /proc directly and load now refuses to adopt a listener it did not start,
+      naming the offending PID; health is only accepted while our own child is
+      alive; and a shutdown hook terminates children so orphans stop being
+      created. Verified: refusal fires and is reported in `fallback_errors`;
+      zero children survive server shutdown.
 - [ ] Download persistence: jobs die with the server process (in-memory) — persist job table + auto-resume on boot (flaw found 2026-08-31)

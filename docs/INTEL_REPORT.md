@@ -196,6 +196,32 @@ and when no vocabulary evidence exists the reason string says so explicitly.
 Precedence: embedded template → explicit override → vocabulary-validated
 match → honest refusal.
 
+**A health probe that trusts a port, not a process, reports loads that never
+happened.** Found 2026-09-01 while testing `/v1/completions`. Killing the
+AdonisLLM server left its llama-server child orphaned (reparented to init) and
+still listening. On restart, the new child could not bind — the log says
+plainly `couldn't bind HTTP server socket, port: 11511` / `exiting due to HTTP
+server error` — but `_wait_healthy()` then GET `/health` on that port and the
+ORPHAN answered 200. The load returned success, `/admin/engines` showed a
+model, and the very first request was served by a process the server did not
+own; every request after it 409'd. The proc-liveness check that existed lost a
+race: on the first poll the child had not yet been reaped, so `returncode` was
+still `None` when the foreign 200 arrived.
+
+Two root fixes, no patching. `port_owner(port)` resolves the listening PID by
+reading `/proc/net/tcp` for the LISTEN row's socket inode and scanning
+`/proc/<pid>/fd` for it — no subprocess, no output parsing, no patterns. Load
+now refuses outright to start on a port held by anyone else and names the PID
+in the error; and `/health` is only accepted while our own child is still
+alive. A shutdown hook terminates children so orphans stop being produced at
+all. Verified: the refusal fires and is carried verbatim into
+`fallback_errors` (the router degraded to SYCL and said why), and zero
+children survive a server shutdown.
+
+The general lesson, which applies to any supervisor of a networked child: **a
+port answering is not evidence your process is running.** Liveness must be
+tied to process identity, or a stale listener will impersonate a healthy load.
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at

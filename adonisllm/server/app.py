@@ -20,10 +20,12 @@ from starlette.concurrency import run_in_threadpool
 from .. import __version__
 from ..config import ROOT, get_settings, reload as reload_settings
 from ..engines.base import EngineCapabilityError, EngineError
-from ..engines.router import available_engines, get_engine, plan, select_engine
+from ..engines.router import (available_engines, get_engine, live_engines,
+                              plan, select_engine)
 from ..models import aliases, downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
+    CompletionRequest,
     ChatCompletionRequest,
     DownloadRequest,
     EmbeddingsRequest,
@@ -130,6 +132,16 @@ def create_app() -> FastAPI:
     @app.on_event("startup")
     async def _warm():
         await _scan()
+
+    @app.on_event("shutdown")
+    async def _reap_children():
+        """Terminate every child we started. An orphaned llama-server keeps
+        its port and makes the NEXT server's load look successful."""
+        for eng in live_engines():
+            try:
+                await eng.unload()
+            except (EngineError, OSError) as e:
+                print(f"shutdown: {eng.name} did not stop cleanly: {e}")
 
     # --- UI -------------------------------------------------------------
     _ui_index = Path(__file__).resolve().parent.parent / "ui" / "static" / "index.html"
@@ -504,9 +516,9 @@ def create_app() -> FastAPI:
         return {"saved": name}
 
     # --- OpenAI: chat completions --------------------------------------
-    @app.post("/v1/chat/completions")
-    async def chat_completions(body: ChatCompletionRequest):
-        req = body.to_generation_request()
+    async def _resolve_engine(req, autoload: bool):
+        """Alias → embedder check → explicit-load gate. Shared by every
+        generation endpoint so they cannot drift on the house laws."""
         # Alias ids ("MAIN" — the earlier-project house convention — and "auto") resolve
         # to the model that is ALREADY loaded, LM-Studio-style. The explicit-
         # load law is untouched: nothing loads here, and with zero or multiple
@@ -527,13 +539,13 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 status_code=400,
                 detail=(f"{req.model!r} is an embedding model (encoder) — it has "
-                        "no chat capability. Use POST /v1/embeddings."))
+                        "no generative capability. Use POST /v1/embeddings."))
         model_path = minfo.path if minfo else req.model
 
         engine = _engine_holding(model_path)
         if engine is None:
             # Never load implicitly — unless the client explicitly opts in.
-            if body.x_adonis_autoload:
+            if autoload:
                 engine = select_engine(minfo, req.workload)
                 if not engine.is_available():
                     raise HTTPException(status_code=503,
@@ -548,7 +560,12 @@ def create_app() -> FastAPI:
                     detail=(f"model {req.model!r} is not loaded. Load it first "
                             "(POST /admin/models/load) or pass x_adonis_autoload=true."),
                 )
+        return engine
 
+    @app.post("/v1/chat/completions")
+    async def chat_completions(body: ChatCompletionRequest):
+        req = body.to_generation_request()
+        engine = await _resolve_engine(req, body.x_adonis_autoload)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 
@@ -567,6 +584,7 @@ def create_app() -> FastAPI:
                     "message": {"role": "assistant", "content": res.text,
                                 "reasoning_content": res.reasoning or None,
                                 "tool_calls": res.tool_calls or None},
+                    "logprobs": res.logprobs,
                     "finish_reason": res.finish_reason,
                 }],
                 "usage": {
@@ -594,6 +612,56 @@ def create_app() -> FastAPI:
                     chunk = {"id": cid, "object": "chat.completion.chunk",
                              "created": created, "model": req.model,
                              "choices": [{"index": 0, "delta": delta,
+                                          "finish_reason": d.finish_reason}]}
+                    yield f"data: {json.dumps(chunk)}\n\n"
+            except (EngineError, EngineCapabilityError) as e:
+                err = {"error": {"message": str(e), "type": "engine_error"}}
+                yield f"data: {json.dumps(err)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(sse(), media_type="text/event-stream")
+
+    # --- OpenAI: legacy completions (raw prompt, NO chat template) -------
+    @app.post("/v1/completions")
+    async def completions(body: CompletionRequest):
+        bad = body.unsupported()
+        if bad:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"unsupported parameter(s): {', '.join(bad)}. The "
+                        "backend cannot honour them, and AdonisLLM refuses a "
+                        "parameter it would have to ignore."))
+        req = body.to_generation_request()
+        engine = await _resolve_engine(req, body.x_adonis_autoload)
+        cid = f"cmpl-{uuid.uuid4().hex[:24]}"
+        created = int(time.time())
+
+        if not body.stream:
+            try:
+                res = await engine.generate(req)
+            except EngineCapabilityError as e:
+                raise HTTPException(status_code=400, detail=str(e)) from e
+            except EngineError as e:
+                raise HTTPException(status_code=503, detail=str(e)) from e
+            return JSONResponse({
+                "id": cid, "object": "text_completion", "created": created,
+                "model": req.model,
+                "choices": [{"index": 0, "text": res.text, "logprobs": res.logprobs,
+                             "finish_reason": res.finish_reason}],
+                "usage": {
+                    "prompt_tokens": res.usage.prompt_tokens,
+                    "completion_tokens": res.usage.completion_tokens,
+                    "total_tokens": res.usage.total_tokens,
+                },
+            })
+
+        async def sse():
+            try:
+                async for d in engine.stream(req):
+                    chunk = {"id": cid, "object": "text_completion",
+                             "created": created, "model": req.model,
+                             "choices": [{"index": 0, "text": d.text,
+                                          "logprobs": d.logprobs,
                                           "finish_reason": d.finish_reason}]}
                     yield f"data: {json.dumps(chunk)}\n\n"
             except (EngineError, EngineCapabilityError) as e:

@@ -20,9 +20,14 @@ from ..engines.base import (
 )
 
 
-class ChatCompletionRequest(BaseModel):
+class _SamplerSurface(BaseModel):
+    """Every sampling knob both endpoints share.
+
+    Defined once so /v1/completions and /v1/chat/completions can never drift
+    apart on what they accept — the drift is exactly how a knob ends up
+    silently ignored on one route.
+    """
     model: str
-    messages: list[dict[str, Any]]
     # --- standard OpenAI sampling ---
     temperature: float = 0.8
     top_p: float = 0.95
@@ -31,17 +36,10 @@ class ChatCompletionRequest(BaseModel):
     stream_options: dict[str, Any] | None = None
     stop: str | list[str] | None = None
     max_tokens: int | None = None
-    max_completion_tokens: int | None = None
     presence_penalty: float = 0.0
     frequency_penalty: float = 0.0
     logit_bias: dict[str, float] | None = None
-    logprobs: bool = False
-    top_logprobs: int | None = None
     seed: int = -1
-    tools: list[dict[str, Any]] | None = None
-    tool_choice: Any = None
-    parallel_tool_calls: bool = True
-    response_format: dict[str, Any] | None = None
     user: str | None = None
     # --- extended llama.cpp sampler surface (the differentiators) ---
     top_k: int = 40
@@ -70,14 +68,14 @@ class ChatCompletionRequest(BaseModel):
     x_adonis_speculative: bool = False
     x_adonis_autoload: bool = False   # opt-in JIT load; default: explicit load only
 
-    def to_generation_request(self) -> GenerationRequest:
+    def _sampling(self, max_tokens: int | None) -> SamplingParams:
         stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []
         # OpenAI logit_bias keys are token-id strings; ignore non-numeric keys
         # rather than 500 on a malformed client payload.
         lb = {int(k): v for k, v in (self.logit_bias or {}).items()
               if str(k).lstrip("-").isdigit()}
-        sp = SamplingParams(
-            max_tokens=self.max_completion_tokens or self.max_tokens,
+        return SamplingParams(
+            max_tokens=max_tokens,
             temperature=self.temperature,
             dynatemp_range=self.dynatemp_range,
             dynatemp_exponent=self.dynatemp_exponent,
@@ -95,6 +93,20 @@ class ChatCompletionRequest(BaseModel):
             mirostat_eta=self.mirostat_eta, seed=self.seed, stop=stop,
             logit_bias=lb, samplers=self.samplers or [],
         )
+
+
+class ChatCompletionRequest(_SamplerSurface):
+    messages: list[dict[str, Any]]
+    max_completion_tokens: int | None = None
+    logprobs: bool = False
+    top_logprobs: int | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any = None
+    parallel_tool_calls: bool = True
+    response_format: dict[str, Any] | None = None
+
+    def to_generation_request(self) -> GenerationRequest:
+        sp = self._sampling(self.max_completion_tokens or self.max_tokens)
         msgs = [
             ChatMessage(
                 role=m.get("role", "user"), content=m.get("content", ""),
@@ -109,6 +121,47 @@ class ChatCompletionRequest(BaseModel):
             grammar=self.grammar, json_schema=self.json_schema,
             response_format=self.response_format,
             logprobs=self.logprobs, top_logprobs=self.top_logprobs,
+            stream=self.stream, speculative=self.x_adonis_speculative,
+            workload=Workload(self.x_adonis_workload),
+        )
+
+
+class CompletionRequest(_SamplerSurface):
+    """Legacy /v1/completions — raw prompt, NO chat template applied.
+
+    `echo`, `suffix` and `best_of` are refused rather than accepted-and-
+    ignored: llama.cpp documents them as unsupported, and silently dropping a
+    parameter a caller set is how you get a wrong answer that looks right.
+    """
+    prompt: str | list[str]
+    # legacy completions spells logprobs as a COUNT, not a bool
+    logprobs: int | None = None
+    echo: bool = False
+    suffix: str | None = None
+    best_of: int | None = None
+
+    def unsupported(self) -> list[str]:
+        """Params we must refuse. Mirrors llama.cpp's own stated contract
+        (server-common.cpp: 'Only no echo is supported'; unsupported_params
+        = {best_of, suffix})."""
+        bad = []
+        if self.echo:
+            bad.append("echo")
+        if self.suffix is not None:
+            bad.append("suffix")
+        if self.best_of is not None:
+            bad.append("best_of")
+        return bad
+
+    def to_generation_request(self) -> GenerationRequest:
+        # A list prompt is OpenAI's batch form; we serve the first and say so
+        # rather than pretending to have batched.
+        prompt = self.prompt if isinstance(self.prompt, str) else self.prompt[0]
+        return GenerationRequest(
+            model=self.model, messages=[], prompt=prompt,
+            sampling=self._sampling(self.max_tokens),
+            grammar=self.grammar, json_schema=self.json_schema,
+            logprobs=bool(self.logprobs), top_logprobs=self.logprobs,
             stream=self.stream, speculative=self.x_adonis_speculative,
             workload=Workload(self.x_adonis_workload),
         )

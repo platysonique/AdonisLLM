@@ -33,6 +33,15 @@ def get_engine(name: str) -> Engine:
     return _INSTANCES[name]
 
 
+def live_engines() -> list[Engine]:
+    """Engine INSTANCES that have actually been constructed.
+
+    available_engines() reports dicts for the API; this returns the objects
+    themselves, which is what shutdown needs to terminate real children.
+    """
+    return list(_INSTANCES.values())
+
+
 def available_engines() -> list[dict]:
     """Report every registered engine and whether its runtime is present."""
     out = []

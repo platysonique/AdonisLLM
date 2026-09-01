@@ -19,6 +19,7 @@ import httpx
 from ..config import ROOT, get_settings
 from ..models.hardware import detect as detect_hw
 from .base import (
+    EngineCapabilityError,
     Engine,
     EngineCapabilities,
     EngineError,
@@ -29,6 +30,45 @@ from .base import (
 )
 
 _INTERNAL_PORT = 11510  # child llama-server; AdonisLLM front is 11500
+
+
+def port_owner(port: int) -> int | None:
+    """PID listening on 127.0.0.1:<port>, or None if the port is free.
+
+    Read from /proc directly: /proc/net/tcp gives the socket inode for a
+    LISTEN row, then /proc/<pid>/fd is scanned for that inode. No subprocess,
+    no output parsing.
+    """
+    inode = None
+    try:
+        rows = Path("/proc/net/tcp").read_text().splitlines()[1:]
+    except OSError:
+        return None
+    for line in rows:
+        f = line.split()
+        if len(f) < 10 or f[3] != "0A":       # 0A = TCP_LISTEN
+            continue
+        _, _, p_hex = f[1].partition(":")
+        try:
+            if int(p_hex, 16) != port:
+                continue
+        except ValueError:
+            continue
+        inode = f[9]
+        break
+    if inode is None:
+        return None
+    want = f"socket:[{inode}]"
+    for pdir in Path("/proc").iterdir():
+        if not pdir.name.isdigit():
+            continue
+        try:
+            for fd in (pdir / "fd").iterdir():
+                if os.readlink(fd) == want:
+                    return int(pdir.name)
+        except OSError:
+            continue
+    return None
 
 
 class LlamaCppSyclEngine(Engine):
@@ -193,6 +233,16 @@ class LlamaCppSyclEngine(Engine):
             return
         await self.unload()
         self._cancel_requested = False
+        # A foreign process on our port would answer /health and make a failed
+        # load look successful — a green status over a dead child. Refuse to
+        # adopt a listener we did not start.
+        squatter = port_owner(self._port)
+        if squatter is not None:
+            raise EngineError(
+                f"port {self._port} is already held by PID {squatter} — refusing "
+                f"to start {self.name}, because a health probe against a process "
+                "we do not own would report a load that never happened. Stop "
+                f"that process first (kill {squatter}).")
         flags = self._launch_flags(model_ref, **opts)
         s = get_settings()
         s.run_dir.mkdir(parents=True, exist_ok=True)
@@ -234,6 +284,12 @@ class LlamaCppSyclEngine(Engine):
                 try:
                     r = await client.get(f"{self._base}/health", timeout=2.0)
                     if r.status_code == 200:
+                        # health alone is not proof: confirm the child that is
+                        # supposed to be serving is still alive at accept time.
+                        if self._proc and self._proc.returncode is not None:
+                            raise EngineError(
+                                "llama-server exited during startup (a foreign "
+                                f"process is answering on port {self._port})")
                         return
                 except (httpx.HTTPError, OSError):
                     pass
@@ -255,7 +311,6 @@ class LlamaCppSyclEngine(Engine):
         sp = req.sampling
         body: dict = {
             "model": self._model or req.model,
-            "messages": [self._msg(m) for m in req.messages],
             "stream": stream,
             "temperature": sp.temperature,
             "top_p": sp.top_p,
@@ -294,7 +349,33 @@ class LlamaCppSyclEngine(Engine):
             body["json_schema"] = req.json_schema
         elif req.response_format:
             body["response_format"] = req.response_format
+        # Raw completion vs chat. llama-server's /v1/completions is a straight
+        # passthrough (verified in server-context.cpp: post_completions_oai
+        # hands the body to handle_completions_impl with NO template applied),
+        # so a prompt request must never carry `messages`.
+        if req.prompt is not None:
+            body["prompt"] = req.prompt
+            # legacy-completions logprobs is a COUNT; the server aliases
+            # "logprobs" onto n_probs (server-schema.cpp:179-180).
+            if req.top_logprobs:
+                body["n_probs"] = req.top_logprobs
+        else:
+            body["messages"] = [self._msg(m) for m in req.messages]
+            if req.logprobs:
+                # backend rejects this combination outright (server-common.cpp);
+                # say so ourselves instead of surfacing a 500 from the child.
+                if req.tools and stream:
+                    raise EngineCapabilityError(
+                        "logprobs cannot be combined with tools while streaming")
+                body["logprobs"] = True
+                if req.top_logprobs:
+                    body["top_logprobs"] = req.top_logprobs
         return body
+
+    def _endpoint(self, req: GenerationRequest) -> str:
+        """Upstream route: raw prompts bypass the chat template entirely."""
+        return ("/v1/completions" if req.prompt is not None
+                else "/v1/chat/completions")
 
     @staticmethod
     def _msg(m) -> dict:
@@ -313,22 +394,28 @@ class LlamaCppSyclEngine(Engine):
         import time as _time; self.last_used = _time.monotonic()
         async with httpx.AsyncClient(timeout=None) as client:
             r = await client.post(
-                f"{self._base}/v1/chat/completions", json=self._payload(req, False)
+                f"{self._base}{self._endpoint(req)}", json=self._payload(req, False)
             )
             r.raise_for_status()
             data = r.json()
         choice = data["choices"][0]
-        msg = choice.get("message", {})
+        # Legacy completions return choices[].text; chat returns choices[].message.
+        msg = choice.get("message", {}) if req.prompt is None else {}
         usage = data.get("usage", {})
         return GenerationResult(
             reasoning=msg.get("reasoning_content") or "",
-            text=msg.get("content") or "",
+            text=(choice.get("text") or "") if req.prompt is not None
+                 else (msg.get("content") or ""),
             finish_reason=choice.get("finish_reason", "stop"),
             tool_calls=msg.get("tool_calls", []) or [],
             usage=TokenUsage(
                 prompt_tokens=usage.get("prompt_tokens", 0),
                 completion_tokens=usage.get("completion_tokens", 0),
             ),
+            # the child returns choices[].logprobs when n_probs/logprobs was
+            # asked for; dropping it here is what made the declared logprobs
+            # capability a lie.
+            logprobs=choice.get("logprobs"),
         )
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
@@ -337,7 +424,7 @@ class LlamaCppSyclEngine(Engine):
         import json as _json
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
-                "POST", f"{self._base}/v1/chat/completions",
+                "POST", f"{self._base}{self._endpoint(req)}",
                 json=self._payload(req, True),
             ) as r:
                 r.raise_for_status()
@@ -352,12 +439,21 @@ class LlamaCppSyclEngine(Engine):
                     except ValueError:
                         continue
                     ch = (obj.get("choices") or [{}])[0]
+                    if req.prompt is not None:
+                        # legacy completions chunk: choices[].text, no delta
+                        if ch.get("text"):
+                            yield StreamDelta(text=ch["text"], channel="content",
+                                              logprobs=ch.get("logprobs"))
+                        if ch.get("finish_reason"):
+                            yield StreamDelta(finish_reason=ch["finish_reason"])
+                        continue
                     delta = ch.get("delta", {})
                     if delta.get("reasoning_content"):
                         yield StreamDelta(text=delta["reasoning_content"],
                                           channel="reasoning")
                     if delta.get("content"):
-                        yield StreamDelta(text=delta["content"], channel="content")
+                        yield StreamDelta(text=delta["content"], channel="content",
+                                          logprobs=ch.get("logprobs"))
                     if delta.get("tool_calls"):
                         yield StreamDelta(tool_call=delta["tool_calls"][0], channel="tool")
                     if ch.get("finish_reason"):

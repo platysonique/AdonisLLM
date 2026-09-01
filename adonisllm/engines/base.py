@@ -183,6 +183,7 @@ class StreamDelta:
     tool_call: dict | None = None
     finish_reason: str | None = None
     usage: TokenUsage | None = None
+    logprobs: Any = None           # per-token probabilities when requested
 
 
 class EngineError(RuntimeError):
