@@ -1,0 +1,108 @@
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 290fb4676..3ae831ba1 100644
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -543,6 +543,45 @@ inline void free_aligned_mem_host(void * memblock) {
+ 
+ // sycl buffer
+ 
++
++// ===== KAIMERA v2: dma-buf exportable KV allocations (c) Adonis Carcamo =====
++#include <sycl/ext/oneapi/backend/level_zero.hpp>
++#include <level_zero/ze_api.h>
++#include "kaimera_arena.h"
++
++// Allocate device memory that can be exported as a dma-buf, through the SAME
++// SYCL queue ggml already owns (proven: kaimera_v2/sycl_export_keystone.cpp).
++static void * kaimera_malloc_exportable(sycl::queue & q, size_t size) {
++    auto ze_ctx = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_context());
++    auto ze_dev = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_device());
++    ze_external_memory_export_desc_t exp = {
++        ZE_STRUCTURE_TYPE_EXTERNAL_MEMORY_EXPORT_DESC, nullptr,
++        ZE_EXTERNAL_MEMORY_TYPE_FLAG_DMA_BUF };
++    ze_device_mem_alloc_desc_t mad = {
++        ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC, &exp, 0, 0 };
++    void * ptr = nullptr;
++    if (zeMemAllocDevice(ze_ctx, &mad, size, 4096, ze_dev, &ptr) != ZE_RESULT_SUCCESS) {
++        return nullptr;
++    }
++    return ptr;
++}
++
++// Export the dma-buf fd for a pointer allocated above.
++static int kaimera_export_fd(sycl::queue & q, void * ptr) {
++    auto ze_ctx = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_context());
++    auto ze_dev = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_device());
++    ze_external_memory_export_fd_t efd = {
++        ZE_STRUCTURE_TYPE_EXTERNAL_MEMORY_EXPORT_FD, nullptr,
++        ZE_EXTERNAL_MEMORY_TYPE_FLAG_DMA_BUF, 0 };
++    ze_memory_allocation_properties_t map = {
++        ZE_STRUCTURE_TYPE_MEMORY_ALLOCATION_PROPERTIES, &efd };
++    if (zeMemGetAllocProperties(ze_ctx, ptr, &map, &ze_dev) != ZE_RESULT_SUCCESS) return -1;
++    return efd.fd;
++}
++
++static bool kaimera_enabled() { return getenv("KAIMERA_KV_SOCK") != nullptr; }
++// ===== end KAIMERA v2 helpers =====
++
+ struct ggml_backend_sycl_buffer_context {
+     int device;
+     void * dev_ptr = nullptr;
+@@ -955,6 +994,14 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
+             GGML_LOG_ERROR("%s: can't allocate %zu Bytes of memory on host\n", __func__, size);
+             return nullptr;
+         }
++    } else if (kaimera_enabled()) {
++        // KAIMERA v2: exportable allocation so this buffer's VRAM can be
++        // handed to the Vulkan child zero-copy.
++        dev_ptr = kaimera_malloc_exportable(*stream, size);
++        if (!dev_ptr) {
++            GGML_LOG_ERROR("%s: kaimera exportable alloc failed (%zu B)\n", __func__, size);
++            return nullptr;
++        }
+     } else {
+         SYCL_CHECK(CHECK_TRY_ERROR(dev_ptr = (void *)ggml_sycl_malloc_device(size, *stream)));
+         if (!dev_ptr) {
+@@ -6892,7 +6939,42 @@ bool ggml_backend_sycl_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tens
+ catch (const sycl::exception &) { return false; }
+ catch (...)                     { return false; }
+ 
++
++// ===== KAIMERA v2 export proc =====
++// Ranges are sub-regions of ONE pooled KV buffer: export that buffer's fd once
++// and send it with the per-range offsets over the socket.
++struct kaimera_kv_range { void * tensor; size_t offset; size_t size; };
++
++extern "C" bool ggml_backend_sycl_kaimera_export(const kaimera_kv_range * ranges,
++                                                 int n, const char * sock) {
++    if (n <= 0) return true;
++    ggml_tensor * t0 = (ggml_tensor *) ranges[0].tensor;
++    ggml_backend_buffer_t buf = t0->buffer;
++    auto * bctx = (ggml_backend_sycl_buffer_context *) buf->context;
++    void * base = bctx->dev_ptr;
++    int fd = kaimera_export_fd(*bctx->stream, base);
++    if (fd < 0) { GGML_LOG_ERROR("kaimera: export fd failed\n"); return false; }
++
++    // payload: [n][ (src_off,size) * n ]  — dst offsets are resolved by the
++    // importer from its own tensor layout (identical build => identical layout)
++    std::vector<uint64_t> meta;
++    meta.push_back((uint64_t) n);
++    for (int i = 0; i < n; i++) {
++        ggml_tensor * ti = (ggml_tensor *) ranges[i].tensor;
++        uint64_t src_off = (uint64_t)((char *) ti->data - (char *) base) + ranges[i].offset;
++        meta.push_back(src_off);
++        meta.push_back((uint64_t) ranges[i].size);
++    }
++    bctx->stream->wait();     // KV writes must land before the peer reads
++    return kaimera_arena_send(sock, fd, meta.data(),
++                              meta.size() * sizeof(uint64_t)) == 0;
++}
++// ===== end KAIMERA v2 export proc =====
++
+ static void *ggml_backend_sycl_reg_get_proc_address(ggml_backend_reg_t reg, const char *name) {
++    if (strcmp(name, "ggml_backend_sycl_kaimera_export") == 0) {
++        return (void *) ggml_backend_sycl_kaimera_export;
++    }
+     GGML_UNUSED(reg);
+ 
+     if (strcmp(name, "ggml_backend_split_buffer_type") == 0) {
