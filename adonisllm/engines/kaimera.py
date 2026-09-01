@@ -14,6 +14,8 @@ Flow per request:
 """
 from __future__ import annotations
 
+import asyncio
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -72,6 +74,13 @@ class KaimeraEngine(Engine):
         self._decode = _DecodeChild()
         self._model: str | None = None
         self.last_decision: str | None = None   # citable per-request routing
+        # v1 PIPELINING: one lock per child, not one per engine. While the
+        # decode child streams request N, the prefill child may ingest N+1 —
+        # both halves of the card busy. A restore still waits for the decode
+        # lock, so it can never clobber an in-flight generation.
+        self._prefill_lock = asyncio.Lock()
+        self._decode_lock = asyncio.Lock()
+        self._seq = 0                           # unique handoff filenames
 
     def capabilities(self) -> EngineCapabilities:
         # Decode side serves the request; its capabilities are Kaimera's.
@@ -141,64 +150,94 @@ class KaimeraEngine(Engine):
         r.raise_for_status()
         return prompt, len(r.json().get("tokens", []))
 
-    async def _engage(self, req: GenerationRequest,
-                      client: httpx.AsyncClient) -> None:
-        """AUTO-ENGAGE: run the cross-backend handoff only past the measured
-        break-even; below it the save/restore overhead exceeds what SYCL
-        prefill saves, so the request goes straight to the decode child.
-        Either way the decision is recorded, citable, per request."""
+    async def _prepare(self, req: GenerationRequest,
+                       client: httpx.AsyncClient) -> str | None:
+        """Prefill half of the pipeline (call under _prefill_lock).
+
+        AUTO-ENGAGE: past the measured break-even, prefill on SYCL and save
+        the slot under a unique filename; below it, return None (straight to
+        decode). Decision recorded either way, citable, per request."""
         try:
             prompt, n_tok = await self._rendered_prompt(req, client)
         except (httpx.HTTPError, KeyError) as e:
             self.last_decision = (f"engage check failed ({type(e).__name__}); "
                                   "direct decode")
-            return
+            return None
         if n_tok < ENGAGE_THRESHOLD_TOKENS:
             self.last_decision = (
                 f"direct decode: prompt {n_tok} tok < break-even "
                 f"{ENGAGE_THRESHOLD_TOKENS} (measured 4B/600, KAIMERA_ENGINE.md)")
-            return
+            return None
+        pre = f"http://127.0.0.1:{self._prefill.child_port}"
+        self._seq += 1
+        fname = f"kaimera_h{self._seq}.bin"
         try:
-            await self._handoff(prompt, client)
-            self.last_decision = (
-                f"handoff engaged: prompt {n_tok} tok ≥ break-even "
-                f"{ENGAGE_THRESHOLD_TOKENS} — SYCL prefill → zero/low-copy "
-                "KV → Vulkan decode")
+            # 1) prefill only (n_predict=0) into slot 0 on SYCL
+            r = await client.post(f"{pre}/completion", json={
+                "prompt": prompt, "n_predict": 0, "cache_prompt": True,
+                "id_slot": 0,
+            })
+            r.raise_for_status()
+            # 2) save — completes fully before this returns (v2: the exporter
+            # publishes to the persistent channel inside this call).
+            r = await client.post(f"{pre}/slots/0?action=save",
+                                  json={"filename": fname})
+            r.raise_for_status()
         except (httpx.HTTPError, KeyError) as e:
             # Fail-open to plain decode-side generation — never a dead end.
             self.last_error = f"handoff failed ({type(e).__name__}: {e}); direct decode"
             self.last_decision = self.last_error
+            return None
+        self.last_decision = (
+            f"handoff engaged: prompt {n_tok} tok ≥ break-even "
+            f"{ENGAGE_THRESHOLD_TOKENS} — SYCL prefill → zero/low-copy "
+            "KV → Vulkan decode")
+        return fname
 
-    async def _handoff(self, prompt: str, client: httpx.AsyncClient) -> None:
-        """Prefill on SYCL, save the KV slot, restore it into the Vulkan child."""
-        pre = f"http://127.0.0.1:{self._prefill.child_port}"
+    async def _restore(self, fname: str, client: httpx.AsyncClient) -> None:
+        """Decode half of the handoff (call under _decode_lock)."""
         dec = f"http://127.0.0.1:{self._decode.child_port}"
-        # 1) prefill only (n_predict=0) into slot 0 on SYCL
-        r = await client.post(f"{pre}/completion", json={
-            "prompt": prompt, "n_predict": 0, "cache_prompt": True, "id_slot": 0,
-        })
-        r.raise_for_status()
-        # 2)+3) save then restore — sequential in both v0 and v2.
-        fname = "kaimera_h0.bin"
-        # v2: the exporter publishes to a persistent channel and returns, so
-        # save completes fully before restore — clean sequential ordering.
-        r = await client.post(f"{pre}/slots/0?action=save", json={"filename": fname})
-        r.raise_for_status()
-        r = await client.post(f"{dec}/slots/0?action=restore", json={"filename": fname})
-        r.raise_for_status()
+        try:
+            r = await client.post(f"{dec}/slots/0?action=restore",
+                                  json={"filename": fname})
+            r.raise_for_status()
+        except (httpx.HTTPError, KeyError) as e:
+            self.last_error = (f"restore failed ({type(e).__name__}: {e}); "
+                               "decode child re-prefills")
+            self.last_decision = self.last_error
+        finally:
+            # The slot file has served its purpose; leaving them behind fills
+            # the slot dir (tmpfs) at ~60MB per v0 handoff.
+            try:
+                os.unlink(get_settings().run_dir / "kaimera_slots" / fname)
+            except OSError:
+                pass
 
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
         async with httpx.AsyncClient(timeout=None) as client:
-            await self._engage(req, client)
-        return await self._decode.generate(req)
+            async with self._prefill_lock:
+                fname = await self._prepare(req, client)
+            # v1 pipelining: the prefill lock is now free — the NEXT request
+            # may prefill on SYCL while this one decodes on Vulkan.
+            async with self._decode_lock:
+                if fname:
+                    await self._restore(fname, client)
+                return await self._decode.generate(req)
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
         self.ensure_supports(req)
         async with httpx.AsyncClient(timeout=None) as client:
-            await self._engage(req, client)
-        async for d in self._decode.stream(req):
-            yield d
+            async with self._prefill_lock:
+                fname = await self._prepare(req, client)
+            await self._decode_lock.acquire()
+            try:
+                if fname:
+                    await self._restore(fname, client)
+                async for d in self._decode.stream(req):
+                    yield d
+            finally:
+                self._decode_lock.release()
 
     async def rerank(self, query: str, documents: list[str],
                      top_n: int | None = None) -> list[dict]:

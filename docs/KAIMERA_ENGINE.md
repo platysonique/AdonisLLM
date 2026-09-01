@@ -84,3 +84,25 @@ ranges and return (never block); orchestration is plain sequential.
 
 The KV tensor bytes never touch the host: they cross the API boundary as
 VRAM via dma-buf. v2 is faster than both of its parents and than v0.
+
+## v1 verdict (2026-09-01) — pipelined overlap
+
+Mechanism shipped: per-child asyncio locks (prefill lock covers render+count+
+prefill+save under a unique filename; decode lock covers restore+generation,
+so a restore can never clobber an in-flight stream; slot files unlinked after
+restore). Auto-engage shipped the same day: <600 prompt tokens bypasses the
+handoff entirely, with the decision recorded per request.
+
+Measured with DISTINCT prompts (an earlier run with near-identical prompts
+showed a fake 77% win — pure prompt-cache warmth; discarded):
+
+| scale | sequential pair | concurrent pair | delta |
+|---|---|---|---|
+| 1B / ~1200 tok | 1.30 s | 1.52 s | **−17%** |
+| 8B / ~820 tok | 5.27 s | 5.31 s | **−1%** |
+
+On one physical card, SYCL prefill saturates the GPU and steals from a
+concurrent Vulkan decode; the loss shrinks as the model grows because decode
+spends more time dispatch-idle (the 41W wall). Trend says parity at 8B and
+possible real gains ≥20B — unmeasured, so unclaimed. v1's delivered value is
+correctness: before the locks, two concurrent requests raced slot 0.

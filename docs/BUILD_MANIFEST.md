@@ -135,9 +135,20 @@ this section still read as untouched.)*
 - [x] Prefill/decode benchmarked on both backends, small+large — census +
       24-combo matrix (census_results.txt, matrix_results.txt, MATRIX_BENCH_REPORT.md)
 - [x] v0: SYCL-prefill → slot save/restore → Vulkan-decode, file handoff
-- [ ] router: kaimera auto-engage past breakeven prompt length — breakeven
-      curves exist; the trigger is not wired, so Kaimera is opt-in only
-- [ ] v1: pipelined prefill/decode overlap (both halves of the card busy)
+- [x] kaimera auto-engage past breakeven prompt length (2026-09-01): per
+      request, the rendered prompt is token-counted; <600 tok (measured 4B
+      break-even) goes straight to the decode child, ≥600 runs the handoff.
+      Decision recorded as last_decision in /admin/engines. Verified both
+      sides: 11 tok → direct, 1216 tok → engaged.
+- [x] v1: pipelined prefill/decode overlap — per-child locks; request N+1
+      prefills on SYCL while N decodes on Vulkan; unique handoff filenames,
+      slot files unlinked after restore (0 leftovers). MEASURED VERDICT
+      (distinct prompts, no cache bleed): 1B pair −17%, 8B pair −1% — on ONE
+      card the phases contend at small scale and only reach parity at 8B, so
+      no speedup is claimed. What v1 actually delivers is CORRECTNESS: the
+      prior path had no locks, and two concurrent Kaimera requests would have
+      raced slot 0 and corrupted each other's KV. Concurrency is now safe;
+      the overlap hypothesis stays open for ≥20B (unmeasured).
 - [x] **v2: zero-copy KV via dma-buf** (L0 export → `VK_EXT_external_memory_dma_buf`)
       — VERIFIED IN-APP: 5/5 requests, identical output, f_sim=1.000, decode
       prompt-eval 1 token, slot file 63,701,084 B → 13,916 B (4,578x), warm
