@@ -25,9 +25,14 @@ single-backend server exposes. Highlights, all measured on one A770:
   16GB card at **115.3 tok/s combined**, the small model retaining **91%** of
   its solo speed. Mixed-backend placement beat same-backend placement by **2.3×**
   on the identical model pair.
-- **Cross-backend KV-cache handoff** (prefill on SYCL, decode on Vulkan, one
-  GPU) demonstrated working with a byte-compatible slot transfer — to our
-  knowledge not previously shown on a consumer GPU (§6).
+- **The two backends are phase specialists, quantified:** SYCL/XMX prefill is
+  **4.9–6.0× faster** than Vulkan (pp512: 2489 vs 512 t/s at 4B; 1662 vs 276
+  at 8B) while Vulkan decode is 1.2–1.4× faster (§6).
+- **Kaimera Engine — cross-backend KV-cache handoff on one GPU** (prefill on
+  SYCL, byte-compatible slot transfer, decode on Vulkan) — to our knowledge
+  not previously shown on a consumer GPU. Measured at 8B/820-token prompts:
+  **3.12s vs 3.32s SYCL-only (−6%)** on identical token-normalized output,
+  ≈40% faster than pure Vulkan (projected from the phase splits above) (§6).
 - Two engine-capability discoveries and two toolchain root-causes (one novel,
   one confirming upstream issue #20368) documented with reproductions (§5).
 
