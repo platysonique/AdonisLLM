@@ -163,14 +163,37 @@ restores byte-compatibly (same llama.cpp build tree) and decodes. The decode
 child's log confirms `f_sim_best = 1.000` — 100% of the prompt reused from the
 restored cache, zero prompt re-processing.
 
-**Honest status:** at 4B/600-token prompts the handoff is break-even
-(2.01s vs 2.11s end-to-end) — the SYCL prefill advantage at that size roughly
-equals the tmpfs transfer cost, as the payoff model predicts. An 8B timing run
-produced an anomalous comparison (wall-time-only measurement, suspected
-early-EOS on one arm) and is recorded as **inconclusive** pending a
-token-normalized rerun. The v2 design (dma-buf zero-copy KV export between
-Level-Zero and Vulkan) removes the transfer cost and is where we believe the
-architecture wins outright; it is designed but not yet built.
+**The phase-split measurement (llama-bench pp512/tg128, both backends):**
+
+| Model | Prefill (pp512) SYCL | Prefill Vulkan | Decode (tg128) SYCL | Decode Vulkan |
+|---|---|---|---|---|
+| 4B Q8 | **2489 t/s** | 512 t/s | 28.6 t/s | **41.4 t/s** |
+| 8B Q4 | **1662 t/s** | 276 t/s | 30.6 t/s | **35.9 t/s** |
+
+**SYCL/XMX prefill is 4.9-6.0× faster than Vulkan; Vulkan decode is 1.2-1.4×
+faster than SYCL.** This is the quantified case for cross-backend
+disaggregation: each backend is decisively better at one phase.
+
+**Kaimera measured results (token-normalized, temperature=0, identical
+80-token outputs):** at 8B with ~820-token prompts, Kaimera completed in
+**3.12s vs 3.32s for SYCL-only (−6%)**, measured end-to-end through the
+server. The pure-Vulkan arm could not be compared directly (see D6 below);
+projected from the phase measurements above (819/276 prefill + 80/35.9
+decode ≈ 5.2s), Kaimera's 3.12s would be **≈40% faster than pure Vulkan** at
+this prompt length — consistent with the measured pp/tg split. At 4B/600
+tokens the handoff was break-even (2.01 vs 2.11s), matching the payoff model:
+the win grows with prompt length and model size. The v2 design (dma-buf
+zero-copy KV between Level-Zero and Vulkan) removes the remaining transfer
+cost; it is designed, not yet built.
+
+**D6 — Cross-backend numerical divergence changes greedy output.** Under
+temperature=0/top_k=1, the same model produced an 80-token completion on SYCL
+and Kaimera but deterministically stopped at 13 tokens on Vulkan (reproduced
+3/3). Backend kernel numerics differ enough to flip token choices — meaning
+backend selection affects *output*, not just speed, for deterministic
+workloads. Practical implication: reproducibility-sensitive deployments must
+pin the backend; routers should treat backend as part of the generation
+contract.
 
 ## 7. Limitations
 
@@ -178,8 +201,9 @@ architecture wins outright; it is designed but not yet built.
   throughput at short context unless stated.
 - oneAPI 2026.1 is newer than llama.cpp's validated 2025.3.x; D1/D2 workarounds
   are required on this stack.
-- Kaimera 8B A/B inconclusive (above); 20B Kaimera requires v2 shared weights
-  (two full copies cannot fit 16GB).
+- 20B Kaimera requires v2 shared weights (two full copies cannot fit 16GB).
+- Kaimera-vs-pure-Vulkan at 8B is projected from phase measurements, not
+  directly measured (D6 divergence prevents identical-output comparison).
 - Simultaneous-load figures use one concurrent request per model (interactive
   regime), not saturated batch serving.
 
