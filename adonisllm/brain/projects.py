@@ -155,3 +155,50 @@ def expand(project: str, text: str) -> Expansion:
 
     exp.text = walk(text, ())
     return exp
+
+
+# ---------------------------------------------------------------------------
+# MODEL BINDINGS — assign a project to a model, persistently.
+# LAW (operator, 2026-09-01): none is always a first-class option. A model
+# with no binding gets NO project; a request may force none with the
+# sentinel "none" even when a binding exists. Nothing is ever forced.
+# ---------------------------------------------------------------------------
+NONE_SENTINEL = "none"
+
+
+def _bindings_path() -> Path:
+    return _root() / "bindings.json"
+
+
+def get_bindings() -> dict[str, str]:
+    try:
+        import json
+        return json.loads(_bindings_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def set_binding(model_id: str, project: str | None) -> dict[str, str]:
+    """project=None removes the binding (the none law)."""
+    import json
+    b = get_bindings()
+    if project:
+        if get_project(project) is None:
+            raise FileNotFoundError(f"project {project!r} does not exist")
+        b[model_id] = _safe(project)
+    else:
+        b.pop(model_id, None)
+    tmp = _bindings_path().with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(b, indent=1))
+    tmp.replace(_bindings_path())
+    return b
+
+
+def resolve_project(explicit: str | None, model_id: str) -> str | None:
+    """The precedence law: explicit request > binding > none.
+    The sentinel "none" (or "") explicitly disables even a binding."""
+    if explicit is not None:
+        if explicit.strip().lower() in (NONE_SENTINEL, ""):
+            return None
+        return explicit
+    return get_bindings().get(model_id)

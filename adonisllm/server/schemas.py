@@ -183,6 +183,11 @@ class PromptSave(BaseModel):
     text: str
 
 
+class BindingSet(BaseModel):
+    model_id: str
+    project: str | None = None    # None/absent = unbind (the none law)
+
+
 class ProjectCreate(BaseModel):
     name: str
 

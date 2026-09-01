@@ -30,6 +30,7 @@ from .schemas import (
     CompletionRequest,
     DetokenizeRequest,
     ExpandPreview,
+    BindingSet,
     ProjectCreate,
     PromptSave,
     RefSave,
@@ -576,7 +577,8 @@ def create_app() -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat_completions(body: ChatCompletionRequest):
         req = body.to_generation_request()
-        _apply_project(req, body.x_adonis_project)
+        _apply_project(req, prompt_projects.resolve_project(
+            body.x_adonis_project, req.model))
         engine = await _resolve_engine(req, body.x_adonis_autoload)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
@@ -682,6 +684,31 @@ def create_app() -> FastAPI:
         return {"text": e.text, "used": e.used,
                 "unknown": e.unknown, "cycles": e.cycles}
 
+    @app.get("/admin/projects/bindings")
+    async def bindings_get():
+        return {"bindings": prompt_projects.get_bindings()}
+
+    @app.post("/admin/projects/bindings")
+    async def bindings_set(body: BindingSet):
+        try:
+            return {"bindings": prompt_projects.set_binding(body.model_id, body.project)}
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+
+    @app.get("/admin/models/params")
+    async def model_params(model_id: str):
+        """Suggested sampling parameters with provenance. Tiers: the GGUF's
+        own general.sampling.* -> repo generation_config.json -> vendor
+        family defaults -> honest none."""
+        m = await _get_model(model_id)
+        if not m:
+            raise HTTPException(status_code=404, detail=f"model {model_id!r} not found")
+        from ..brain.families import suggested_params
+        from ..models.registry import read_gguf_metadata
+        meta = await run_in_threadpool(read_gguf_metadata, Path(m.path))
+        params, source = suggested_params(m.family, meta, str(Path(m.path).parent))
+        return {"model": m.id, "params": params, "source": source}
+
     def _apply_project(req, project: str | None) -> None:
         """Expand [[refs]] in every message + inject the project system
         prompt (expanded) when the request carries none. Server-side, so
@@ -760,7 +787,8 @@ def create_app() -> FastAPI:
                         "backend cannot honour them, and AdonisLLM refuses a "
                         "parameter it would have to ignore."))
         req = body.to_generation_request()
-        _apply_project(req, body.x_adonis_project)
+        _apply_project(req, prompt_projects.resolve_project(
+            body.x_adonis_project, req.model))
         engine = await _resolve_engine(req, body.x_adonis_autoload)
         cid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())

@@ -135,7 +135,7 @@
     <h2>Playground <span id="curmodel" class="tag"></span></h2>
     <div id="chatlog"></div>
     <div id="composer">
-      <textarea id="prompt" onfocus="LAST_TA=this" placeholder="Pick a model, Load it, then chat… (Ctrl+Enter sends)"></textarea>
+      <textarea id="prompt" onfocus="LAST_TA=this" placeholder="Pick a model, Load it, then chat… (Enter sends · Shift+Enter = new line)"></textarea>
       <button id="send" onclick="send()" disabled>Send</button>
     </div>
     <div id="status"></div>
@@ -148,7 +148,11 @@
     <div class="row"><select id="proj" onchange="pickProject()">
       <option value="">— no project —</option></select>
       <button class="ghost" onclick="newProject()">+ New</button>
-      <button class="ghost" onclick="toggleRefPanel()">+ Ref</button></div>
+      <button class="ghost" onclick="toggleRefPanel()">+ Ref</button>
+      <button class="ghost" onclick="openNetwork()" title="visual map of the reference network">🕸</button></div>
+    <div class="row" style="margin-top:4px"><span class="tag">assign to model:</span>
+      <select id="bindsel" onchange="setBinding()" style="flex:1">
+        <option value="">— none (no prompt network) —</option></select></div>
     <div id="refpills"></div>
     <div id="refpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
       <div id="reflist" style="margin-bottom:6px"></div>
@@ -227,7 +231,43 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
       <span class="pill ${m.loaded_on?'loaded':'unloaded'}">${m.loaded_on?('loaded @ '+m.loaded_on):'not loaded'}</span>
       <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")}catch(e){}}
 
+let BINDINGS={};
+async function loadBindings(){
+  BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
+  renderBindSel();
+}
+function renderBindSel(){
+  const sel=$("bindsel"); if(!sel)return;
+  const opts=['<option value="">— none (no prompt network) —</option>']
+    .concat([...document.querySelectorAll("#proj option")].slice(1)
+      .map(o=>`<option value="${o.value}">${o.textContent}</option>`));
+  sel.innerHTML=opts.join("");
+  sel.value=(MODEL&&BINDINGS[MODEL])||"";
+}
+async function setBinding(){
+  if(!MODEL){alert("Pick a model first — the binding attaches a project to a model.");return}
+  const project=$("bindsel").value||null;
+  await fetch("/admin/projects/bindings",{method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({model_id:MODEL,project})});
+  await loadBindings();
+  status(project?`project “${project}” assigned to ${MODEL}`:`no project for ${MODEL} (none law)`);
+}
+async function autoParams(id){
+  try{
+    const d=await (await fetch("/admin/models/params?model_id="+encodeURIComponent(id))).json();
+    if(d.params&&Object.keys(d.params).length){
+      for(const [k,v] of Object.entries(d.params)){
+        const el=$("k_"+k); if(el)el.value=(typeof v==="number")?+v.toFixed(3):v;
+      }
+      status(`params auto-set: ${Object.keys(d.params).join(", ")} — ${d.source}`);
+    }else status(d.source);
+  }catch(e){}
+}
 async function pick(id){MODEL=id;refreshModels();
+  autoParams(id);
+  if(BINDINGS[id]){$("proj").value=BINDINGS[id];await pickProject();}
+  renderBindSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
@@ -317,7 +357,7 @@ async function send(){
   const msgs=[];const sys=$("sys").value.trim();if(sys)msgs.push({role:"system",content:sys});
   // project context: the server expands [[refs]] in every message
   msgs.push(...MSGS);
-  const body={model:MODEL, x_adonis_project:(PROJ||undefined),messages:msgs,stream:true,...knobVals()};
+  const body={model:MODEL, x_adonis_project:(PROJ||((MODEL&&BINDINGS[MODEL])?"none":undefined)),messages:msgs,stream:true,...knobVals()};
   const g=$("grammar").value.trim();if(g)body.grammar=g;
   const js=$("jschema").value.trim();if(js){try{body.json_schema=JSON.parse(js)}catch(e){}}
   try{
@@ -338,7 +378,15 @@ async function send(){
     MSGS.push({role:"assistant",content:full});
   }catch(e){out.textContent="⚠ "+e.message}
   $("send").disabled=false}
-$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.ctrlKey)send()});
+$("prompt").addEventListener("keydown",e=>{
+  // Enter sends, like everything else in the world; Shift/Ctrl+Enter = newline
+  if(e.key!=="Enter")return;
+  if(e.shiftKey||e.ctrlKey){
+    if(e.ctrlKey){e.preventDefault();insertAtCursor("\n")}
+    return;
+  }
+  e.preventDefault();send();
+});
 
 let PRESETS={};
 async function loadPresets(){try{const d=await j("/admin/prompts");PRESETS=d.presets||{};
@@ -346,6 +394,7 @@ async function loadPresets(){try{const d=await j("/admin/prompts");PRESETS=d.pre
     Object.keys(PRESETS).map(k=>`<option value="${k}">${k}</option>`).join("")}catch(e){}}
 /* ---- PROJECT PROMPT REFERENCE SYSTEM (operator design) ---- */
 let PROJ="", PROJ_REFS=[], LAST_TA=null;
+function status(msg){const el=$("status");if(el){el.textContent=msg;}}
 async function loadProjects(){
   const d=await (await fetch("/admin/projects")).json();
   const sel=$("proj"); const cur=PROJ;
@@ -412,7 +461,126 @@ async function saveRef(){
   await renderRefList();
   insertRef(name);           // the operator's spec: save = it enters the prompt
 }
-loadProjects();
+loadProjects().then(loadBindings);
+
+/* ---- NETWORK MAP: the prompt network as a living graph ---- */
+const NET={nodes:{},pos:{},sel:null};
+function netEdges(content){          // [[name]] scanner — indexOf, no regex
+  const out=[];let p=0;
+  for(;;){const a=content.indexOf("[[",p);if(a<0)break;
+    const b=content.indexOf("]]",a+2);if(b<0)break;
+    out.push(content.slice(a+2,b).trim());p=b+2}
+  return out;
+}
+async function openNetwork(){
+  if(!PROJ){alert("Pick or create a Project first.");return}
+  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
+  NET.nodes={"SYSTEM":{content:d.system||"",system:true}};
+  for(const [k,v] of Object.entries(d.refs))NET.nodes[k]={content:v};
+  // ghosts: referenced but missing — the visible broken wires
+  for(const n of Object.values(NET.nodes))
+    for(const e of netEdges(n.content))
+      if(!NET.nodes[e])NET.nodes[e]={content:"",ghost:true};
+  netLayout();netRender();
+  $("netproj").textContent=PROJ;
+  $("netmap").style.display="block";
+}
+function netLayout(){
+  // BFS depth from SYSTEM; orphans get the deepest layer
+  const depth={SYSTEM:0},q=["SYSTEM"];
+  while(q.length){const n=q.shift();
+    for(const e of netEdges(NET.nodes[n]?.content||""))
+      if(NET.nodes[e]&&depth[e]===undefined){depth[e]=depth[n]+1;q.push(e)}}
+  let maxd=0;for(const d of Object.values(depth))maxd=Math.max(maxd,d);
+  for(const k of Object.keys(NET.nodes))if(depth[k]===undefined)depth[k]=maxd+1;
+  const rows={};
+  for(const [k,dd] of Object.entries(depth)){(rows[dd]=rows[dd]||[]).push(k)}
+  for(const [dd,names] of Object.entries(rows))
+    names.forEach((k,i)=>{
+      if(!NET.pos[k])NET.pos[k]={x:80+i*230+(dd%2)*60,y:60+dd*150}});
+}
+function netRender(){
+  const f=$("netfield");
+  [...f.querySelectorAll(".netnode")].forEach(e=>e.remove());
+  let svg="";
+  for(const [k,n] of Object.entries(NET.nodes)){
+    for(const e of netEdges(n.content)){
+      const a=NET.pos[k],b=NET.pos[e];if(!a||!b)continue;
+      const x1=a.x+80,y1=a.y+34,x2=b.x+80,y2=b.y;
+      const ghost=NET.nodes[e]?.ghost;
+      svg+=`<path d="M${x1},${y1} C${x1},${y1+60} ${x2},${y2-60} ${x2},${y2}"
+        fill="none" stroke="${ghost?'#e05555':'#4f8ff7'}" stroke-width="2"
+        ${ghost?'stroke-dasharray="6 5"':''} opacity="0.75"/>`;
+    }
+  }
+  $("netsvg").innerHTML=svg;
+  for(const [k,n] of Object.entries(NET.nodes)){
+    const p=NET.pos[k];
+    const el=document.createElement("div");
+    el.className="netnode";el.dataset.name=k;
+    el.style.cssText=`position:absolute;left:${p.x}px;top:${p.y}px;width:160px;
+      padding:7px 9px;border-radius:9px;cursor:grab;user-select:none;font-size:12px;
+      background:${n.system?'#1d2c47':n.ghost?'#3a1d1d':'#1c2333'};
+      border:1.5px solid ${n.system?'#4f8ff7':n.ghost?'#e05555':(NET.sel===k?'#7fd6a4':'var(--edge)')};
+      color:${n.ghost?'#ff9c9c':'#dfe7f5'}`;
+    el.innerHTML=`<b>${n.system?"⌂ SYSTEM":esc(k)}</b><br>
+      <span style="color:var(--dim);font-size:10px">${n.ghost?"missing — click to create":esc((n.content||"").slice(0,42))}</span>`;
+    el.onpointerdown=ev=>netDrag(ev,k,el);
+    f.appendChild(el);
+  }
+}
+function netDrag(ev,k,el){
+  ev.preventDefault();el.setPointerCapture(ev.pointerId);
+  const sx=ev.clientX-NET.pos[k].x, sy=ev.clientY-NET.pos[k].y;
+  let moved=false;
+  el.onpointermove=e=>{moved=true;
+    NET.pos[k]={x:Math.max(0,e.clientX-sx),y:Math.max(0,e.clientY-sy)};
+    el.style.left=NET.pos[k].x+"px";el.style.top=NET.pos[k].y+"px";
+    netRenderLines()};
+  el.onpointerup=()=>{el.onpointermove=null;el.onpointerup=null;
+    if(!moved)netSelect(k)};
+}
+function netRenderLines(){
+  let svg="";
+  for(const [k,n] of Object.entries(NET.nodes))
+    for(const e of netEdges(n.content)){
+      const a=NET.pos[k],b=NET.pos[e];if(!a||!b)continue;
+      const ghost=NET.nodes[e]?.ghost;
+      svg+=`<path d="M${a.x+80},${a.y+34} C${a.x+80},${a.y+94} ${b.x+80},${b.y-60} ${b.x+80},${b.y}"
+        fill="none" stroke="${ghost?'#e05555':'#4f8ff7'}" stroke-width="2"
+        ${ghost?'stroke-dasharray="6 5"':''} opacity="0.75"/>`}
+  $("netsvg").innerHTML=svg;
+}
+function netSelect(k){
+  NET.sel=k;const n=NET.nodes[k];
+  $("netname").value=n.system?"SYSTEM":k;
+  $("netname").disabled=!!n.system;
+  $("netbody").value=n.content||"";
+  $("netstatus").textContent=n.ghost?"this reference doesn't exist yet — Save creates it":"";
+  netRender();
+}
+function netNew(){NET.sel=null;$("netname").disabled=false;
+  $("netname").value="";$("netbody").value="";$("netname").focus();
+  $("netstatus").textContent="name it, write it, Save — it joins the map"}
+async function netSave(){
+  const name=$("netname").value.trim(),content=$("netbody").value;
+  if(!name){alert("name the reference");return}
+  if(name==="SYSTEM"||(NET.sel&&NET.nodes[NET.sel]?.system)){
+    await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/system",
+      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:content})});
+    $("sys").value=content;
+  }else{
+    await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs",
+      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,content})});
+  }
+  const keep={...NET.pos};
+  await openNetwork();NET.pos={...keep,...NET.pos};netRender();
+  await renderRefList().catch(()=>{});
+  $("netstatus").textContent="saved ✓";
+}
+function netInsert(){const name=$("netname").value.trim();
+  if(name&&name!=="SYSTEM")insertRef(name);
+  $("netstatus").textContent=`[[${name}]] inserted into the prompt`}
 
 function applyPreset(){const k=$("preset").value;if(k&&PRESETS[k])$("sys").value=PRESETS[k]}
 async function savePreset(){const t=$("sys").value.trim();if(!t)return;
@@ -423,6 +591,23 @@ setInterval(()=>{refreshServer();refreshEngines()},8000);
 </script>
 <div id="tip"></div>
 <div id="help"></div>
+<div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
+  <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
+    <h1 style="font-size:16px">🕸 <span id="netproj"></span> — prompt network</h1>
+    <span class="tag">drag nodes · click to edit · red = referenced but missing (click to create it)</span>
+    <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
+    <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
+  <div id="netwrap" style="position:absolute;inset:46px 320px 0 0;overflow:auto">
+    <div id="netfield" style="position:relative;width:1600px;height:1200px">
+      <svg id="netsvg" width="1600" height="1200" style="position:absolute;inset:0;pointer-events:none"></svg>
+    </div></div>
+  <div id="netedit" style="position:absolute;top:46px;right:0;bottom:0;width:320px;border-left:1px solid var(--edge);padding:10px;display:flex;flex-direction:column;gap:6px">
+    <input id="netname" placeholder="reference name">
+    <textarea id="netbody" style="flex:1;resize:none" placeholder="content — [[other-refs]] become lines on the map"></textarea>
+    <div class="row"><button onclick="netSave()">Save</button>
+      <button class="ghost" onclick="netInsert()">⇤ insert into prompt</button></div>
+    <div id="netstatus" class="tag"></div></div>
+</div>
 <div id="endpoints"></div>
 <script>
 /* ================= EDUCATION LAYER =================
@@ -568,6 +753,10 @@ const HELP=[
   "A project holds one system prompt plus a library of named reference blocks. Any prompt may embed [[ref-name]]; the SERVER expands references at request time, recursively (a ref may contain other refs — cycle-safe, capped), for the system prompt and every message. API callers get the same expansion by sending x_adonis_project.",
   "Stop rebuilding complex prompts by hand. Write each rule/persona/format ONCE as a named block, then snap blocks together with [[name]]. Click a pill to insert one; save a new ref and it enters your prompt automatically at the cursor. Unknown [[names]] stay visible so you can see a broken wire.",
   "1) + New → name your project · 2) + Ref → write 'risk-rules' once · 3) type [[risk-rules]] anywhere — or click the pill · 4) refs inside refs build your network: [[identity]] inside [[risk-rules]] inside the system prompt."],
+ ["Bindings, the none law & auto-params",
+  "A binding assigns a project to a model server-side; requests for that model inherit the network with no client change. Precedence: explicit x_adonis_project > binding > none, and the sentinel 'none' force-disables a binding per request. Suggested sampling comes from typed sources in tiers: the GGUF's own general.sampling.* keys, generation_config.json, then vendor family defaults — provenance always cited.",
+  "Pick a model, choose its project in 'assign to model' — or leave it at none: systems that arrive already designed are never forced into a network. When you pick a model, the knobs auto-set from the model's own declared settings and the status line tells you exactly where the numbers came from.",
+  "The 27B Fable-Fusion carries its author's settings INSIDE the file (T=1.0, top_k=20, top_p=0.95) — we read them instead of guessing. The 🕸 button shows your whole prompt network as a draggable map; red dashed = referenced but missing, click to create."],
  ["Nicknames: models as roles",
   "An alias registry maps stable purpose-names to model ids, resolved server-side on every request; aliases surface as first-class /v1/models cards, rename is live, and hot_swap re-targets the serving engine to the new occupant mid-session.",
   "Give a model a job title — 'coder', 'summarizer', 'main-brain'. Your apps ask for the job title forever; you quietly decide (and change) which model holds the job. No app ever needs an update.",

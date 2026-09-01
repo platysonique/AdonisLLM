@@ -116,8 +116,10 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                 if key == "tokenizer.chat_template":
                     # keep only the length — the template itself can be huge
                     out["_chat_template_len"] = len(val) if isinstance(val, str) else 0
-                elif key in ("general.architecture", "general.name",
-                             "general.file_type") or key.endswith(".context_length"):
+                elif (key in ("general.architecture", "general.name",
+                              "general.file_type")
+                      or key.endswith(".context_length")
+                      or key.startswith("general.sampling.")):
                     out[key] = val
             # Rerankers are encoder models WITH a classification head — the
             # typed marker is a cls.* tensor (exactly what llama.cpp keys rank

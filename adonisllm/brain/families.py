@@ -258,3 +258,60 @@ class LiveToolScanner:
         if res.tool_calls:
             return tail + res.text, res.tool_calls
         return tail + self._held, []          # fail-open
+
+
+# ---------------------------------------------------------------------------
+# Vendor-published sampling defaults, keyed on the GGUF architecture family.
+# These are the numbers the model VENDORS publish on their own cards — a
+# typed table, not name-guessing. Only families with a citable source get an
+# entry; unknown families honestly return nothing.
+# ---------------------------------------------------------------------------
+VENDOR_SAMPLING: dict[str, tuple[dict, str]] = {
+    "qwen": ({"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0},
+             "Qwen model card (non-thinking: T=0.7 top_p=0.8 top_k=20; "
+             "thinking mode: T=0.6 top_p=0.95)"),
+    "deepseek": ({"temperature": 0.6, "top_p": 0.95},
+                 "DeepSeek-R1 model card (T=0.6 recommended, 0.5-0.7 range)"),
+    "llama": ({"temperature": 0.6, "top_p": 0.9},
+              "Meta Llama generation_config defaults"),
+    "gemma": ({"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+              "Google Gemma model card defaults"),
+    "mistral": ({"temperature": 0.7, "top_p": 0.95},
+                "Mistral documentation defaults"),
+}
+
+
+def suggested_params(family: str, gguf_meta: dict,
+                     model_dir: str | None = None) -> tuple[dict, str]:
+    """(params, source) — best available recommendation, provenance cited.
+
+    Tier 1: the GGUF's own general.sampling.* keys (the author embedded them).
+    Tier 2: generation_config.json beside the model (repo snapshot downloads).
+    Tier 3: vendor-published family defaults (table above).
+    Otherwise ({}, reason) — an honest none, never a guess.
+    """
+    own = {k.rsplit(".", 1)[-1]: v for k, v in (gguf_meta or {}).items()
+           if k.startswith("general.sampling.")}
+    if own:
+        ren = {"temp": "temperature"}
+        return ({ren.get(k, k): v for k, v in own.items()},
+                "embedded in the GGUF itself (general.sampling.* — the model "
+                "author's own settings)")
+    if model_dir:
+        import json as _json
+        from pathlib import Path as _P
+        gc = _P(model_dir) / "generation_config.json"
+        if gc.exists():
+            try:
+                cfg = _json.loads(gc.read_text())
+                keep = {k: cfg[k] for k in ("temperature", "top_p", "top_k",
+                                            "repetition_penalty") if k in cfg}
+                if keep:
+                    return keep, f"generation_config.json in the model repo ({gc})"
+            except (OSError, ValueError):
+                pass
+    key = family.rstrip("0123456789.").replace("-", "").replace("_", "").lower()
+    if key in VENDOR_SAMPLING:
+        params, src = VENDOR_SAMPLING[key]
+        return dict(params), f"vendor-published family defaults — {src}"
+    return {}, f"no typed source for family {family!r} — knobs left as they are"

@@ -200,3 +200,21 @@ this section still read as untouched.)*
       the preset Save-as button had been silently broken (422) since it
       shipped; all models moved to schemas.py.
 - [ ] Download persistence: jobs die with the server process (in-memory) — persist job table + auto-resume on boot (flaw found 2026-08-31)
+
+- [x] **Model↔project bindings + THE NONE LAW** (operator, 2026-09-01): assign
+      a project to a model; precedence explicit > binding > none; sentinel
+      "none" overrides a binding per request; none is first-class everywhere.
+      VERIFIED: bound model answered as Rozi with no request field; sentinel
+      restored the plain assistant.
+- [x] **Auto-set parameters from typed sources** (operator ask "is there a
+      way?" — yes): tier 1 = the GGUF's own general.sampling.* (the 27B
+      Fable-Fusion embeds T=1.0/top_k=20/top_p=0.95 — read, not guessed);
+      tier 2 = generation_config.json; tier 3 = vendor family defaults;
+      else honest none. Provenance cited in every response; UI applies on
+      model pick and names the source.
+- [x] **🕸 NETWORK MAP** (operator vision, 2026-09-01): the prompt network as
+      a living graph in its own popup — draggable nodes, curved wires,
+      RED DASHED wires to referenced-but-missing refs that you click to
+      create (the wire heals on save), edit-in-place, insert-into-prompt.
+      Verified in-browser end to end.
+- [x] Composer keys fixed: Enter sends; Shift/Ctrl+Enter = new line.

@@ -162,6 +162,28 @@ request opts in with `x_adonis_project: "<name>"` — chat AND raw completions.
 In the UI: Project bar → + New, + Ref (list-or-create; saving a new ref
 auto-inserts `[[name]]` at the cursor), clickable pills.
 
+**Model bindings & the none law.** A project can be assigned to a model
+(`POST /admin/projects/bindings {model_id, project}`); every request for that
+model then inherits the network with no field set. Precedence: explicit
+`x_adonis_project` > binding > none. **None is always first-class** — a model
+with no binding gets no project, and the sentinel `"none"` force-disables even
+an existing binding for that one request. Nothing is ever forced on a system
+that arrives already designed.
+
+**The network map.** The 🕸 button opens the project as a living graph:
+nodes for the system prompt and every reference, curved lines showing what
+plugs into what, draggable layout. A `[[name]]` that doesn't exist yet is a
+**red dashed wire to a red node — click it, write the content, Save, and the
+wire heals**. Select a node to edit it in place or insert it into your prompt.
+
+**Auto-set parameters.** `GET /admin/models/params?model_id=` returns
+suggested sampling settings with provenance, in tiers: (1) the GGUF's own
+embedded `general.sampling.*` keys — the model author's declared settings;
+(2) `generation_config.json` beside the model; (3) vendor-published family
+defaults; otherwise an honest none. The UI applies suggestions when you pick
+a model and prints the source; your hand-set knobs are never silently
+overwritten mid-session.
+
 ## Part IV — The engines
 
 | | SYCL (XMX) | Vulkan (Mesa) |
