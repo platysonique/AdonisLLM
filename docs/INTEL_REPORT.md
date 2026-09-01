@@ -113,6 +113,15 @@ favors XMX → new placement rule: I-quants → SYCL (implemented, citable to
 this run). Kaimera at 27B is not attemptable in v0 (two full weight copies);
 this is the concrete case for v2 shared-weights/zero-copy.
 
+**MTP speculative decode: measured, not beneficial on Alchemist (at this
+size).** The founding model's MTP variant (embedded draft heads,
+`--spec-type draft-mtp`, draft 2) vs plain decode, same model, temperature-0,
+SYCL: **6.87 vs 7.18 t/s — MTP is 4% slower.** On a dispatch-bound GPU the
+draft-verification overhead exceeds the speculation savings at 27B/IQ3_M —
+consistent with pre-project research predicting neutral-to-negative MTP on
+Arc. Recommendation: serve the non-MTP quant on Alchemist; revisit on
+Battlemage and after Kaimera v2 (fewer dispatches changes the equation).
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at

@@ -64,7 +64,7 @@ verified in the running server), then checked off. Newest status at top.
 - [x] Real-app identity: adonisllm-server + adonisllm-<engine> processes; systemd unit (INSTALL §9)
 - [x] Self-refreshing registry: downloader invalidates cache on completion; UI ↻ Refresh; ?refresh=true
 - [x] MTP: spec_type/draft_max load opts wired (--spec-type draft-mtp); A/B harness armed on download
-- [ ] MTP verdict (awaiting 14.5GB download + armed test)
+- [x] MTP VERDICT: 6.87 vs 7.18 t/s — 4% SLOWER on Alchemist at 27B/IQ3_M (dispatch-bound verification overhead); serve non-MTP quant; revisit on Battlemage/Kaimera-v2
 - [ ] First-class rerank lane (engine --rerank + /v1/rerank proxy)
 - [ ] Idle-TTL auto-unload (last_used tracking already live)
 - [ ] Kaimera auto-engage on long prompts (breakeven curves exist)
