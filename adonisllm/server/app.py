@@ -136,6 +136,9 @@ def create_app() -> FastAPI:
     @app.on_event("startup")
     async def _warm():
         await _scan()
+        resumed = await run_in_threadpool(downloader.restore_and_resume)
+        if resumed:
+            print(f"downloads resumed from last run: {resumed}")
 
     @app.on_event("shutdown")
     async def _reap_children():
