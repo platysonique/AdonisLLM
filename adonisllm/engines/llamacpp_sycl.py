@@ -137,8 +137,13 @@ class LlamaCppSyclEngine(Engine):
             flags += ["--reasoning-format", opts.get("reasoning_format", "auto")]
             if opts.get("chat_template"):
                 flags += ["--chat-template", opts["chat_template"]]
-            if opts.get("chat_template_file"):
-                flags += ["--chat-template-file", opts["chat_template_file"]]
+            ctf = opts.get("chat_template_file")
+            if ctf:
+                # a bare name resolves against the library; a path is used as-is
+                cand = (Path(__file__).resolve().parent.parent / "brain" /
+                        "chat_templates" / f"{ctf}.jinja")
+                flags += ["--chat-template-file",
+                          str(cand) if cand.exists() else ctf]
             ctk = opts.get("chat_template_kwargs")
             if not ctk and opts.get("reasoning") and opts.get("family"):
                 # earlier-project could only suggest /no_think in the prompt; raw

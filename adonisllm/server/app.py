@@ -462,6 +462,16 @@ def create_app() -> FastAPI:
         return out or {"detail": "no model loaded"}
 
     _PROMPT_DIR = Path(__file__).resolve().parent.parent / "brain" / "prompts"
+    _TPL_DIR = Path(__file__).resolve().parent.parent / "brain" / "chat_templates"
+
+    @app.get("/admin/chat_templates")
+    async def list_chat_templates():
+        """Jinja templates available for models with missing/broken ones."""
+        return {"templates": {
+            p.stem: {"bytes": p.stat().st_size,
+                     "validates": "raise_exception" in p.read_text(),
+                     "head": p.read_text().strip().splitlines()[0][:70]}
+            for p in sorted(_TPL_DIR.glob("*.jinja"))}}
 
     @app.get("/admin/prompts")
     async def list_prompts():
