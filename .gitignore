@@ -39,3 +39,6 @@ settings.local.*
 
 # Model nicknames (user data)
 /aliases.json
+# kaimera v2 compiled test binaries
+/kaimera_v2/dmabuf_bridge
+/kaimera_v2/test_two_process
