@@ -123,6 +123,66 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
     return out
 
 
+def control_tokens(path: Path) -> dict:
+    """BOS/EOS token STRINGS from the GGUF vocabulary.
+
+    Only called for models missing an embedded chat template — the token array
+    is large, so this is deliberately on-demand, never part of a scan.
+    """
+    out: dict = {}
+    try:
+        with open(path, "rb") as f:
+            if f.read(4) != b"GGUF":
+                return out
+            struct.unpack("<I", f.read(4))[0]
+            f.read(8)
+            kv_count = struct.unpack("<Q", f.read(8))[0]
+
+            def rd_str() -> str:
+                n = struct.unpack("<Q", f.read(8))[0]
+                if n > _MAX_STR:
+                    raise ValueError("too long")
+                return f.read(n).decode("utf-8", "replace")
+
+            ids: dict = {}
+            toks: list[str] = []
+            for _ in range(min(kv_count, 4000)):
+                key = rd_str()
+                vtype = struct.unpack("<I", f.read(4))[0]
+                if vtype in _FIXED:
+                    v = struct.unpack(_FIXED[vtype],
+                                      f.read(_FIXED_SIZE[vtype]))[0]
+                    if key in ("tokenizer.ggml.bos_token_id",
+                               "tokenizer.ggml.eos_token_id",
+                               "tokenizer.ggml.eot_token_id"):
+                        ids[key.rsplit(".", 1)[-1]] = v
+                elif vtype == _T_STR:
+                    rd_str()
+                elif vtype == _T_ARR:
+                    elem_t = struct.unpack("<I", f.read(4))[0]
+                    n = struct.unpack("<Q", f.read(8))[0]
+                    if key == "tokenizer.ggml.tokens" and elem_t == _T_STR:
+                        toks = [rd_str() for _ in range(min(n, 300000))]
+                    elif elem_t in _FIXED:
+                        f.seek(_FIXED_SIZE[elem_t] * n, 1)
+                    else:
+                        for _ in range(n):
+                            if elem_t == _T_STR:
+                                rd_str()
+                else:
+                    return out
+            for name, idx in ids.items():
+                if isinstance(idx, int) and 0 <= idx < len(toks):
+                    out[name] = toks[idx]
+            # keep only control-looking tokens for candidate validation
+            out["_control"] = sorted({s for s in toks
+                                      if s.startswith("<") and s.endswith(">")
+                                      and len(s) < 40})[:400]
+    except (OSError, struct.error, ValueError, UnicodeDecodeError):
+        return out
+    return out
+
+
 def _family_of(arch: str) -> str:
     """Family = the architecture id with trailing version digits stripped.
 

@@ -139,10 +139,13 @@ class LlamaCppSyclEngine(Engine):
                 flags += ["--chat-template", opts["chat_template"]]
             ctf = opts.get("chat_template_file")
             if not ctf and not opts.get("has_chat_template", True):
-                from ..brain.templates import match as _tmatch
-                auto, score, why = _tmatch(opts.get("model_id", ""),
-                                           opts.get("architecture", ""),
-                                           opts.get("family", ""))
+                from ..brain.templates import match_validated as _tmatch
+                from ..models.registry import control_tokens as _ctl
+                ct = _ctl(Path(model_path))
+                auto, score, why = _tmatch(
+                    opts.get("model_id", ""), opts.get("architecture", ""),
+                    opts.get("family", ""), set(ct.get("_control", [])),
+                    ct.get("eos_token_id", ""))
                 if auto and score >= 0.3:
                     ctf = auto
                     self.template_reason = (

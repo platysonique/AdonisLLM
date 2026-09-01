@@ -38,6 +38,67 @@ def available() -> list[str]:
     return sorted(p.stem for p in _TPL_DIR.glob("*.jinja"))
 
 
+def _emitted_controls(tpl_text: str) -> set[str]:
+    """Control tokens a template literally emits ('<|im_start|>' etc.)."""
+    out = set()
+    i = 0
+    while True:
+        a = tpl_text.find("<|", i)
+        if a < 0:
+            break
+        b = tpl_text.find("|>", a)
+        if b < 0:
+            break
+        tok = tpl_text[a:b + 2]
+        if len(tok) < 40:
+            out.add(tok)
+        i = b + 2
+    return out
+
+
+def match_validated(model_id: str, architecture: str, family: str,
+                    vocab_controls: set[str], eos: str = "") -> tuple[str | None, float, str]:
+    """Vocabulary-validated selection (Perplexity 2026-09-01: name matching is
+    the weakest signal; validate candidates against the model's real tokens).
+
+    A candidate whose control tokens are absent from the vocabulary is
+    IMPOSSIBLE for this model and is rejected outright. Remaining candidates
+    are ranked by control-token agreement, with the name overlap as a weak
+    tiebreaker. A tie between differing candidates returns ambiguous.
+    """
+    name_hint, name_score, _ = match(model_id, architecture, family)
+    scored: list[tuple[float, str, str]] = []
+    for p in _TPL_DIR.glob("*.jinja"):
+        txt = p.read_text()
+        emitted = _emitted_controls(txt)
+        if emitted:
+            if not vocab_controls:
+                continue                     # cannot validate — skip evidence path
+            missing = emitted - vocab_controls
+            if missing:
+                continue                     # impossible for this model
+            ev = len(emitted) / (len(emitted) + 1)          # agreement strength
+            if eos and eos in emitted:
+                ev += 0.5                                   # emits the real EOS
+        else:
+            continue                          # no control tokens = no evidence
+        if p.stem == name_hint:
+            ev += 0.25                        # weak prior, never decisive
+        scored.append((round(ev, 3), p.stem, f"controls {sorted(emitted)[:4]}"))
+    if not scored:
+        if name_hint:
+            return name_hint, name_score, ("no vocabulary evidence; fell back to "
+                                           f"name match '{name_hint}'")
+        return None, 0.0, "no candidate validated against the model vocabulary"
+    scored.sort(reverse=True)
+    top = scored[0]
+    ties = [s for s in scored if s[0] == top[0]]
+    if len(ties) > 1:
+        names = sorted(t[1] for t in ties)[:3]
+        return None, 0.0, f"ambiguous — {len(ties)} templates fit equally: {names}"
+    return top[1], min(1.0, top[0]), f"vocabulary-validated: {top[2]}"
+
+
 def match(model_id: str, architecture: str = "", family: str = "") -> tuple[str | None, float, str]:
     """(template_name, score, reason). Score is 0..1; None if nothing plausible."""
     want = _tokens(model_id) + _tokens(architecture) + _tokens(family)

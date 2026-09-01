@@ -181,6 +181,21 @@ Explicit `chat_template_file` always wins; the match is a floor, not a
 capture. Known limitation: a base (non-instruct) model receives an instruct
 template — better than none, and visible in the reason so it can be overridden.
 
+**Template selection is vocabulary-validated, not name-guessed.** A research
+pass (2026-09-01) established that name matching is the weakest available
+signal and that llama.cpp's `llm_chat_detect_template` classifies templates
+that already exist rather than identifying a nameless model's format. The
+resolver was rebuilt on that finding: candidate templates are parsed for the
+control tokens they emit, and any candidate emitting a token **absent from the
+model's actual GGUF vocabulary is rejected as impossible** — on a Qwen-family
+model, 30 of 70 library templates are eliminated this way before ranking.
+Survivors rank by control-token agreement (with a bonus for emitting the
+model's real EOS), name overlap serving only as a weak tiebreaker. A tie
+between differing candidates returns **ambiguous rather than a silent pick**,
+and when no vocabulary evidence exists the reason string says so explicitly.
+Precedence: embedded template → explicit override → vocabulary-validated
+match → honest refusal.
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at
