@@ -461,6 +461,28 @@ def create_app() -> FastAPI:
             }
         return out or {"detail": "no model loaded"}
 
+    _PROMPT_DIR = Path(__file__).resolve().parent.parent / "brain" / "prompts"
+
+    @app.get("/admin/prompts")
+    async def list_prompts():
+        """System-prompt presets (drop a .txt in brain/prompts to add one)."""
+        out = {}
+        for p in sorted(_PROMPT_DIR.glob("*.txt")):
+            out[p.stem] = p.read_text().strip()
+        return {"presets": out}
+
+    class PromptSave(BaseModel):
+        name: str
+        text: str
+
+    @app.post("/admin/prompts")
+    async def save_prompt(body: PromptSave):
+        name = body.name.strip().replace("/", "_")
+        if not name:
+            raise HTTPException(status_code=400, detail="name required")
+        (_PROMPT_DIR / f"{name}.txt").write_text(body.text.strip() + "\n")
+        return {"saved": name}
+
     # --- OpenAI: chat completions --------------------------------------
     @app.post("/v1/chat/completions")
     async def chat_completions(body: ChatCompletionRequest):

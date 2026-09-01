@@ -145,6 +145,9 @@
   <section>
     <h2>Engines</h2><div id="engines" class="eng">…</div>
     <h2>System prompt</h2>
+    <div class="row"><select id="preset" onchange="applyPreset()">
+      <option value="">— preset —</option></select>
+      <button class="ghost" onclick="savePreset()">Save as…</button></div>
     <textarea id="sys" rows="4" placeholder="You are AdonisLLM…"></textarea>
     <h2>Sampling</h2>
     <div id="knobs"></div>
@@ -322,7 +325,15 @@ async function send(){
   $("send").disabled=false}
 $("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.ctrlKey)send()});
 
-refreshServer();refreshEngines();refreshModels();pollJobs();
+let PRESETS={};
+async function loadPresets(){try{const d=await j("/admin/prompts");PRESETS=d.presets||{};
+  $("preset").innerHTML='<option value="">— preset —</option>'+
+    Object.keys(PRESETS).map(k=>`<option value="${k}">${k}</option>`).join("")}catch(e){}}
+function applyPreset(){const k=$("preset").value;if(k&&PRESETS[k])$("sys").value=PRESETS[k]}
+async function savePreset(){const t=$("sys").value.trim();if(!t)return;
+  const n=prompt("Save this system prompt as:");if(!n)return;
+  await P("/admin/prompts",{name:n,text:t});await loadPresets();$("preset").value=n}
+refreshServer();refreshEngines();refreshModels();pollJobs();loadPresets();
 setInterval(()=>{refreshServer();refreshEngines()},8000);
 </script>
 <div id="tip"></div>

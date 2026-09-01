@@ -76,6 +76,8 @@ verified in the running server), then checked off. Newest status at top.
 
 - [x] Model-correctness layer: reasoning separation (--reasoning-format), chat-template override + kwargs, /admin/models/template inspection, family tool-dialect gate
 
+- [x] System-prompt preset library (earlier-project prompt_modules pattern, original content): /admin/prompts GET+POST, UI preset picker + "Save as…"
+
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
 - [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)
