@@ -164,11 +164,17 @@ class LlamaCppSyclEngine(Engine):
         self._log_path = s.run_dir / f"{self.name}.log"
         log_fh = open(self._log_path, "w")   # child log — GPU-use evidence
         try:
-            # argv[0] carries our identity so ps/top show a real app,
-            # not a generic 'llama-server'.
+            # Identity via named symlink: exec a link called
+            # adonisllm-<engine> so ps/top show a real app, never a generic
+            # 'llama-server'. (asyncio does not honor an argv0 override.)
+            bin_dir = s.run_dir / "bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            named = bin_dir / f"adonisllm-{self.name}"
+            if named.is_symlink() or named.exists():
+                named.unlink()
+            named.symlink_to(binary)
             self._proc = await asyncio.create_subprocess_exec(
-                f"adonisllm-engine:{self.name}", *flags, executable=binary,
-                env=self._arc_env(),
+                str(named), *flags, env=self._arc_env(),
                 stdout=log_fh, stderr=asyncio.subprocess.STDOUT,
             )
         finally:
