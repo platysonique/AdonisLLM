@@ -29,8 +29,8 @@ single-backend server exposes. Highlights, all measured on one A770:
   **4.9–6.0× faster** than Vulkan (pp512: 2489 vs 512 t/s at 4B; 1662 vs 276
   at 8B) while Vulkan decode is 1.2–1.4× faster (§6).
 - **Kaimera Engine — cross-backend KV-cache handoff on one GPU** (prefill on
-  SYCL, byte-compatible slot transfer, decode on Vulkan) — to our knowledge
-  not previously shown on a consumer GPU. Measured at 8B/820-token prompts:
+  SYCL, byte-compatible slot transfer, decode on Vulkan) — no closer prior
+  art found, independently re-verified by a second search pass (2026-08-31). Measured at 8B/820-token prompts:
   **3.12s vs 3.32s SYCL-only (−6%)** on identical token-normalized output,
   ≈40% faster than pure Vulkan (projected from the phase splits above) (§6).
 - Two engine-capability discoveries and two toolchain root-causes (one novel,
@@ -216,7 +216,12 @@ them across GPUs or proposes specialized silicon:
 - Nexus: intra-GPU prefill/decode disaggregation within one runtime —
   arXiv:2507.06608
 - SPAD: specialized prefill/decode hardware — arXiv:2510.08544
-- Disaggregation payoff modeling — arXiv:2608.03741
+- Disaggregation payoff modeling — arXiv:2608.03741 (Forys et al.,
+  provenance verified in-session via the arXiv API)
+- *Watch item:* llama.cpp #21266 proposes inter-instance prefill/decode
+  disaggregation (separate/RPC devices — different shape, same neighborhood).
+  The field is converging on this space, which raises the priority of our
+  v2 zero-copy ladder — the claim that survives others' arrival.
 - Gated DeltaNet (the hybrid-attention class in our census) — arXiv:2412.06464
 
 **Our contribution:** the two backends of one Arc GPU *are* the two specialized
@@ -260,7 +265,7 @@ and Kaimera but deterministically stopped at 13 tokens on Vulkan (reproduced
 backend selection affects *output*, not just speed, for deterministic
 workloads. Practical implication: reproducibility-sensitive deployments must
 pin the backend; routers should treat backend as part of the generation
-contract The effect extends to KV-cache quantization: q8_0 KV flipped the greedy output vs f16 on the same backend (§7) — cache precision is part of that contract too.
+contract. The effect extends to KV-cache quantization: q8_0 KV flipped the greedy output vs f16 on the same backend (§7) — cache precision is part of that contract too. *Attribution note (verification pass 2026-08-31): the general nondeterminism doctrine was published Sept 2025 (Thinking Machines, "Defeating Nondeterminism in LLM Inference"); our contribution is the first controlled cross-backend and cache-precision measurements of the effect — no published demonstration of either flip was found.*
 
 ## 7. Reliability: the hardening campaign
 

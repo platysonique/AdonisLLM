@@ -12,7 +12,9 @@ Proprietary © Adonis Carcamo. Private, local-only repo (no remote by design).
 - **Measure in the app.** Claims ship with logs (`logs/*_results.txt`); defaults
   trace to a measurement in `docs/INTEL_REPORT.md`.
 - **Invention bookkeeping**: anything novel lands in
-  `docs/INVENTION_INVENTORY.md` in the SAME commit that builds it.
+  `docs/INVENTION_INVENTORY.md` in the SAME commit that builds it. The register
+  is append-only below its verification line; independently verified
+  2026-08-31 (master list at ~/Projects/MASTER_INVENTION_LIST_*).
 - **Every capability = one delivery**: API + UI + docs (incl. the in-app HELP
   education layer: nerd truth → plain segue → example) + verification together.
 

@@ -64,9 +64,11 @@ verified in the running server), then checked off. Newest status at top.
 - [x] Real-app identity: adonisllm-server + adonisllm-<engine> processes; systemd unit (INSTALL §9)
 - [x] Self-refreshing registry: downloader invalidates cache on completion; UI ↻ Refresh; ?refresh=true
 - [x] MTP: spec_type/draft_max load opts wired (--spec-type draft-mtp); A/B harness armed on download
+- [x] VERIFICATION PASS survived (master list 2026-08-31): I-1 re-verified CLEAR, I-3 elevated, C-1 upgraded; D-A/I-4 narrowed to defensible claims (register appends f647866)
 - [x] MTP VERDICT: 6.87 vs 7.18 t/s — 4% SLOWER on Alchemist at 27B/IQ3_M (dispatch-bound verification overhead); serve non-MTP quant; revisit on Battlemage/Kaimera-v2
 - [ ] First-class rerank lane (engine --rerank + /v1/rerank proxy)
 - [ ] Idle-TTL auto-unload (last_used tracking already live)
+- [ ] **Kaimera v2: dma-buf zero-copy cross-API KV — PRIORITY RAISED** (field converging: llama.cpp #21266; this rung is the durable moat)
 - [ ] Kaimera auto-engage on long prompts (breakeven curves exist)
 - [ ] Vision E2E (mmproj wired, never image-tested)
 - [ ] Embedding batch-crossover sweep (pin the >1 threshold)

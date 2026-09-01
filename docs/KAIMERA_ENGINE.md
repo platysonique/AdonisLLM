@@ -41,3 +41,10 @@ Embeddings have no decode phase — the handoff is irrelevant — but Kaimera's
 phase-specialist rule still applies: `embed()` routes batches (>1 text) to the
 SYCL/XMX child (+48% measured at batch-32) and single texts to the Vulkan
 child (best single-shot). Verified live at engine-native throughput both ways.
+
+## Priority note (verification pass, 2026-08-31)
+Independent re-search confirmed the v0 white space (no cross-API single-GPU
+KV handoff found). Watch item: llama.cpp #21266 proposes inter-instance P/D
+disaggregation — the field is walking toward this neighborhood. **v2 (dma-buf
+zero-copy cross-API KV) is promoted to the top of the research queue**: it is
+the rung that remains ours after general P/D disaggregation arrives elsewhere.
