@@ -7,6 +7,8 @@ Multi-engine, fully parameterized, any-model — built for Arc from the first li
 
 ---
 
+> **The canonical reference is [docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md](docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md)** — operate, integrate, troubleshoot. This README is the front door.
+
 ## Why it exists
 
 Every desktop LLM tool treats an Intel Arc GPU as "a GPU with one backend."

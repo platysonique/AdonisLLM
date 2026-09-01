@@ -18,6 +18,10 @@ Proprietary © Adonis Carcamo. Private, local-only repo (no remote by design).
 - **Every capability = one delivery**: API + UI + docs (incl. the in-app HELP
   education layer: nerd truth → plain segue → example) + verification together.
 
+## Canonical documentation
+`docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md` is the official reference. A change
+to server behavior updates it in the SAME commit, or the change does not land.
+
 ## Layout
 `adonisllm/` server (FastAPI :11500), engines (llamacpp_sycl/vulkan, kaimera,
 placement.py = the 7 routing laws), models (registry/downloader/aliases/

@@ -1,0 +1,229 @@
+# THE OFFICIAL ADONISLLM DOCUMENTATION
+
+**The canonical reference. If this document and any other document disagree,
+measure; then fix whichever one is wrong.**
+
+AdonisLLM is a server-first, Intel Arc-native, OpenAI-compatible LLM inference
+engine. One server process orchestrates specialized backend engines on a single
+Arc GPU and exposes everything through the standard OpenAI API plus an admin
+surface and a self-teaching web console.
+
+Proprietary. © Adonis Carcamo. Private repository, no remote.
+
+---
+
+## Part I — Orientation
+
+### What it is
+- **A model runner**: download GGUF models from HuggingFace, load them onto the
+  Arc card, chat/complete/embed/rerank against them.
+- **A router**: two backends (SYCL/XMX and Vulkan) with measured, opposite
+  strengths; every placement decision cites the measurement that justifies it.
+- **An invention platform**: the Kaimera Engine performs cross-backend
+  prefill/decode disaggregation on one consumer GPU — the SYCL child reads the
+  prompt, hands its KV cache across the API boundary (zero-copy in v2), and the
+  Vulkan child writes the answer.
+
+### The laws (non-negotiable, enforced in code)
+1. **Explicit load** — nothing loads unless asked (`x_adonis_autoload` is the
+   only exception, per request, opt-in).
+2. **Honest errors** — a dead child is never "loaded"; a failed handoff is
+   recorded; refusals name the reason and, where relevant, the PID.
+3. **No regex in product code** — identification uses the file's own typed
+   metadata (GGUF fields, tensor names, /proc records).
+4. **Declared = delivered** — a capability flag ships in the same commit as its
+   implementation, or it ships as `False`.
+5. **Measure in the app** — performance claims come from this server serving,
+   not from isolated benchmarks.
+
+### The machine it runs on
+Intel Arc A770 (Alchemist), 16GB VRAM, `xe` driver, oneAPI 2026.1. Port
+**11500** (chosen clear of LM Studio 1234, Ollama 11434, and the 8766-9024
+estate range). Children occupy 11510-11513.
+
+---
+
+## Part II — Operating it
+
+### Start / stop
+```bash
+cd ~/Projects/AdonisLLM && .venv/bin/python -m adonisllm serve
+```
+Console: **http://127.0.0.1:11500/ui** · Swagger: `/docs` · Health: `/health`.
+Shutdown reaps every child process — no orphans. On boot, interrupted
+downloads resume automatically.
+
+### Getting models
+UI: search → pick repo → pick quant file → Download. API:
+`POST /admin/models/search` `{query}` · `POST /admin/models/files` `{repo_id}` ·
+`POST /admin/models/download` `{repo_id, filename}` · progress at
+`GET /admin/models/downloads`. Jobs persist in `run/downloads.json` and
+**survive server restarts** (kill-mid-download verified). Gated repos: save an
+HF token once in the UI; it lives server-side in `.env`.
+
+### Loading
+`POST /admin/models/load`:
+
+| field | meaning |
+|---|---|
+| `model_id` | id from `GET /admin/models` |
+| `engine` | `auto` (router decides, reason returned) · `llamacpp_sycl` · `llamacpp_vulkan` · `kaimera` |
+| `ctx` | context window override |
+| `cache_type_k/v` | KV quant (default q8_0 — part of the generation contract, see D6) |
+| `draft_model` | speculative decoding draft |
+| `pooling` | embeddings pooling override |
+| `reasoning_format` | `<think>` handling (default auto) |
+| `reasoning` | `on`/`off`/`auto` — flips the template's thinking switch (Qwen/DeepSeek) |
+| `chat_template` / `chat_template_file` | template override (bare names resolve against the 70-template library) |
+| `force` | bypass the VRAM guard |
+
+The VRAM guard refuses over-budget loads **showing its arithmetic**. The
+response carries `routing_reason` (citable) and `fallback_errors` (verbatim).
+A load also refuses to start on a port another process holds — naming the PID
+— because a health probe against a foreign listener would fake a success.
+
+Unload: `POST /admin/models/unload` `{engine}` (omit engine = everything).
+Cancel a stuck load: `POST /admin/engines/cancel`.
+
+### Nicknames (models as roles)
+`POST /admin/aliases` maps a purpose-name ("MAIN", "coder") to a model.
+Callers ask for the role forever; you repoint it, optionally `hot_swap`. "MAIN"
+and "auto" also resolve to the sole loaded model automatically. Ambiguity
+(two models loaded) → honest 409 listing the candidates.
+
+---
+
+## Part III — The API
+
+All OpenAI SDKs work: point `base_url` at `http://127.0.0.1:11500/v1`.
+
+### POST /v1/chat/completions
+Standard chat + streaming (SSE). Superset knobs accepted natively:
+temperature, top_k/top_p/min_p, typical_p, top_n_sigma, dynatemp_*,
+repeat/presence/frequency penalties, DRY (`dry_*`), XTC (`xtc_*`), mirostat
+(1/2, tau, eta), seed, stop, logit_bias, `samplers` order, grammar (GBNF),
+`json_schema`, `response_format`, `logprobs`+`top_logprobs`, tools +
+tool_choice. Reasoning models return the trace in `reasoning_content`,
+separate from `content`. Tool calling is family-gated: certified families
+(Qwen→Hermes-XML, Llama→JSON) get their dialect; uncertified get no tools
+(fail-closed). `logprobs+tools+stream` is refused with a clear message
+(backend limitation, surfaced honestly).
+
+### POST /v1/completions
+Legacy raw completion — **no chat template**; the model continues your text
+from the last character. For code tools and fill-in work. Same sampler surface
+as chat (shared definition — the routes cannot drift). `echo`, `suffix`,
+`best_of` → 400, never silently ignored. `logprobs` here is a count (OpenAI
+legacy convention).
+
+### POST /v1/embeddings
+Vectors from the loaded model. Dedicated embedders (bge/nomic/mxbai) are
+auto-detected and use their native pooling; generative models pool last-token.
+Measured: SYCL +48% on batches, Vulkan best single-shot; Kaimera routes both
+automatically. Encoders cannot chat and chat models with `pooling=none`
+cannot embed — both refusals are explicit.
+
+### POST /v1/rerank
+`{model, query, documents[], top_n?}` → `results[{index, relevance_score}]`
+sorted best-first (Cohere/Jina convention). Rerankers are detected by their
+own `cls.*` classifier tensors — typed, no name matching — and route to the
+SYCL batch lane. A non-reranker model → 400 naming why.
+
+### POST /v1/tokenize · /v1/detokenize
+`{model, content}` → token ids and back, using the loaded model's own
+tokenizer. Use it to check context fit before sending a long document.
+
+### GET /v1/models
+Loaded + local models as OpenAI cards, nickname roles included.
+
+### Admin surface
+`/admin/hardware` (Arc detection + dispatch profile) · `/admin/engines`
+(live state: loaded model, loading flag, idle seconds, `last_error`,
+`last_decision`) · `/admin/models` (registry) · `/admin/models/card` ·
+`/admin/models/template` (inspect a model's embedded template) ·
+`/admin/chat_templates` (browse the 70-template library) · `/admin/prompts`
+(system-prompt presets) · `/admin/settings` · `/admin/server`.
+
+---
+
+## Part IV — The engines
+
+| | SYCL (XMX) | Vulkan (Mesa) |
+|---|---|---|
+| prompt reading (prefill) | **4.9–6.0× faster** | — |
+| answer writing (decode) | — | **1.2–1.4× faster** (+59% at 1B) |
+| exclusive archs | MXFP4-MoE, mamba-hybrid | — |
+| I-quants | **wins both phases** | — |
+| lane law #6 | throughput (np=4 → 3.2×) | latency |
+
+Placement is measurement-cited: every decision returns the report section
+that justifies it. Never double-park SYCL. Co-serving works (separate child
+processes; 20B+1B measured 115.3 t/s combined, mixed beats same-backend 2.3×).
+
+### Kaimera
+One logical engine, two children: SYCL prefills, KV crosses the backend
+boundary, Vulkan decodes. v0 = slot save/restore via file. **v2 = zero-copy
+dma-buf** (Level-Zero export → `VK_EXT_external_memory_dma_buf`): handoff
+file 63,701,084 B → 13,916 B (4,578×), 5/5 byte-identical, warm 2.68-2.76s
+vs 3.32s SYCL-only. Gated behind `KAIMERA_V2=1` until promoted.
+
+**Auto-engage**: each request is token-counted; <600 tokens (measured
+break-even) skips the handoff, ≥600 engages it. The decision is recorded in
+`/admin/engines.last_decision`. **v1 concurrency**: per-child locks — safe
+concurrent requests, prefill of N+1 overlaps decode of N. Measured verdict:
+no speedup at ≤8B on one card (contention ≈ overlap); the claim is
+correctness, not speed.
+
+---
+
+## Part V — Model correctness
+
+- **Identification is typed**: family/quant from GGUF header fields, embedders
+  from architecture ids, rerankers from `cls.*` tensors. No filename guessing.
+- **Chat templates**: the model's embedded template wins. Models without one
+  (4/22 on this box) get **vocabulary-validated auto-selection**: candidates
+  emitting control tokens the model's vocabulary lacks are rejected as
+  impossible (33/70 on a Qwen); survivors rank by token agreement + real-EOS
+  bonus; ties return *ambiguous* rather than a silent pick; the chosen
+  template and reason are citable. Explicit override always wins.
+- **Reasoning separation**: `<think>` traces go to `reasoning_content`, never
+  into the answer. Per-load `reasoning=on/off` flips the real template switch.
+- **D6 (science)**: backend numerics and KV quant are part of the generation
+  contract — same seed on a different backend can produce different output.
+  Pin backend + KV type for reproducibility.
+
+---
+
+## Part VI — Troubleshooting
+
+| symptom | cause | fix |
+|---|---|---|
+| 409 "not loaded" | explicit-load law | load first, or `x_adonis_autoload:true` |
+| 409 "insufficient VRAM: need X, free Y" | budget guard | unload something / smaller quant / `force` |
+| load refused naming a PID | foreign process on a child port | kill that PID (the error tells you) |
+| SYCL segfault on load | corrupt persistent JIT cache (llama.cpp #20368) | we force `SYCL_CACHE_PERSISTENT=0`; if another app segfaults, clear `~/.cache/libsycl_cache` |
+| icpx build fails on `<cfenv>` | oneAPI setvars exports a poisoned CPATH | `unset CPATH` (scripts/build_llama_sycl.sh does) |
+| gibberish from a template-less model | wrong chat format | check `template_reason`; override via `chat_template` |
+| thinking text in the answer | reasoning format off | load with `reasoning_format:"auto"` (default) |
+| slow small model | wrong lane | let `engine:"auto"` route it (Vulkan wins small-model decode) |
+
+Child logs: `run/<engine>.log`. Server identity in `ps`: `adonisllm-<engine>`.
+
+---
+
+## Part VII — Document map
+
+| document | role |
+|---|---|
+| **this file** | canonical reference (operate + integrate) |
+| README.md | front door / elevator pitch |
+| docs/INTEL_REPORT.md | the measurements — every number's provenance |
+| docs/BUILD_MANIFEST.md | the work queue (done/open, with reasons) |
+| docs/ARCHITECTURE.md | module shape + design laws |
+| docs/KAIMERA_ENGINE.md | the invention ladder v0→v1→v2 + verdicts |
+| docs/INVENTION_INVENTORY.md | claims register (tiered, append-only) |
+| docs/INSTALL.md | build recipes (SYCL toolchain traps included) |
+| docs/RESEARCH_FINDINGS.md · MATRIX_BENCH_REPORT.md | archived research + raw matrices |
+
+*Established 2026-09-01. Maintained under the same-commit discipline: a
+behavior change lands with its documentation or it does not land.*
