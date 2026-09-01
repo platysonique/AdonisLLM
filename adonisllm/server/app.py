@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import __version__
 from ..config import ROOT, get_settings, reload as reload_settings
 from ..engines.base import EngineCapabilityError, EngineError
-from ..engines.router import available_engines, get_engine, select_engine
+from ..engines.router import available_engines, get_engine, plan, select_engine
 from ..models import aliases, downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
@@ -210,6 +210,9 @@ def create_app() -> FastAPI:
             d = m.to_dict()
             d["loaded_on"] = next((n for n, p in loaded.items() if p == m.path), None)
             d["aliases"] = aliases.aliases_for(m.id)
+            from ..engines.base import Workload as _W
+            rec, why = plan(m, _W.LATENCY)
+            d["recommended_engine"], d["recommended_reason"] = rec, why
             models.append(d)
         return {"models": models}
 
@@ -305,9 +308,13 @@ def create_app() -> FastAPI:
                 need = (m.size_bytes + OVERHEAD) * (2 if body.engine == "kaimera" else 1)
                 free = arc.vram_mb * 1024 * 1024 - committed
                 if need > free:
+                    idle = []
+                    for e in available_engines():
+                        if e["loaded_model"]:
+                            idle.append(f"{e['name']} (idle {e.get('idle_seconds') or '?'}s)")
                     raise HTTPException(status_code=409, detail=(
                         f"insufficient VRAM: need ~{need/1e9:.1f}GB, ~{max(free,0)/1e9:.1f}GB free "
-                        f"of {arc.vram_mb/1024:.1f}GB (loaded: {list(_loaded_map())}). "
+                        f"of {arc.vram_mb/1024:.1f}GB. Evictable: {', '.join(idle) or 'none'}. "
                         "Unload something or pass force=true."))
         opts = {k: v for k, v in {
             "ctx": body.ctx, "gpu_layers": body.gpu_layers,
@@ -330,12 +337,15 @@ def create_app() -> FastAPI:
                                     detail=f"{engine.name}: {e}") from e
             return {"loaded": m.id, "engine": engine.name, "path": m.path}
 
-        # auto: walk the preference chain; an engine whose binary exists can
-        # still fail at runtime (e.g. a broken toolchain build) — fall through
-        # to the next and report every failure.
+        # auto: the measurement-driven placement brain decides first (with a
+        # citable reason); on runtime failure fall through the preference
+        # chain and report every failure.
+        from ..engines.base import Workload as _W
+        chosen, reason = plan(m, _W.LATENCY)
         st = get_settings()
         errors: list[str] = []
-        for name in st.engine_preference:
+        order = [chosen] + [n for n in st.engine_preference if n != chosen]
+        for name in order:
             try:
                 engine = get_engine(name)
             except KeyError:
@@ -345,6 +355,8 @@ def create_app() -> FastAPI:
             try:
                 await engine.load(m.path, **opts)
                 return {"loaded": m.id, "engine": engine.name, "path": m.path,
+                        "routing_reason": (reason if engine.name == chosen
+                                           else "fallback after: " + "; ".join(errors)),
                         "fallback_errors": errors or None}
             except EngineError as e:
                 errors.append(f"{name}: {e}")

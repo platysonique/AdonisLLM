@@ -225,6 +225,7 @@ async function pick(id){MODEL=id;refreshModels();
       <tr><td>type</td><td>${m.is_embedder?"embedding model (encoder) — /v1/embeddings only, cannot chat":"generative (chat + embeddings)"}</td></tr>
       <tr><td>vision</td><td>${m.has_mmproj?"mmproj present":"no"}</td></tr>
       <tr><td>VRAM fit</td><td>${m.fits_vram?"fits":"tight / partial offload"}</td></tr>
+      <tr><td>router says</td><td><b>${m.recommended_engine||"?"}</b> — ${m.recommended_reason||""}</td></tr>
       <tr><td>path</td><td>${m.path}</td></tr>
       <tr><td>state</td><td>${m.loaded_on?("<span class='tok'>loaded on "+m.loaded_on+"</span>"):"not loaded"}</td></tr></table>
     <div class="row" style="margin-top:8px">

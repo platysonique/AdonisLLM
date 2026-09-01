@@ -12,6 +12,7 @@ from .base import Engine, Workload
 from .llamacpp_sycl import LlamaCppSyclEngine
 from .llamacpp_vulkan import LlamaCppVulkanEngine
 from .kaimera import KaimeraEngine
+from .placement import decide
 
 # name -> factory. New engines register here as they're implemented.
 _ENGINE_FACTORIES: dict[str, type[Engine]] = {
@@ -43,9 +44,31 @@ def available_engines() -> list[dict]:
             "capabilities": eng.capabilities().__dict__,
             "loaded_model": eng.loaded_model,
             "loading": eng.is_loading,
+            "idle_seconds": (None if eng.last_used is None or not eng.loaded_model
+                             else round(__import__("time").monotonic() - eng.last_used)),
             "last_error": eng.last_error,
         })
     return out
+
+
+def plan(model: ModelInfo | None, workload: Workload = Workload.LATENCY) -> tuple[str, str]:
+    """Measurement-driven placement: (engine_name, reason). Falls back to the
+    static preference chain when the chosen engine isn't available."""
+    loaded = {n: e.loaded_model for n in _ENGINE_FACTORIES
+              if (e := get_engine(n)).loaded_model}
+    kaimera_ok = get_engine("kaimera").is_available()
+    name, reason = decide(
+        arch=(model.architecture if model else ""),
+        is_embedder=bool(model and model.is_embedder),
+        workload=workload.value if hasattr(workload, "value") else str(workload),
+        loaded_map=loaded, kaimera_available=kaimera_ok)
+    if get_engine(name).is_available():
+        return name, reason
+    s = get_settings()
+    for fallback in s.engine_preference:
+        if fallback in _ENGINE_FACTORIES and get_engine(fallback).is_available():
+            return fallback, f"{name} unavailable — preference-chain fallback ({reason})"
+    return name, reason
 
 
 def select_engine(model: ModelInfo | None, workload: Workload = Workload.LATENCY) -> Engine:
@@ -55,19 +78,5 @@ def select_engine(model: ModelInfo | None, workload: Workload = Workload.LATENCY
     than one is available the workload biases the choice (throughput → prefer
     continuous-batching engines like OpenVINO/vLLM; latency → llama.cpp SYCL).
     """
-    s = get_settings()
-    pref = list(s.engine_preference)
-    if workload == Workload.THROUGHPUT:
-        # bubble batching-oriented engines up
-        pref.sort(key=lambda n: 0 if n in ("openvino_ir", "vllm_xpu") else 1)
-
-    for name in pref:
-        if name not in _ENGINE_FACTORIES:
-            continue
-        eng = get_engine(name)
-        if eng.is_available():
-            return eng
-
-    # Nothing available — return the preferred one so callers get a clear
-    # "engine not built" error from load(), not a silent None.
-    return get_engine(pref[0] if pref and pref[0] in _ENGINE_FACTORIES else "llamacpp_sycl")
+    name, _reason = plan(model, workload)
+    return get_engine(name)

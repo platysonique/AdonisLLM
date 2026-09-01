@@ -173,6 +173,7 @@ class LlamaCppSyclEngine(Engine):
             await self.unload()
             raise
         self.last_error = None
+        import time as _time; self.last_used = _time.monotonic()
         self._model = model_ref
 
     async def _wait_healthy(self, timeout: float = 180.0) -> None:
@@ -261,6 +262,7 @@ class LlamaCppSyclEngine(Engine):
     # --- inference ------------------------------------------------------
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
+        import time as _time; self.last_used = _time.monotonic()
         async with httpx.AsyncClient(timeout=None) as client:
             r = await client.post(
                 f"{self._base}/v1/chat/completions", json=self._payload(req, False)
@@ -282,6 +284,7 @@ class LlamaCppSyclEngine(Engine):
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
         self.ensure_supports(req)
+        import time as _time; self.last_used = _time.monotonic()
         import json as _json
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(

@@ -197,6 +197,7 @@ class Engine(abc.ABC):
 
     name: str = "base"
     last_error: str | None = None   # most recent load/runtime failure, for honest UI
+    last_used: float | None = None  # monotonic ts of last inference (eviction hints)
 
     @property
     def is_loading(self) -> bool:
