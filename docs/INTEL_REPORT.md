@@ -144,6 +144,18 @@ an R1-distill: content empty, reasoning populated), exposes
 tool dialect (e.g. Qwen = Hermes-XML) and reasoning tags. Uncertified families
 have tools withheld rather than mis-dialected (fail-closed).
 
+**Adopted from the sibling estate, upgraded.** Two components were carried
+over from earlier-project (the operator's other engine) rather than reinvented: the
+family reasoning-control convention and the live streaming tool/prose scanner.
+One is a strict improvement on the source: earlier-project documents that it *could not*
+flip Qwen's `enable_thinking` template switch (llama-cpp-python exposes no
+passthrough) and fell back to a model-trained `/no_think` prompt suffix kept
+opt-in for honesty. AdonisLLM drives raw `llama-server`, which accepts
+`--chat-template-kwargs`, so the real template switch is available:
+`reasoning: on|off|auto` per load emits `{"enable_thinking": ...}` for
+families whose templates declare the key, and leaves the template's own
+default alone on `auto`.
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at

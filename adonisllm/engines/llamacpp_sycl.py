@@ -139,8 +139,14 @@ class LlamaCppSyclEngine(Engine):
                 flags += ["--chat-template", opts["chat_template"]]
             if opts.get("chat_template_file"):
                 flags += ["--chat-template-file", opts["chat_template_file"]]
-            if opts.get("chat_template_kwargs"):
-                flags += ["--chat-template-kwargs", opts["chat_template_kwargs"]]
+            ctk = opts.get("chat_template_kwargs")
+            if not ctk and opts.get("reasoning") and opts.get("family"):
+                # earlier-project could only suggest /no_think in the prompt; raw
+                # llama-server lets us flip the template's own switch.
+                from ..brain.families import reasoning_template_kwargs
+                ctk = reasoning_template_kwargs(opts["family"], opts["reasoning"])
+            if ctk:
+                flags += ["--chat-template-kwargs", ctk]
         if opts.get("continuous_batching", True):
             flags.append("-cb")
         # vision projector if present alongside the model

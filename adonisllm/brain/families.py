@@ -171,3 +171,90 @@ def translate_tools_for_family(family: str, tools: list[dict]) -> list[dict]:
     """OpenAI-nested tool defs pass through for both dialects we speak today
     (llama.cpp's --jinja templating renders them natively for Qwen/Hermes)."""
     return gate_tools(family, tools)
+
+
+# ---------------------------------------------------------------------------
+# ADOPTED FROM ROZIX (services/ai_models/qwen.py), UPGRADED.
+# earlier-project had to fake this: llama-cpp-python exposes no `enable_thinking`
+# passthrough, so it used the model-trained "/no_think" prompt suffix and
+# kept it opt-in for honesty. AdonisLLM drives raw llama-server, which DOES
+# accept --chat-template-kwargs — so we can flip the real template switch.
+# ---------------------------------------------------------------------------
+
+# Families whose chat templates accept an explicit thinking toggle.
+_THINKING_KEY = {
+    "qwen":     "enable_thinking",     # Qwen3+ template convention
+    "deepseek": "thinking",
+}
+
+
+def reasoning_template_kwargs(family: str, mode: str) -> str | None:
+    """JSON for --chat-template-kwargs, or None if the family has no switch.
+
+    mode: 'on' | 'off' | 'auto' (auto = leave the template's own default).
+    """
+    mode = (mode or "auto").strip().lower()
+    if mode == "auto":
+        return None
+    key = _THINKING_KEY.get(caps_for(family).name)
+    if not key:
+        return None
+    return json.dumps({key: mode == "on"})
+
+
+class LiveToolScanner:
+    """Streaming prose/tool-call splitter — adopted from earlier-project's
+    _LiveToolScanner (operator design, 2026-08-17).
+
+    Prose is released the instant it arrives; the moment a tool-call signature
+    begins, output diverts into a capture that is parsed at finish(). The only
+    text ever withheld is a suffix that could still become a trigger — for
+    ordinary prose that is zero characters wide. No regex (house law).
+    Fail-open: anything that does not parse comes back as visible text.
+    """
+
+    _SIG = '"tool_calls"'
+    _XML = "<tool_call>"          # Hermes dialect (Qwen)
+    _FENCE = "```"
+
+    def __init__(self) -> None:
+        self._buf = ""            # unreleased tail (possible trigger prefix)
+        self._held = ""           # diverted text, parsed at finish
+        self._diverted = False
+
+    def _trigger_prefix_len(self, s: str) -> int:
+        """Longest suffix of s that could still grow into a trigger."""
+        for trig in (self._SIG, self._XML, self._FENCE):
+            for n in range(min(len(trig) - 1, len(s)), 0, -1):
+                if s.endswith(trig[:n]):
+                    return n
+        return 0
+
+    def feed(self, piece: str) -> str:
+        """Return prose safe to emit now; divert tool-call text internally."""
+        if self._diverted:
+            self._held += piece
+            return ""
+        self._buf += piece
+        for trig in (self._XML, self._SIG, self._FENCE):
+            i = self._buf.find(trig)
+            if i >= 0:
+                out, self._held = self._buf[:i], self._buf[i:]
+                self._buf, self._diverted = "", True
+                return out
+        keep = self._trigger_prefix_len(self._buf)
+        out = self._buf[:len(self._buf) - keep] if keep else self._buf
+        self._buf = self._buf[len(self._buf) - keep:] if keep else ""
+        return out
+
+    def finish(self) -> tuple[str, list[dict]]:
+        """(remaining_prose, tool_calls). Unparseable diverted text is
+        returned as prose — never silently dropped."""
+        tail = self._buf
+        self._buf = ""
+        if not self._held:
+            return tail, []
+        res = extract_hermes_tool_calls(self._held)
+        if res.tool_calls:
+            return tail + res.text, res.tool_calls
+        return tail + self._held, []          # fail-open

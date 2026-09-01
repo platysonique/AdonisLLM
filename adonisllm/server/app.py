@@ -50,6 +50,7 @@ class LoadRequest(BaseModel):
     draft_model: str | None = None  # speculative / MTP draft
     pooling: str | None = None      # embeddings pooling (last|mean|cls|none)
     reasoning_format: str | None = None   # auto|deepseek|none — <think> handling
+    reasoning: str | None = None          # on|off|auto — flips the template switch
     chat_template: str | None = None      # named built-in template override
     chat_template_file: str | None = None # custom Jinja template path
     chat_template_kwargs: str | None = None
@@ -327,6 +328,7 @@ def create_app() -> FastAPI:
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
             "draft_model": body.draft_model, "pooling": body.pooling,
             "reasoning_format": body.reasoning_format,
+            "reasoning": body.reasoning, "family": m.family,
             "chat_template": body.chat_template,
             "chat_template_file": body.chat_template_file,
             "chat_template_kwargs": body.chat_template_kwargs,
