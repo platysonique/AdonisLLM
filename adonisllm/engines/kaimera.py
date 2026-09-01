@@ -162,6 +162,11 @@ class KaimeraEngine(Engine):
         async for d in self._decode.stream(req):
             yield d
 
+    async def rerank(self, query: str, documents: list[str],
+                     top_n: int | None = None) -> list[dict]:
+        # Batch-class encoder work → the SYCL child (measured batch lane).
+        return await self._prefill.rerank(query, documents, top_n)
+
     async def tokenize(self, text: str) -> list[int]:
         # Both children hold the same model, so either tokenizes identically;
         # use the decode child, which is the one always resident.

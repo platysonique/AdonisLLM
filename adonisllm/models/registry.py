@@ -50,6 +50,7 @@ class ModelInfo:
     context_length: int | None = None
     has_mmproj: bool = False
     is_embedder: bool = False      # encoder arch: embeddings only, cannot chat
+    is_reranker: bool = False      # encoder arch WITH cls head: scores (query, doc) pairs
     has_chat_template: bool = False   # GGUF carries a usable embedded template
     fits_vram: bool | None = None
     recommended_engine: str = ""
@@ -79,7 +80,7 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
             version = struct.unpack("<I", f.read(4))[0]
             if version < 2:
                 return out
-            f.read(8)  # tensor_count
+            tensor_count = struct.unpack("<Q", f.read(8))[0]
             kv_count = struct.unpack("<Q", f.read(8))[0]
 
             def rd_str() -> str:
@@ -118,6 +119,17 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                 elif key in ("general.architecture", "general.name",
                              "general.file_type") or key.endswith(".context_length"):
                     out[key] = val
+            # Rerankers are encoder models WITH a classification head — the
+            # typed marker is a cls.* tensor (exactly what llama.cpp keys rank
+            # pooling on). Only encoder archs pay the tensor-name walk.
+            if out.get("general.architecture") in _EMBEDDER_ARCHS:
+                for _ in range(tensor_count):
+                    name = rd_str()
+                    nd = struct.unpack("<I", f.read(4))[0]
+                    f.seek(8 * nd + 4 + 8, 1)     # dims + dtype + offset
+                    if name.startswith("cls"):
+                        out["_has_cls_head"] = True
+                        break
     except (OSError, struct.error, ValueError, UnicodeDecodeError):
         return {}
     return out
@@ -225,6 +237,7 @@ def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
         family=_family_of(arch) if arch else "unknown",
         architecture=arch, quant=quant, size_bytes=size, context_length=ctx,
         has_mmproj=has_mmproj, is_embedder=arch in _EMBEDDER_ARCHS,
+        is_reranker=bool(meta.get("_has_cls_head")),
         has_chat_template=int(meta.get("_chat_template_len", 0) or 0) > 40,
         fits_vram=fits,
         recommended_engine="llamacpp_sycl",

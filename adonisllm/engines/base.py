@@ -32,6 +32,7 @@ class EngineCapabilities:
     completion: bool = True
     stream: bool = True
     embeddings: bool = False
+    rerank: bool = False            # (query, docs) relevance scoring
     tools: bool = False
     vision_input: bool = False
     audio_input: bool = False       # transcription
@@ -239,6 +240,10 @@ class Engine(abc.ABC):
 
     async def tokenize(self, text: str) -> list[int]:
         raise EngineCapabilityError(f"{self.name} does not support tokenize")
+
+    async def rerank(self, query: str, documents: list[str],
+                     top_n: int | None = None) -> list[dict]:
+        raise EngineCapabilityError(f"{self.name} does not support rerank")
 
     def ensure_supports(self, req: GenerationRequest) -> None:
         gaps = self.capabilities().missing_for(req)

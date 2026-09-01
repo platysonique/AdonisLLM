@@ -94,6 +94,7 @@ class LlamaCppSyclEngine(Engine):
     def capabilities(self) -> EngineCapabilities:
         return EngineCapabilities(
             chat=True, completion=True, stream=True, embeddings=True,
+            rerank=True,
             tools=True, vision_input=True, tokenize=True, logprobs=True,
             grammar=True, json_schema=True, speculative=True,
             # lora stays FALSE until a --lora flag is actually passed and
@@ -164,7 +165,12 @@ class LlamaCppSyclEngine(Engine):
             "--embeddings",             # enable /v1/embeddings on the child
             "-np", str(opts.get("parallel", 1)),
         ]
-        if opts.get("embedder"):
+        if opts.get("reranker"):
+            # Reranker: --reranking = embedding mode + RANK pooling (verified
+            # in server-context.cpp — post_rerank requires exactly this). No
+            # chat template, no pooling override.
+            flags += ["--reranking"]
+        elif opts.get("embedder"):
             # Dedicated embedder: its GGUF metadata declares the correct pooling
             # (mean/cls) — forcing ours would silently degrade vectors. No chat
             # template either. Explicit `pooling` opt still wins if given.
@@ -460,6 +466,20 @@ class LlamaCppSyclEngine(Engine):
                         yield StreamDelta(tool_call=delta["tool_calls"][0], channel="tool")
                     if ch.get("finish_reason"):
                         yield StreamDelta(finish_reason=ch["finish_reason"])
+
+    async def rerank(self, query: str, documents: list[str],
+                     top_n: int | None = None) -> list[dict]:
+        """Score (query, doc) relevance via the child's /v1/rerank.
+        Returns [{index, relevance_score}] sorted most-relevant first."""
+        body: dict = {"model": self._model, "query": query, "documents": documents}
+        if top_n is not None:
+            body["top_n"] = top_n
+        async with httpx.AsyncClient(timeout=None) as client:
+            r = await client.post(f"{self._base}/v1/rerank", json=body)
+            r.raise_for_status()
+            results = r.json().get("results", [])
+        return sorted(results, key=lambda x: x.get("relevance_score", 0.0),
+                      reverse=True)
 
     async def tokenize(self, text: str) -> list[int]:
         async with httpx.AsyncClient(timeout=None) as client:

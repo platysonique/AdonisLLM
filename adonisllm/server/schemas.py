@@ -177,6 +177,14 @@ class DetokenizeRequest(BaseModel):
     tokens: list[int]
 
 
+class RerankRequest(BaseModel):
+    """Cohere/Jina rerank convention (llama-server speaks the same)."""
+    model: str
+    query: str
+    documents: list[str]
+    top_n: int | None = None
+
+
 class EmbeddingsRequest(BaseModel):
     model: str
     input: str | list[str]

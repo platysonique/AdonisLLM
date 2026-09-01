@@ -71,7 +71,8 @@ def plan(model: ModelInfo | None, workload: Workload = Workload.LATENCY) -> tupl
         is_embedder=bool(model and model.is_embedder),
         workload=workload.value if hasattr(workload, "value") else str(workload),
         loaded_map=loaded, kaimera_available=kaimera_ok,
-        quant=(model.quant if model else ""))
+        quant=(model.quant if model else ""),
+        is_reranker=bool(model and model.is_reranker))
     if get_engine(name).is_available():
         return name, reason
     s = get_settings()

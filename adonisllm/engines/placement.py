@@ -13,8 +13,16 @@ SYCL_ONLY_ARCHS = {"gpt-oss", "granitehybrid"}
 
 def decide(arch: str, is_embedder: bool, workload: str,
            loaded_map: dict[str, str], kaimera_available: bool,
-           quant: str = "") -> tuple[str, str]:
+           quant: str = "", is_reranker: bool = False) -> tuple[str, str]:
     """(engine_name, reason). loaded_map: engine -> model path currently held."""
+    # 0) rerankers: every request scores N documents in one shot — batch-class
+    #    work with NO decode phase, so Kaimera's two children buy nothing and
+    #    double the footprint. One SYCL child, the measured batch lane.
+    if is_reranker:
+        return ("llamacpp_sycl",
+                "reranker: N-document scoring is batch-class encoder work — "
+                "SYCL/XMX batch lane (+48% at batch-32, §3); no decode phase, "
+                "so a single child, never Kaimera")
     # 1) capability rules outrank everything (a crash is slower than any lane)
     if arch in SYCL_ONLY_ARCHS:
         return ("llamacpp_sycl",

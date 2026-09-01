@@ -28,6 +28,7 @@ from ..models.hardware import detect as detect_hw
 from .schemas import (
     CompletionRequest,
     DetokenizeRequest,
+    RerankRequest,
     TokenizeRequest,
     ChatCompletionRequest,
     DownloadRequest,
@@ -350,7 +351,9 @@ def create_app() -> FastAPI:
             "chat_template_file": body.chat_template_file,
             "chat_template_kwargs": body.chat_template_kwargs,
         }.items() if v is not None}
-        if m.is_embedder:
+        if m.is_reranker:
+            opts["reranker"] = True
+        elif m.is_embedder:
             opts["embedder"] = True
 
         if body.engine != "auto":
@@ -623,6 +626,32 @@ def create_app() -> FastAPI:
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
+
+    # --- rerank (Cohere/Jina convention) --------------------------------
+    @app.post("/v1/rerank")
+    async def rerank(body: RerankRequest):
+        minfo = await _get_model(body.model)
+        if minfo and not minfo.is_reranker:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"{body.model!r} is not a reranker — its GGUF has no "
+                        "classification head (cls.* tensors). Load a reranker "
+                        "such as bge-reranker-v2-m3."))
+        model_path = minfo.path if minfo else body.model
+        engine = _engine_holding(model_path)
+        if engine is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"model {body.model!r} is not loaded. Load it first "
+                        "(POST /admin/models/load)."))
+        try:
+            results = await engine.rerank(body.query, body.documents, body.top_n)
+        except EngineCapabilityError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        except EngineError as ex:
+            raise HTTPException(status_code=503, detail=str(ex)) from ex
+        return {"model": body.model, "object": "rerank",
+                "results": results[:body.top_n] if body.top_n else results}
 
     # --- tokenizer surface ----------------------------------------------
     @app.post("/v1/tokenize")
