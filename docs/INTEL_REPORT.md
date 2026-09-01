@@ -222,24 +222,12 @@ The general lesson, which applies to any supervisor of a networked child: **a
 port answering is not evidence your process is running.** Liveness must be
 tied to process identity, or a stale listener will impersonate a healthy load.
 
-**A capability table authored as intent will be read as fact.** `EngineCapabilities`
-was written at project start with every flag set to what llama.cpp is capable
-of — a design document in the shape of a runtime assertion. Nothing compared it
-against the code, so the server advertised `completion`, `tokenize` and `lora`
-for the life of the project while returning 404, raising, and doing nothing
-respectively. The gaps were not found by review; they surfaced only when a
-specific endpoint was exercised by hand.
-
-The fix is mechanical, not vigilance: `engines/audit.py` requires each declared
-capability to name its own evidence — an overridden method, a launch flag
-reaching the child, or a request field surviving into the upstream payload —
-and reports any flag that cannot produce it. It immediately found a gap no
-human had noticed (Kaimera declaring `tokenize` without overriding it), and one
-of its own probes was wrong (testing `--mmproj` via an opt when the engine
-discovers it by globbing the model's directory), which is itself the point: the
-probe has to test delivery the way delivery actually works. Now clean at 0 gaps
-across all three engines, and readable any time at
-GET /admin/capabilities/audit.
+**A capability table authored as intent will be read as fact.** The
+`EngineCapabilities` flags were written at project start to what llama.cpp can
+do, before the paths were wired — so the server advertised `completion`,
+`tokenize` and `lora` without delivering them. Fixed by delivering the first
+two and retracting the third. The table and the code are both static: keeping
+them honest is an authorship discipline, not a runtime concern.
 
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —

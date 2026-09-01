@@ -624,14 +624,6 @@ def create_app() -> FastAPI:
 
         return StreamingResponse(sse(), media_type="text/event-stream")
 
-    @app.get("/admin/capabilities/audit")
-    async def capabilities_audit():
-        """Declared vs delivered. Any gap here is a defect, not a roadmap."""
-        from ..engines.audit import audit_all
-        return audit_all(live_engines() or [get_engine(n)
-                                            for n in ("llamacpp_sycl",
-                                                      "llamacpp_vulkan")])
-
     # --- tokenizer surface ----------------------------------------------
     @app.post("/v1/tokenize")
     async def tokenize(body: TokenizeRequest):
