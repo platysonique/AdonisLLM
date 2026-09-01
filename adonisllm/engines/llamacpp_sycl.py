@@ -138,6 +138,16 @@ class LlamaCppSyclEngine(Engine):
             if opts.get("chat_template"):
                 flags += ["--chat-template", opts["chat_template"]]
             ctf = opts.get("chat_template_file")
+            if not ctf and not opts.get("has_chat_template", True):
+                from ..brain.templates import match as _tmatch
+                auto, score, why = _tmatch(opts.get("model_id", ""),
+                                           opts.get("architecture", ""),
+                                           opts.get("family", ""))
+                if auto and score >= 0.3:
+                    ctf = auto
+                    self.template_reason = (
+                        f"auto-selected '{auto}' (score {score}): GGUF carries "
+                        f"no embedded chat template; {why}")
             if ctf:
                 # a bare name resolves against the library; a path is used as-is
                 cand = (Path(__file__).resolve().parent.parent / "brain" /

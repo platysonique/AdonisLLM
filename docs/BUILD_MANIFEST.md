@@ -80,6 +80,8 @@ verified in the running server), then checked off. Newest status at top.
 
 - [x] Chat-template library: **70 templates** (69 canonical per-family vendored from llama.cpp MIT + CSM multimodal from earlier-project + chatml); GET /admin/chat_templates?q= reports validates/tools/thinking; bare-name resolution on load — fixes models with missing/broken embedded templates
 
+- [x] **Automatic chat-template selection**: registry detects missing embedded templates (4/22 models on this box); matcher scores the 70-template library on typed metadata (no regex) and auto-applies with a citable template_reason; explicit override always wins
+
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
 - [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)

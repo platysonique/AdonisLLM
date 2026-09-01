@@ -50,6 +50,7 @@ class ModelInfo:
     context_length: int | None = None
     has_mmproj: bool = False
     is_embedder: bool = False      # encoder arch: embeddings only, cannot chat
+    has_chat_template: bool = False   # GGUF carries a usable embedded template
     fits_vram: bool | None = None
     recommended_engine: str = ""
 
@@ -111,8 +112,11 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                 if val is None:
                     continue
                 # Keep the small set of typed fields we key decisions on.
-                if key in ("general.architecture", "general.name",
-                           "general.file_type") or key.endswith(".context_length"):
+                if key == "tokenizer.chat_template":
+                    # keep only the length — the template itself can be huge
+                    out["_chat_template_len"] = len(val) if isinstance(val, str) else 0
+                elif key in ("general.architecture", "general.name",
+                             "general.file_type") or key.endswith(".context_length"):
                     out[key] = val
     except (OSError, struct.error, ValueError, UnicodeDecodeError):
         return {}
@@ -161,6 +165,7 @@ def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
         family=_family_of(arch) if arch else "unknown",
         architecture=arch, quant=quant, size_bytes=size, context_length=ctx,
         has_mmproj=has_mmproj, is_embedder=arch in _EMBEDDER_ARCHS,
+        has_chat_template=int(meta.get("_chat_template_len", 0) or 0) > 40,
         fits_vram=fits,
         recommended_engine="llamacpp_sycl",
     )

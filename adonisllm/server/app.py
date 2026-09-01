@@ -329,6 +329,8 @@ def create_app() -> FastAPI:
             "draft_model": body.draft_model, "pooling": body.pooling,
             "reasoning_format": body.reasoning_format,
             "reasoning": body.reasoning, "family": m.family,
+            "model_id": m.id, "architecture": m.architecture,
+            "has_chat_template": m.has_chat_template,
             "chat_template": body.chat_template,
             "chat_template_file": body.chat_template_file,
             "chat_template_kwargs": body.chat_template_kwargs,
@@ -347,7 +349,8 @@ def create_app() -> FastAPI:
             except EngineError as e:
                 raise HTTPException(status_code=503,
                                     detail=f"{engine.name}: {e}") from e
-            return {"loaded": m.id, "engine": engine.name, "path": m.path}
+            return {"loaded": m.id, "engine": engine.name, "path": m.path,
+                    "template_reason": getattr(engine, "template_reason", None)}
 
         # auto: the measurement-driven placement brain decides first (with a
         # citable reason); on runtime failure fall through the preference

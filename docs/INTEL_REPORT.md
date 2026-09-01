@@ -166,6 +166,21 @@ carry a thinking switch, 22 validate). Any of them applies per load via
 `chat_template_file` — a one-field fix for a class of failure that otherwise
 looks like the model being bad.
 
+**Automatic template selection.** The library is only useful if the server
+knows when to reach for it. The registry now reads `tokenizer.chat_template`
+from each GGUF and records whether a usable one is present — **4 of 22 chat
+models on the test box carry none**. When such a model loads, a matcher scores
+the library against the model's own typed metadata (architecture, then
+name-token overlap; digits split from letters so a family match does not
+require a version match, and no regex per house law) and applies the best
+template automatically, reporting `template_reason` with the score and the
+tokens it matched on. Example, measured: a template-less llama-arch model
+loaded with *"auto-selected 'meta-llama-Llama-3.3-70B-Instruct' (score 0.6):
+GGUF carries no embedded chat template; matched on ['3','b','llama']"*.
+Explicit `chat_template_file` always wins; the match is a floor, not a
+capture. Known limitation: a base (non-instruct) model receives an instruct
+template — better than none, and visible in the reason so it can be overridden.
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at
