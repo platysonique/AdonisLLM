@@ -36,3 +36,6 @@ settings.local.*
 
 # Vendored build trees (llama.cpp etc.)
 /vendor/
+
+# Model nicknames (user data)
+/aliases.json

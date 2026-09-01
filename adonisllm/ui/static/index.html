@@ -190,6 +190,7 @@ async function refreshModels(){try{const d=await j("/admin/models");
   $("models").innerHTML=d.models.map(m=>`<div class="card ${MODEL===m.id?'sel':''}" onclick="pick('${esc(m.id)}')">
     <div class="id">${m.id}</div>
     <div class="meta">${m.architecture||m.family} · ${m.quant||"?"} · ${(m.size_bytes/1e9).toFixed(1)} GB
+      ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}”</span>`).join("")}
       <span class="pill ${m.loaded_on?'loaded':'unloaded'}">${m.loaded_on?('loaded @ '+m.loaded_on):'not loaded'}</span>
       <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")}catch(e){}}
 
@@ -215,9 +216,19 @@ async function pick(id){MODEL=id;refreshModels();
         <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option></select>
       <button onclick="loadModel()">${m.loaded_on?"Reload":"Load"}</button>
       ${m.loaded_on?`<button class="danger" onclick="unloadModel('${esc(m.loaded_on)}')">Unload</button>`:""}
-      <span id="loadstate" class="tag"></span></div>`;
+      <span id="loadstate" class="tag"></span></div>
+    <div class="row" style="margin-top:6px">
+      <input id="nick" placeholder="nickname… (e.g. coder, rozi-main)" style="max-width:230px">
+      <button class="ghost" onclick="addNick()">Set nickname</button><span class="qm" data-tip="nickname">?</span>
+      ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}” <b style="cursor:pointer" onclick="rmNick('${esc(a)}')">✕</b></span>`).join("")}
+    </div>`;
   }catch(e){$("modelcard").style.display="none"}}
 
+async function addNick(){const a=$("nick").value.trim();if(!a||!MODEL)return;
+  try{await P("/admin/aliases",{alias:a,model_id:MODEL});$("nick").value="";
+    await refreshModels();pick(MODEL)}catch(e){$("loadstate").textContent="✗ "+e.message}}
+async function rmNick(a){await j("/admin/aliases/"+encodeURIComponent(a),{method:"DELETE"});
+  await refreshModels();pick(MODEL)}
 async function loadModel(){if(!MODEL)return;
   $("loadstate").innerHTML=`loading… (first load reads the whole file) <button class="ghost" onclick="cancelLoad(null)">Cancel</button>`;
   try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value});
@@ -366,6 +377,9 @@ const TIPS={
  engines:{n:"Each engine is an isolated inference process with its own backend: SYCL drives the Arc's XMX matrix cores via oneAPI/Level-Zero; Vulkan uses the graphics-compute path via Mesa. Same GPU, different silicon personalities.",
   l:"Two different 'drivers' for the same card — one crushes prompt-reading, one is faster at writing replies.",
   ex:"Open Help for the full story (and what Kaimera is)."},
+ nickname:{n:"Aliases map a stable, purpose-driven name to a concrete model id; any API call may use the alias as the model parameter, and repointing the alias re-targets every caller without code changes.",
+  l:"Give a model a job title. Your apps ask for the job title; you decide which model holds the job.",
+  ex:"Nickname a model 'coder' → your scripts call model:'coder' forever, even when you swap the underlying model."},
  loadctl:{n:"Loading spawns a dedicated llama-server child pinned to this model with your chosen backend; the VRAM guard refuses combinations that cannot fit, showing its arithmetic.",
   l:"Nothing loads secretly — you press Load, you see exactly where it lives, you can Unload or Cancel anytime.",
   ex:"engine=auto lets the router pick using measured per-model data."},

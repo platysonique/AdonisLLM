@@ -21,7 +21,7 @@ from .. import __version__
 from ..config import ROOT, get_settings, reload as reload_settings
 from ..engines.base import EngineCapabilityError, EngineError
 from ..engines.router import available_engines, get_engine, select_engine
-from ..models import downloader, registry
+from ..models import aliases, downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
     ChatCompletionRequest,
@@ -104,7 +104,10 @@ def create_app() -> FastAPI:
         return await run_in_threadpool(registry.scan, _EXTRA_MODEL_PATHS)
 
     async def _get_model(model_id: str):
-        # registry.get can trigger a cold scan — keep it off the event loop.
+        # Nicknames resolve first, then the registry (cold scans off the loop).
+        target = aliases.resolve(model_id)
+        if target:
+            model_id = target
         return await run_in_threadpool(registry.get, model_id, _EXTRA_MODEL_PATHS)
 
     @app.on_event("startup")
@@ -167,6 +170,15 @@ def create_app() -> FastAPI:
             })
             for m in await _scan()
         ]
+        by_id = {m.id: m for m in await _scan()}
+        for alias, target in aliases.all_aliases().items():
+            m = by_id.get(target)
+            if m:
+                cards.append(model_card(alias, {
+                    "x_adonis_alias_of": m.id, "arch": m.architecture or m.family,
+                    "quant": m.quant,
+                    "state": "loaded" if m.path in loaded else "not-loaded",
+                }))
         return {"object": "list", "data": cards}
 
     # --- admin: hardware / engines / models ----------------------------
@@ -185,6 +197,7 @@ def create_app() -> FastAPI:
         for m in await _scan():
             d = m.to_dict()
             d["loaded_on"] = next((n for n, p in loaded.items() if p == m.path), None)
+            d["aliases"] = aliases.aliases_for(m.id)
             models.append(d)
         return {"models": models}
 
@@ -196,7 +209,35 @@ def create_app() -> FastAPI:
         loaded = _loaded_map()
         d = m.to_dict()
         d["loaded_on"] = next((n for n, p in loaded.items() if p == m.path), None)
+        d["aliases"] = aliases.aliases_for(m.id)
         return d
+
+    # --- nicknames ------------------------------------------------------
+    class AliasRequest(BaseModel):
+        alias: str
+        model_id: str
+
+    @app.get("/admin/aliases")
+    async def list_aliases():
+        return {"aliases": aliases.all_aliases()}
+
+    @app.post("/admin/aliases")
+    async def create_alias(body: AliasRequest):
+        m = await _get_model(body.model_id)
+        if not m:
+            raise HTTPException(status_code=404,
+                                detail=f"model {body.model_id!r} not found")
+        try:
+            aliases.set_alias(body.alias, m.id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return {"alias": body.alias.strip(), "model_id": m.id}
+
+    @app.delete("/admin/aliases/{alias}")
+    async def delete_alias(alias: str):
+        if not aliases.remove(alias):
+            raise HTTPException(status_code=404, detail=f"alias {alias!r} not found")
+        return {"removed": alias}
 
     # --- model lifecycle (explicit — never automatic) -------------------
     @app.post("/admin/models/load")

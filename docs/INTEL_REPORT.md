@@ -118,6 +118,10 @@ backends**. Same-backend placement collapsed combined throughput 2.3×.
 4. Capability rules precede speed rules (MXFP4/mamba-hybrid → SYCL).
 5. VRAM guard with measured ≈0.9–1.0GB per-child overhead; refuse with the
    arithmetic, never crash.
+6. Under concurrent requests to ONE model the ranking flips: SYCL with 4
+   parallel slots reached **84.7 tok/s aggregate (3.2× its single-stream)**
+   and beat Vulkan (≈62 t/s plateau) — SYCL is the throughput lane, Vulkan
+   the latency lane (§7).
 
 ## 5. Discoveries: toolchain + engine capability (with reproductions)
 
@@ -203,9 +207,44 @@ and Kaimera but deterministically stopped at 13 tokens on Vulkan (reproduced
 backend selection affects *output*, not just speed, for deterministic
 workloads. Practical implication: reproducibility-sensitive deployments must
 pin the backend; routers should treat backend as part of the generation
-contract.
+contract The effect extends to KV-cache quantization: q8_0 KV flipped the greedy output vs f16 on the same backend (§7) — cache precision is part of that contract too.
 
-## 7. Limitations
+## 7. Reliability: the hardening campaign
+
+Two waves of adversarial self-testing against the running server (raw logs
+committed: `logs/harden_results.txt`, `logs/harden2_results.txt`).
+
+**Bugs found and fixed (each verified live after the fix):**
+- A killed engine child was still reported as a loaded model with no error —
+  a green light on a dead process. Fixed: liveness is now part of loaded-state.
+- `/v1/embeddings` was dead end-to-end behind three stacked causes: the child
+  lacked `--embeddings`; llama-server's batch ≤ ubatch embeddings constraint;
+  and generative models' `pooling=none` being rejected by the OAI endpoint.
+  Fixed (`--pooling last` default, per-load override); returns correct
+  hidden-size vectors (dim 2560 at 4B).
+- One wave-1 harness result (cycling) was self-audited as invalid and redone
+  with per-cycle timing plus generation-proof.
+
+**Certifications (all pass):**
+- Lifecycle: 8 timed load/unload cycles (2.57–3.13s real loads), each cycle
+  generation-verified, zero orphan processes after.
+- Crash recovery: child killed mid-generation → in-flight request fails
+  honestly, reload + generate clean.
+- Constrained decoding: GBNF grammar and JSON-schema outputs conform exactly,
+  on both backends.
+- Soak: 15 minutes, **384 consecutive generations, zero failures**, throughput
+  flat (37.4–38.3 t/s) — no thermal or leak drift.
+
+**Measurement-driven defaults now shipped:** `-b/-ub 1024` (SYCL ~10% prefill
+gain, satisfies the embeddings constraint), flash attention on (2.3× on
+Vulkan; neutral on SYCL at 4B), q8_0 KV retained for memory with its +3% cost
+and determinism caveat documented.
+
+**Stated limitation:** live VRAM *usage* telemetry is not exposed by xpu-smi
+on this driver stack; the VRAM guard runs on static arithmetic calibrated
+against allocation-failure boundaries.
+
+## 8. Limitations
 
 - One card, one driver stack, one quant set per model; numbers are decode
   throughput at short context unless stated.
@@ -217,7 +256,7 @@ contract.
 - Simultaneous-load figures use one concurrent request per model (interactive
   regime), not saturated batch serving.
 
-## 8. Reproduction
+## 9. Reproduction
 
 Everything is scripted: `scripts/build_llama_{sycl,vulkan}.sh`,
 `scripts/matrix_bench.py`, `scripts/census_bench.py`; raw logs committed. The
