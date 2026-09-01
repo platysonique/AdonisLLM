@@ -65,6 +65,10 @@ class LlamaCppSyclEngine(Engine):
 
     @property
     def loaded_model(self) -> str | None:
+        # A dead child is NOT a loaded model — a green light on a dead process
+        # is the worst kind of lie. (Hardening H2 finding.)
+        if self._proc is None or self._proc.returncode is not None:
+            return None
         return self._model
 
     @property

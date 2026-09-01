@@ -75,7 +75,10 @@ class KaimeraEngine(Engine):
 
     @property
     def loaded_model(self) -> str | None:
-        return self._model
+        # Kaimera is loaded only while BOTH children are alive and serving.
+        if self._prefill.loaded_model and self._decode.loaded_model:
+            return self._model
+        return None
 
     @property
     def is_loading(self) -> bool:

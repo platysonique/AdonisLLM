@@ -55,11 +55,33 @@
   .tok{color:var(--good)}
   .filerow{display:flex;justify-content:space-between;align-items:center;gap:8px;
     font:12px var(--mono);padding:4px 0;border-bottom:1px solid var(--edge)}
+  /* ---------- education layer ---------- */
+  .qm{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;
+    border-radius:50%;background:#1c2233;color:var(--dim);font-size:10px;cursor:help;
+    margin-left:5px;flex:none}
+  #tip{position:fixed;z-index:60;max-width:360px;background:#0e1626;border:1px solid var(--acc);
+    border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;display:none;
+    box-shadow:0 8px 30px rgba(0,0,0,.5)}
+  #tip .nerd{color:var(--fg)} #tip .plain{color:var(--good);margin-top:5px}
+  #tip .ex{color:var(--dim);margin-top:5px;font:11px var(--mono)}
+  #helpbtn{margin-left:8px;background:transparent;border:1px solid var(--edge);color:var(--dim)}
+  #help{position:fixed;inset:4% 8%;z-index:50;background:var(--bg);border:1px solid var(--acc);
+    border-radius:12px;padding:22px 28px;overflow-y:auto;display:none}
+  #help h1{font-size:20px;margin-bottom:4px}
+  #help .sub{color:var(--dim);font-size:13px;margin-bottom:16px}
+  #help h3{color:var(--acc);margin:18px 0 6px;font-size:15px}
+  #help .nerd{color:var(--fg);line-height:1.55}
+  #help .plain{color:var(--good);margin-top:4px;line-height:1.55}
+  #help .plain::before{content:"— plainly: ";color:var(--dim)}
+  #help .ex{color:var(--dim);font:12px var(--mono);margin-top:4px;padding-left:10px;
+    border-left:2px solid var(--edge)}
+  #help .close{position:sticky;float:right;top:0;background:var(--panel)}
 </style>
 </head>
 <body>
 <header>
-  <div class="hrow"><h1>AdonisLLM</h1><span class="tag">server-first · Arc-native · every knob</span></div>
+  <div class="hrow"><h1>AdonisLLM</h1><span class="tag">server-first · Arc-native · every knob</span>
+    <button id="helpbtn" onclick="toggleHelp()">? Help &amp; Learn</button></div>
   <div id="srv">loading server info…</div>
 </header>
 <main>
@@ -259,6 +281,151 @@ $("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.ctrlKey)send()}
 
 refreshServer();refreshEngines();refreshModels();pollJobs();
 setInterval(()=>{refreshServer();refreshEngines()},8000);
+</script>
+<div id="tip"></div>
+<div id="help"></div>
+<script>
+/* ================= EDUCATION LAYER =================
+   Every entry: nerd truth first, then the plain segue, then a tiny example.
+   The reader absorbs the complex by walking through it into the simple. */
+const TIPS={
+ temperature:{n:"Scales the logit distribution before sampling: T<1 sharpens it toward the model's top choices, T>1 flattens it so unlikely tokens gain probability mass.",
+  l:"Low = careful and predictable. High = adventurous and weird.",
+  ex:"0.2 for code and facts · 0.8 balanced chat · 1.2+ for wild brainstorming"},
+ top_k:{n:"Truncates sampling to the K highest-probability tokens each step; everything below rank K gets zero chance regardless of probability.",
+  l:"The model may only pick from its K favorite next words.",
+  ex:"top_k=1 = always the single favorite (greedy). 40 is a common default."},
+ top_p:{n:"Nucleus sampling: keeps the smallest token set whose cumulative probability ≥ p, so the cutoff adapts to how confident the model is.",
+  l:"Instead of a fixed shortlist, keep just enough words to cover p% of the model's confidence.",
+  ex:"0.95 = keep the words covering 95% of its belief; drop the fringe."},
+ min_p:{n:"Keeps only tokens whose probability is at least min_p × P(top token) — a relative floor that tracks the leader, robust where top_p over- or under-prunes.",
+  l:"A word must be at least X% as likely as the favorite to stay in the running.",
+  ex:"0.05: if the favorite is 60% likely, anything under 3% is out."},
+ typical_p:{n:"Locally typical sampling: prefers tokens whose information content is close to the distribution's entropy, filtering both the too-obvious and the too-surprising.",
+  l:"Aims for words that feel natural — not boringly obvious, not randomly odd.",
+  ex:"1.0 = off. 0.9 gently steers toward 'typical' phrasing."},
+ repeat_penalty:{n:"Multiplicatively penalizes logits of tokens seen in the recent window (repeat_last_n), discouraging verbatim loops.",
+  l:"Makes recently-used words less attractive so the model stops repeating itself.",
+  ex:"1.0 = off · 1.1 = gentle nudge · 1.3+ can distort phrasing"},
+ presence_penalty:{n:"Flat additive penalty applied once a token has appeared anywhere in the context — frequency-independent.",
+  l:"Used a word once? It gets a small demerit forever after.",
+  ex:"0.5 encourages fresh vocabulary across a long answer."},
+ frequency_penalty:{n:"Additive penalty that scales with how many times a token has appeared — heavy repeaters pay more.",
+  l:"The more you've said a word, the more it costs to say again.",
+  ex:"Good against 'very very very…' spirals."},
+ max_tokens:{n:"Hard cap on generated tokens; generation also ends early on an EOS token or stop string.",
+  l:"The most words the reply is allowed to have.",
+  ex:"512 ≈ a few paragraphs. Doesn't force length — only limits it."},
+ seed:{n:"Seeds the sampler's RNG. Same seed + same settings + same backend = reproducible output (see D6: backend numerics also matter).",
+  l:"A 'randomness recipe number' — reuse it to get the same answer twice.",
+  ex:"-1 = random each time. 7 = repeatable experiment."},
+ dry_multiplier:{n:"DRY (Don't-Repeat-Yourself) penalizes extending any sequence that would recreate an earlier substring, scaling with match length. 0 disables.",
+  l:"Stops the model from replaying whole phrases it already wrote.",
+  ex:"0.8 is a sane strength for chatty models that loop."},
+ dry_base:{n:"Exponent base for DRY: penalty ≈ multiplier × base^(match_len − allowed_length). Bigger base = repeats get expensive faster.",
+  l:"How sharply the 'stop repeating' pressure ramps up.",ex:"Default 1.75."},
+ dry_allowed_length:{n:"Repeats up to this length are free; the DRY penalty starts beyond it.",
+  l:"Tiny echoes are fine; long echoes get punished.",ex:"2 lets 'of the' pass, blocks whole clauses."},
+ xtc_probability:{n:"XTC (Exclude Top Choices): with this probability per step, remove all but the last token above the threshold — deliberately skipping the most predictable picks.",
+  l:"Sometimes ban the obvious words on purpose so the reply gets creative.",
+  ex:"0.5 for story writing; 0 for facts and code."},
+ xtc_threshold:{n:"Probability bar above which tokens count as 'top choices' eligible for XTC removal.",
+  l:"How popular a word must be before XTC may skip it.",ex:"0.1 default."},
+ mirostat:{n:"Feedback controller targeting constant output surprisal (perplexity): adjusts sampling each step to hold 'surprise' at tau. Overrides top-k/top-p dynamics. 0=off, 2=v2 (preferred).",
+  l:"Autopilot that keeps the text equally interesting the whole way — never too flat, never chaotic.",
+  ex:"mirostat=2, tau=5 for long fiction with steady energy."},
+ mirostat_tau:{n:"Target entropy for mirostat — the surprise level it steers toward.",
+  l:"The 'interestingness' setpoint.",ex:"Lower = safer prose; higher = spicier."},
+ mirostat_eta:{n:"Mirostat learning rate — how fast the controller corrects deviation from tau.",
+  l:"How quickly the autopilot reacts.",ex:"0.1 default."},
+ top_n_sigma:{n:"Keeps tokens whose logits lie within N standard deviations of the max logit — a statistically-adaptive shortlist.",
+  l:"Keep words that are 'close enough' to the favorite, measured in spread.",
+  ex:"-1 = off. 1.5 ≈ tight, 3 ≈ loose."},
+ dynatemp_range:{n:"Dynamic temperature: varies T per step by ±range based on token-distribution entropy — more heat when the model is certain, less when it's confused.",
+  l:"Auto-adjusts adventurousness moment to moment.",ex:"0 = fixed temperature."},
+ grammar:{n:"GBNF grammar constrains decoding: each step, tokens that cannot continue a valid parse are masked to zero probability. Output is grammatical by construction.",
+  l:"A hard rulebook the reply physically cannot break.",
+  ex:'root ::= "yes" | "no"  — the model can ONLY answer yes or no.'},
+ jschema:{n:"JSON Schema is compiled to a grammar; decoding is constrained so the output always parses as JSON matching the schema.",
+  l:"Guaranteed valid JSON in exactly your shape — not 'probably'.",
+  ex:'{"type":"object","properties":{"city":{"type":"string"}}}'},
+ sys:{n:"Injected as the first message with role=system; sets persistent instructions the model treats as higher-authority context for the whole conversation.",
+  l:"The standing orders the assistant follows before anything you type.",
+  ex:'"You are a terse SQL expert. Answer with code only."'},
+ hftoken:{n:"A HuggingFace access token (Settings→Access Tokens) sent as your identity for gated/private repos. Stored server-side in .env, never displayed again.",
+  l:"Your personal key so downloads can access models that require sign-in.",
+  ex:"Free to create; 'read' scope is enough."},
+ engines:{n:"Each engine is an isolated inference process with its own backend: SYCL drives the Arc's XMX matrix cores via oneAPI/Level-Zero; Vulkan uses the graphics-compute path via Mesa. Same GPU, different silicon personalities.",
+  l:"Two different 'drivers' for the same card — one crushes prompt-reading, one is faster at writing replies.",
+  ex:"Open Help for the full story (and what Kaimera is)."},
+ loadctl:{n:"Loading spawns a dedicated llama-server child pinned to this model with your chosen backend; the VRAM guard refuses combinations that cannot fit, showing its arithmetic.",
+  l:"Nothing loads secretly — you press Load, you see exactly where it lives, you can Unload or Cancel anytime.",
+  ex:"engine=auto lets the router pick using measured per-model data."},
+};
+const HELP=[
+ ["What is AdonisLLM?",
+  "A server-first, OpenAI-compatible inference orchestrator that treats one Intel Arc GPU as a set of complementary execution backends and routes each model to the lane measurement says is best.",
+  "It runs AI models on your Intel graphics card, cleverly. Any app that speaks the standard OpenAI API can plug straight into it.",
+  "Point any OpenAI SDK at http://127.0.0.1:11500/v1 — it just works."],
+ ["The two engines (and why both exist)",
+  "SYCL executes on the Arc's XMX matrix engines through oneAPI/Level-Zero — measured 4.9–6.0× faster at prompt ingestion (prefill) and the only backend running some new architectures (MXFP4 MoE, mamba-hybrids). Vulkan submits through the Mesa graphics stack with leaner kernel dispatch — measured 1.2–1.4× faster at token generation (decode) and up to +59% on small models.",
+  "Reading your prompt and writing the answer are different kinds of work. One engine is a speed-reader, the other a fast writer. Most tools pick one and lose the other's gift; AdonisLLM keeps both.",
+  "A 1B model: 67 tok/s on SYCL vs 107 on Vulkan. Same card, same model."],
+ ["Kaimera Engine",
+  "Cross-backend prefill/decode disaggregation on a single GPU: the SYCL child ingests the prompt into its KV cache, the cache slot transfers byte-compatibly (identical build tree), and the Vulkan child decodes with 100% prefix reuse (f_sim=1.000). Measured: 3.12s vs 3.32s SYCL-only at 8B/820-token prompts.",
+  "The speed-reader reads your prompt, hands its 'mental notes' to the fast writer, and the writer answers. Two specialists, one relay, one card.",
+  "Pick 'kaimera' in the engine dropdown — the longer your prompt, the more it pays."],
+ ["Models, quants, and what the letters mean",
+  "GGUF files store weights quantized to fewer bits: Q8_0 ≈ 8.5 bits/weight (near-lossless), Q4_K_M ≈ 4.8 (the workhorse), IQ-variants squeeze harder via importance matrices. The GGUF header itself declares architecture, quant type, and context length — this UI reads those typed fields, never guesses from filenames.",
+  "Quantization = shrinking the model like a photo: Q8 is high quality/large, Q4 is half the size with a barely-visible quality cost. Smaller file → fits your card → faster.",
+  "A 9B model: 9.5GB at Q8_0 → 5.6GB at Q4_K_M. Same brain, tighter packing."],
+ ["VRAM and the budget guard",
+  "Weights must reside in the GPU's 16GB VRAM for full-speed inference; each loaded model also needs ~0.9–1.0GB of measured overhead (KV cache, compute buffers). The guard refuses loads that exceed the budget and shows its arithmetic; multi-model co-serving works because engines are separate processes.",
+  "The card has 16GB of workspace. Every model claims its size plus a bit extra. The guard is the bouncer that stops an overbooking crash before it happens — and tells you the math.",
+  "'need ~6.2GB, ~3.1GB free of 15.9GB' — unload something or pick a smaller quant."],
+ ["Sampling: how a model 'chooses words'",
+  "Each step the model outputs a probability over ~50–250k tokens; samplers reshape and truncate that distribution (temperature scales, top-k/top-p/min-p prune, penalties discourage repeats, DRY/XTC/mirostat add control loops) before one token is drawn. Order matters — samplers chain.",
+  "The model rates every possible next word. The knobs decide how bold, how repetitive, and how weird the pick may be. Hover any knob on the right — each one teaches itself.",
+  "Facts: temp 0.2, top_p 0.9. Stories: temp 1.0, XTC 0.5, DRY 0.8."],
+ ["Structured output (grammar & JSON schema)",
+  "Constrained decoding masks every token that would violate a GBNF grammar or compiled JSON Schema, so validity is enforced at generation time — not checked after.",
+  "Instead of asking nicely for JSON and hoping, the rules make anything else impossible to type.",
+  "Schema with {\"city\":string} → the reply is always exactly that JSON."],
+ ["Why speeds differ (the dispatch wall)",
+  "At batch=1, decode issues thousands of tiny kernels; on Alchemist the fixed per-submission cost dominates and the GPU idles at ~41W/850MHz — dispatch-bound, not compute-bound. That's why small models gain most on Vulkan's leaner path, why batching (see -np) multiplies throughput, and why co-serving a second model is nearly free.",
+  "The card is a race car stuck in city traffic — the engine is bored, the stoplights (kernel launches) are the delay. Fewer/lighter stoplights, or more passengers per trip, and speed jumps.",
+  "One model: 26 tok/s. Four parallel requests on SYCL: 85 tok/s aggregate. Same silicon."],
+];
+function tipHTML(t){return `<div class="nerd">${t.n}</div><div class="plain">${t.l}</div>`+(t.ex?`<div class="ex">e.g. ${t.ex}</div>`:``)}
+const tip=$("tip");
+document.addEventListener("mouseover",e=>{
+  const el=e.target.closest("[data-tip]"); if(!el){tip.style.display="none";return}
+  const t=TIPS[el.dataset.tip]; if(!t)return;
+  tip.innerHTML=tipHTML(t); tip.style.display="block";
+  const r=el.getBoundingClientRect();
+  tip.style.left=Math.min(r.left,innerWidth-380)+"px";
+  tip.style.top=(r.bottom+8+220>innerHeight? r.top-tip.offsetHeight-8 : r.bottom+8)+"px";
+});
+/* attach ⓘ markers */
+function mark(el,key){if(!el)return;const s=document.createElement("span");
+  s.className="qm";s.dataset.tip=key;s.textContent="?";el.appendChild(s)}
+document.querySelectorAll(".knob label").forEach(l=>{
+  const key=l.textContent.trim(); if(TIPS[key])mark(l,key)});
+document.querySelectorAll("h2").forEach(h=>{
+  const t=h.textContent.trim();
+  if(t.startsWith("Engines"))mark(h,"engines");
+  if(t.startsWith("System prompt"))mark(h,"sys");
+  if(t.startsWith("HuggingFace access"))mark(h,"hftoken");
+  if(t.startsWith("Local models"))mark(h,"loadctl");
+});
+(function(){const g=document.querySelectorAll("summary");
+  g.forEach(s=>{if(s.textContent.includes("Structured")){mark(s,"grammar")}})})();
+/* help overlay */
+$("help").innerHTML=`<button class="close ghost" onclick="toggleHelp()">✕ close</button>
+  <h1>Help &amp; Learn</h1>
+  <div class="sub">Each topic gives you the engineer's truth first, then the same idea in plain words, then a tiny example. Read one — you'll have learned both languages without noticing.</div>`+
+  HELP.map(([h,n,l,ex])=>`<h3>${h}</h3><div class="nerd">${n}</div><div class="plain">${l}</div>`+(ex?`<div class="ex">${ex}</div>`:"")).join("");
+function toggleHelp(){const h=$("help");h.style.display=h.style.display==="block"?"none":"block"}
 </script>
 </body>
 </html>
