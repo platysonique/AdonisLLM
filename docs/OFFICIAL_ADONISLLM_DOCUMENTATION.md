@@ -146,6 +146,22 @@ Loaded + local models as OpenAI cards, nickname roles included.
 
 ---
 
+### Projects & the prompt reference system
+A **project** is a named workspace: one system prompt + a library of named
+reference blocks, stored as plain files under `projects/<name>/`. Any prompt
+may embed `[[ref-name]]`; the server expands references **at request time,
+recursively** (refs may contain refs; cycle-safe, depth 16, 512KB cap) in the
+system prompt and in every message. Unknown names remain verbatim — a visible
+broken wire, never a silent deletion. Ref deletion moves the file to
+`.trash/`, never destroys it.
+
+API: `GET/POST /admin/projects` · `GET /admin/projects/{name}` ·
+`POST .../system` · `POST .../refs` · `DELETE .../refs/{ref}` ·
+`POST .../expand` (preview with used/unknown/cycles report). Any generation
+request opts in with `x_adonis_project: "<name>"` — chat AND raw completions.
+In the UI: Project bar → + New, + Ref (list-or-create; saving a new ref
+auto-inserts `[[name]]` at the cursor), clickable pills.
+
 ## Part IV — The engines
 
 | | SYCL (XMX) | Vulkan (Mesa) |

@@ -188,4 +188,15 @@ this section still read as untouched.)*
       help sections (force output, embeddings+RAG recipe, chat vs raw, knob
       recipes, tool calling, logprobs/tokenize) + hover ?s on the grammar and
       JSON-schema boxes; verified rendered in-browser, zero console errors
+- [x] **PROJECT PROMPT REFERENCE SYSTEM** (operator design, 2026-09-01):
+      per-project system prompt + named reference blocks; [[ref-name]] expands
+      server-side at request time, recursively (cycle-safe, capped), in system
+      + all messages, for ANY caller via x_adonis_project; unknown refs stay
+      verbatim (visible broken wire); ref delete = trash, never destroy; UI
+      project bar + ref panel with save-auto-inserts-at-cursor. VERIFIED:
+      network expansion in-app ('My name is Rozi, and my risk limit is 2%'),
+      UI flow in-browser. Fixed in passing: nested Pydantic models under
+      `from __future__ import annotations` were parsed as QUERY params —
+      the preset Save-as button had been silently broken (422) since it
+      shipped; all models moved to schemas.py.
 - [ ] Download persistence: jobs die with the server process (in-memory) — persist job table + auto-resume on boot (flaw found 2026-08-31)

@@ -23,11 +23,17 @@ from ..engines.base import (EngineCapabilityError, EngineError,
                             GenerationRequest)
 from ..engines.router import (available_engines, get_engine, live_engines,
                               plan, select_engine)
+from ..brain import projects as prompt_projects
 from ..models import aliases, downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
     CompletionRequest,
     DetokenizeRequest,
+    ExpandPreview,
+    ProjectCreate,
+    PromptSave,
+    RefSave,
+    SystemSave,
     RerankRequest,
     TokenizeRequest,
     ChatCompletionRequest,
@@ -512,10 +518,6 @@ def create_app() -> FastAPI:
             out[p.stem] = p.read_text().strip()
         return {"presets": out}
 
-    class PromptSave(BaseModel):
-        name: str
-        text: str
-
     @app.post("/admin/prompts")
     async def save_prompt(body: PromptSave):
         name = body.name.strip().replace("/", "_")
@@ -574,6 +576,7 @@ def create_app() -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat_completions(body: ChatCompletionRequest):
         req = body.to_generation_request()
+        _apply_project(req, body.x_adonis_project)
         engine = await _resolve_engine(req, body.x_adonis_autoload)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
@@ -629,6 +632,75 @@ def create_app() -> FastAPI:
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
+
+    # --- PROJECT PROMPT REFERENCE SYSTEM (operator design 2026-09-01) ---
+    @app.get("/admin/projects")
+    async def projects_list():
+        return {"projects": prompt_projects.list_projects()}
+
+    @app.post("/admin/projects")
+    async def projects_create(body: ProjectCreate):
+        try:
+            return prompt_projects.create_project(body.name)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+
+    @app.get("/admin/projects/{name}")
+    async def projects_get(name: str):
+        p = prompt_projects.get_project(name)
+        if p is None:
+            raise HTTPException(status_code=404, detail=f"project {name!r} not found")
+        return p
+
+    @app.post("/admin/projects/{name}/system")
+    async def projects_system(name: str, body: SystemSave):
+        try:
+            prompt_projects.save_system(name, body.text)
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        return {"saved": "system"}
+
+    @app.post("/admin/projects/{name}/refs")
+    async def projects_ref_save(name: str, body: RefSave):
+        try:
+            prompt_projects.save_ref(name, body.name, body.content)
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        return {"saved": body.name}
+
+    @app.delete("/admin/projects/{name}/refs/{ref}")
+    async def projects_ref_delete(name: str, ref: str):
+        if not prompt_projects.delete_ref(name, ref):
+            raise HTTPException(status_code=404, detail=f"ref {ref!r} not found")
+        return {"trashed": ref}   # data-preservation law: moved to .trash/
+
+    @app.post("/admin/projects/{name}/expand")
+    async def projects_expand(name: str, body: ExpandPreview):
+        e = prompt_projects.expand(name, body.text)
+        return {"text": e.text, "used": e.used,
+                "unknown": e.unknown, "cycles": e.cycles}
+
+    def _apply_project(req, project: str | None) -> None:
+        """Expand [[refs]] in every message + inject the project system
+        prompt (expanded) when the request carries none. Server-side, so
+        EVERY caller gets the network — not just the UI."""
+        if not project:
+            return
+        for m in req.messages:
+            if isinstance(m.content, str) and "[[" in m.content:
+                m.content = prompt_projects.expand(project, m.content).text
+        if req.prompt is not None and "[[" in req.prompt:
+            req.prompt = prompt_projects.expand(project, req.prompt).text
+        if req.messages and not any(m.role == "system" for m in req.messages):
+            proj = prompt_projects.get_project(project)
+            sys_text = (proj or {}).get("system", "").strip()
+            if sys_text:
+                from ..engines.base import ChatMessage
+                req.messages.insert(0, ChatMessage(
+                    role="system",
+                    content=prompt_projects.expand(project, sys_text).text))
 
     # --- rerank (Cohere/Jina convention) --------------------------------
     @app.post("/v1/rerank")
@@ -688,6 +760,7 @@ def create_app() -> FastAPI:
                         "backend cannot honour them, and AdonisLLM refuses a "
                         "parameter it would have to ignore."))
         req = body.to_generation_request()
+        _apply_project(req, body.x_adonis_project)
         engine = await _resolve_engine(req, body.x_adonis_autoload)
         cid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())

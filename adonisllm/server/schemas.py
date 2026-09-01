@@ -67,6 +67,7 @@ class _SamplerSurface(BaseModel):
     x_adonis_workload: Literal["latency", "throughput", "balanced"] = "latency"
     x_adonis_speculative: bool = False
     x_adonis_autoload: bool = False   # opt-in JIT load; default: explicit load only
+    x_adonis_project: str | None = None  # project whose refs expand [[names]]
 
     def _sampling(self, max_tokens: int | None) -> SamplingParams:
         stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []
@@ -175,6 +176,28 @@ class TokenizeRequest(BaseModel):
 class DetokenizeRequest(BaseModel):
     model: str
     tokens: list[int]
+
+
+class PromptSave(BaseModel):
+    name: str
+    text: str
+
+
+class ProjectCreate(BaseModel):
+    name: str
+
+
+class SystemSave(BaseModel):
+    text: str
+
+
+class RefSave(BaseModel):
+    name: str
+    content: str
+
+
+class ExpandPreview(BaseModel):
+    text: str
 
 
 class RerankRequest(BaseModel):
