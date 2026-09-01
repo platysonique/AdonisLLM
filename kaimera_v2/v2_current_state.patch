@@ -1,0 +1,20 @@
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 0e095f8b6..f1d327b4f 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -2276,6 +2276,7 @@ void llama_kv_cache::state_write_meta(llama_io_write_i & io, const cell_ranges_t
+ 
+ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t & cr) const {
+     const auto & cells = v_cells[cr.strm];
++    LLAMA_LOG_INFO("KAIMERA-TRACE write_data entry: n_bytes=%zu ext=%d\n", io.n_bytes(), (int)has_cell_ext());
+ 
+     const uint32_t v_trans = this->v_trans ? 1 : 0;
+     const uint32_t n_layer = layers.size();
+@@ -2531,6 +2532,7 @@ bool llama_kv_cache::state_read_meta(llama_io_read_i & io, uint32_t strm, uint32
+ }
+ 
+ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32_t cell_count, const slot_info & sinfo) {
++    LLAMA_LOG_INFO("KAIMERA-TRACE read_data entry: n_bytes=%zu ext=%d cells=%u\n", io.n_bytes(), (int)has_cell_ext(), cell_count);
+     auto & cells = v_cells[strm];
+ 
+     // batch the scatter reads per contiguous run of destination indices

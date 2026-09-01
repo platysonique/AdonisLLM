@@ -1,0 +1,24 @@
+diff --git a/src/llama-mmap.cpp b/src/llama-mmap.cpp
+index 4d183cbc9..37fafb5c3 100644
+--- a/src/llama-mmap.cpp
++++ b/src/llama-mmap.cpp
+@@ -434,6 +434,7 @@ void llama_file::read_raw_unsafe(void * ptr, size_t len) { pimpl->read_raw_unsaf
+ uint32_t llama_file::read_u32() { return pimpl->read_u32(); }
+ 
+ void llama_file::write_raw(const void * ptr, size_t len) const { pimpl->write_raw(ptr, len); }
++void llama_file::flush() const { fflush(pimpl->fp); }
+ void llama_file::write_u32(uint32_t val) const { pimpl->write_u32(val); }
+ 
+ // llama_mmap
+diff --git a/src/llama-mmap.h b/src/llama-mmap.h
+index cc28c8a73..ef080537b 100644
+--- a/src/llama-mmap.h
++++ b/src/llama-mmap.h
+@@ -32,6 +32,7 @@ struct llama_file {
+     uint32_t read_u32();
+ 
+     void write_raw(const void * ptr, size_t len) const;
++    void flush() const;   // KAIMERA v2: force stdio buffers to disk
+     void write_u32(uint32_t val) const;
+ 
+     size_t read_alignment() const;

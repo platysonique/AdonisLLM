@@ -1,0 +1,199 @@
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index a920c4231..5018e8cea 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3075,6 +3075,63 @@ size_t llama_context::state_seq_get_size(llama_seq_id seq_id, llama_state_seq_fl
+     }
+ }
+ 
++
++// ===== KAIMERA v2: zero-copy cross-backend KV handoff (© Adonis Carcamo) =====
++// When KAIMERA_KV_SOCK is set, tensor data bypasses the host: on save, ranges
++// are exported through the backend's dma-buf arena (proc-address); on restore,
++// they are imported and device-copied. Meta still flows through the host io.
++#include <thread>
++#include <chrono>
++struct kaimera_kv_range { void * tensor; size_t offset; size_t size; };
++typedef bool (*kaimera_export_fn)(const kaimera_kv_range *, int, const char *);
++typedef bool (*kaimera_import_fn)(const kaimera_kv_range *, int, const char *);
++
++static void * kaimera_proc(ggml_tensor * t, const char * name) {
++    if (!t || !t->buffer) return nullptr;
++    ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(t->buffer);
++    ggml_backend_dev_t dev = ggml_backend_buft_get_device(buft);
++    if (!dev) return nullptr;
++    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
++    if (!reg) return nullptr;
++    return ggml_backend_reg_get_proc_address(reg, name);
++}
++
++template <typename BASE>
++struct kaimera_io_write : public BASE {
++    std::vector<kaimera_kv_range> ranges;
++    using BASE::BASE;
++    void write_tensor(ggml_tensor * tensor, size_t offset, size_t size) override {
++        ranges.push_back({tensor, offset, size});
++    }
++    bool flush(const char * sock) {
++        if (ranges.empty()) return true;
++        auto fn = (kaimera_export_fn) kaimera_proc((ggml_tensor *) ranges[0].tensor,
++                                                   "ggml_backend_sycl_kaimera_export");
++        if (!fn) fn = (kaimera_export_fn) kaimera_proc((ggml_tensor *) ranges[0].tensor,
++                                                   "ggml_backend_vk_kaimera_export");
++        if (!fn) { LLAMA_LOG_ERROR("kaimera: no export proc on this backend\n"); return false; }
++        return fn(ranges.data(), (int) ranges.size(), sock);
++    }
++};
++template <typename BASE>
++struct kaimera_io_read : public BASE {
++    std::vector<kaimera_kv_range> ranges;
++    using BASE::BASE;
++    void read_tensor(ggml_tensor * tensor, size_t offset, size_t size) override {
++        ranges.push_back({tensor, offset, size});
++    }
++    bool flush(const char * sock) {
++        if (ranges.empty()) return true;
++        auto fn = (kaimera_import_fn) kaimera_proc((ggml_tensor *) ranges[0].tensor,
++                                                   "ggml_backend_vk_kaimera_import");
++        if (!fn) fn = (kaimera_import_fn) kaimera_proc((ggml_tensor *) ranges[0].tensor,
++                                                   "ggml_backend_sycl_kaimera_import");
++        if (!fn) { LLAMA_LOG_ERROR("kaimera: no import proc on this backend\n"); return false; }
++        return fn(ranges.data(), (int) ranges.size(), sock);
++    }
++};
++// ===== end KAIMERA v2 =====
++
+ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags) {
+     std::unique_ptr<llama_io_write_i> io;
+     if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
+@@ -3083,11 +3140,23 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
+         io = std::make_unique<llama_io_write_host>(dst, size);
+     }
+ 
++    const char * kaimera_sock = getenv("KAIMERA_KV_SOCK");
++    if (kaimera_sock && !(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE)) {
++        io = std::make_unique<kaimera_io_write<llama_io_write_host>>(dst, size);
++    }
++
+     try {
+         io->write(&io_magic, sizeof(io_magic));
+         io->write(&seq_id, sizeof(seq_id));
+ 
+-        return state_seq_write_data(*io, seq_id, flags);
++        size_t res = state_seq_write_data(*io, seq_id, flags);
++        if (kaimera_sock) {
++            auto * kio = dynamic_cast<kaimera_io_write<llama_io_write_host> *>(io.get());
++            if (kio && !kio->flush(kaimera_sock)) {
++                throw std::runtime_error("kaimera export failed");
++            }
++        }
++        return res;
+     } catch (const std::exception & err) {
+         LLAMA_LOG_ERROR("%s: error saving state: %s\n", __func__, err.what());
+         return 0;
+@@ -3095,10 +3164,15 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
+ }
+ 
+ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags) {
++    const char * kaimera_sock = getenv("KAIMERA_KV_SOCK");
+     std::unique_ptr<llama_io_read_i> io;
+     if (flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) {
+         // create a temporary io to read the magic and the src seq_id
++        if (kaimera_sock && !(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE)) {
++        io = std::make_unique<kaimera_io_read<llama_io_read_host>>(src, size);
++    } else {
+         io = std::make_unique<llama_io_read_host>(src, size);
++    }
+ 
+         uint32_t magic_read;
+         io->read(&magic_read, sizeof(magic_read));
+@@ -3112,9 +3186,13 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
+         GGML_ASSERT(mem_storage.find(seq_id_read) != mem_storage.end());
+ 
+         io = std::make_unique<llama_io_read_device>(src, size, mem_storage[seq_id_read]);
++    } else {
++        if (kaimera_sock && !(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE)) {
++        io = std::make_unique<kaimera_io_read<llama_io_read_host>>(src, size);
+     } else {
+         io = std::make_unique<llama_io_read_host>(src, size);
+     }
++    }
+ 
+     try {
+         uint32_t magic_read;
+@@ -3126,7 +3204,14 @@ size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * sr
+         llama_seq_id seq_id_read;
+         io->read(&seq_id_read, sizeof(seq_id_read));
+ 
+-        return state_seq_read_data(*io, seq_id, flags);
++        size_t res = state_seq_read_data(*io, seq_id, flags);
++        if (kaimera_sock) {
++            auto * kio = dynamic_cast<kaimera_io_read<llama_io_read_host> *>(io.get());
++            if (kio && !kio->flush(kaimera_sock)) {
++                throw std::runtime_error("kaimera import failed");
++            }
++        }
++        return res;
+     } catch (const std::exception & err) {
+         LLAMA_LOG_ERROR("%s: error loading state: %s\n", __func__, err.what());
+         return 0;
+@@ -3234,6 +3319,34 @@ size_t llama_context::state_seq_load_file(llama_seq_id seq_id, const char * file
+     // restore the context state
+     {
+         const size_t state_size = file.size() - file.tell();
++        const char * kaimera_sock_f = getenv("KAIMERA_KV_SOCK");
++        if (kaimera_sock_f) {
++            {   // wait for the exporter to finish writing meta (it publishes
++                // <file>.ready, then blocks in accept() for our fd request)
++                std::string mk = std::string(filepath) + ".ready";
++                bool ok = false;
++                for (int i = 0; i < 600; ++i) {          // up to 60s
++                    FILE * mf = fopen(mk.c_str(), "rb");
++                    if (mf) { fclose(mf); remove(mk.c_str()); ok = true; break; }
++                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
++                }
++                if (!ok) {
++                    LLAMA_LOG_ERROR("%s: kaimera: exporter never signalled ready\n", __func__);
++                    return 0;
++                }
++                file.seek(0, SEEK_SET);                  // re-read with fresh size
++                file.read_u32(); file.read_u32();
++                const uint32_t nt = file.read_u32();
++                file.seek(nt * sizeof(llama_token), SEEK_CUR);
++            }
++            kaimera_io_read<llama_io_read_file> kio(&file);
++            const size_t nread = state_seq_read_data(kio, seq_id, 0);
++            if (!nread || !kio.flush(kaimera_sock_f)) {
++                LLAMA_LOG_ERROR("%s: kaimera import failed\n", __func__);
++                return 0;
++            }
++            return nread;
++        }
+         llama_io_read_file io(&file);
+         const size_t nread = state_seq_read_data(io, seq_id, 0);
+         if (!nread) {
+@@ -3258,6 +3371,24 @@ size_t llama_context::state_seq_save_file(llama_seq_id seq_id, const char * file
+     file.write_raw(tokens, sizeof(llama_token) * n_token_count);
+ 
+     // save the context state using stream saving
++    const char * kaimera_sock_f = getenv("KAIMERA_KV_SOCK");
++    if (kaimera_sock_f) {
++        kaimera_io_write<llama_io_write_file> kio(&file);
++        size_t res = state_seq_write_data(kio, seq_id, 0);
++        // The importer reads this meta file WHILE we block in accept(); the
++        // stdio buffer must reach disk first or it reads a torn file.
++        file.flush();
++        {   // publish readiness: the importer reads this file while we block
++            // in accept(); it must not start until the meta is complete.
++            std::string mk = std::string(filepath) + ".ready";
++            FILE * mf = fopen(mk.c_str(), "wb"); if (mf) fclose(mf);
++        }
++        if (!kio.flush(kaimera_sock_f)) {
++            LLAMA_LOG_ERROR("%s: kaimera export failed\n", __func__);
++            return 0;
++        }
++        return res + sizeof(uint32_t) * 3 + sizeof(llama_token) * n_token_count;
++    }
+     llama_io_write_file io(&file);
+     state_seq_write_data(io, seq_id, 0);
+ 
