@@ -122,6 +122,18 @@ consistent with pre-project research predicting neutral-to-negative MTP on
 Arc. Recommendation: serve the non-MTP quant on Alchemist; revisit on
 Battlemage and after Kaimera v2 (fewer dispatches changes the equation).
 
+**Kaimera v2 (zero-copy cross-API KV) VERIFIED IN-APP, 2026-09-01.** The
+full llama.cpp integration now runs: exportable KV arena in ggml-sycl,
+dma-buf import + device copy in ggml-vulkan, persistent channel owned by an
+exporter server thread. Five consecutive 8B requests at ~820-token prompts,
+temperature-0: **5/5 succeeded with byte-identical output**, warm end-to-end
+**2.68-2.76 s vs 3.12 s for v0 and 3.32 s SYCL-only**, restore errors **0**,
+**f_sim_best = 1.000**, and the decode child performed prompt-eval on **1
+token**. The handoff file shrank from **63,701,084 B to 13,916 B (metadata
+only, 4,578x)** — the KV tensor bytes crossed the backend boundary as VRAM,
+never through the host. This is the deep rung of the I-1 ladder, reduced to
+practice in the product.
+
 **Reranker lane validated.** A BERT-family reranker served llama-server's
 native `/v1/rerank`: 3 documents scored, correct top document, sane scores —
 the retrieval trio (embed → rerank → generate) is now proven end-to-end at

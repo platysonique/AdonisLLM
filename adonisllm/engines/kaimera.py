@@ -132,25 +132,14 @@ class KaimeraEngine(Engine):
             "prompt": prompt, "n_predict": 0, "cache_prompt": True, "id_slot": 0,
         })
         r.raise_for_status()
-        # 2)+3) save + restore. v0: sequential through the tmpfs slot file.
-        # v2 (KAIMERA_KV_SOCK armed): the exporter blocks in accept() until the
-        # importer connects, so the two calls MUST run concurrently — the
-        # socket handshake is their rendezvous; KV data never touches the host.
+        # 2)+3) save then restore — sequential in both v0 and v2.
         fname = "kaimera_h0.bin"
-        import asyncio as _aio
-        if getattr(self._prefill, "_kaimera_sock", None):
-            save_t = client.post(f"{pre}/slots/0?action=save",
-                                 json={"filename": fname})
-            rest_t = client.post(f"{dec}/slots/0?action=restore",
-                                 json={"filename": fname})
-            r_save, r_rest = await _aio.gather(save_t, rest_t)
-            r_save.raise_for_status()
-            r_rest.raise_for_status()
-        else:
-            r = await client.post(f"{pre}/slots/0?action=save", json={"filename": fname})
-            r.raise_for_status()
-            r = await client.post(f"{dec}/slots/0?action=restore", json={"filename": fname})
-            r.raise_for_status()
+        # v2: the exporter publishes to a persistent channel and returns, so
+        # save completes fully before restore — clean sequential ordering.
+        r = await client.post(f"{pre}/slots/0?action=save", json={"filename": fname})
+        r.raise_for_status()
+        r = await client.post(f"{dec}/slots/0?action=restore", json={"filename": fname})
+        r.raise_for_status()
 
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)

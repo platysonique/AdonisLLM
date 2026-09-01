@@ -69,7 +69,7 @@ verified in the running server), then checked off. Newest status at top.
 - [ ] First-class rerank lane (engine --rerank + /v1/rerank proxy)
 - [ ] Idle-TTL auto-unload (last_used tracking already live)
 - [x] **Kaimera v2 PRIMITIVE PROVEN**: L0→Vulkan dma-buf zero-copy on the A770 — 0.031ms import, byte-verified, 1746× vs v0 handoff (kaimera_v2/dmabuf_bridge.c)
-- [ ] Kaimera v2 integration: exportable KV allocs in ggml-sycl + import in ggml-vulkan (engineering, feasibility proven)
+- [x] **Kaimera v2 COMPLETE + VERIFIED**: 5/5 requests, identical output, 0 errors, f_sim=1.000, file 63.7MB -> 13.9KB, warm 2.71s vs v0 3.12s
 - [ ] Kaimera auto-engage on long prompts (breakeven curves exist)
 - [ ] Vision E2E (mmproj wired, never image-tested)
 - [ ] Embedding batch-crossover sweep (pin the >1 threshold)

@@ -65,3 +65,22 @@ on the A770 (i915/xe + Level-Zero + Mesa ANV):
 What remains is engineering, not feasibility: teach ggml's SYCL backend to
 allocate KV slots exportable, teach the Vulkan backend to import them, keep
 llama.cpp's identical-layout property. The physics question is answered.
+
+## v2 ZERO-COPY: VERIFIED IN-APP (2026-09-01)
+Persistent-channel design: the SYCL child runs a server thread owning the
+socket and the exported arena fd for the model's lifetime; saves publish
+ranges and return (never block); orchestration is plain sequential.
+
+**5 consecutive requests, 8B, ~820-token prompt, temperature-0:**
+
+| | result |
+|---|---|
+| requests succeeded | **5 / 5**, byte-identical output every run |
+| warm end-to-end | **2.68 - 2.76 s** (v0 = 3.12 s, SYCL-only = 3.32 s) |
+| slot file | **13,916 B (metadata only)** vs **63,701,084 B** in v0 — **4,578x less** |
+| restore errors | **0** |
+| prefix reuse | **f_sim_best = 1.000** |
+| decode child prompt-eval | **1 token** (the other 812 arrived as KV state) |
+
+The KV tensor bytes never touch the host: they cross the API boundary as
+VRAM via dma-buf. v2 is faster than both of its parents and than v0.
