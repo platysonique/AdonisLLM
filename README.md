@@ -97,7 +97,9 @@ continuation; `echo`/`suffix`/`best_of` refused with 400 rather than silently
 ignored), `/v1/embeddings` (generative: last-token pooling; dedicated
 embedders auto-detected with native pooling — measured: SYCL +48% on batch,
 Vulkan best single-shot), `/v1/tokenize` + `/v1/detokenize` (the loaded
-model's own tokenizer). Chat and completions share one sampler-surface
+model's own tokenizer), `/v1/rerank` (Cohere/Jina convention; rerankers
+detected by their own cls.* classifier tensors, routed to the SYCL batch
+lane). Chat and completions share one sampler-surface
 definition, so the routes cannot drift on what they accept. Admin:
 hardware/engines/models, HF search + per-file quant download, explicit
 load/unload/cancel, nicknames CRUD + rename/hot-swap (`/admin/aliases`),
@@ -117,6 +119,15 @@ both engines (INTEL_REPORT §7). Process honesty: children are reaped on
 shutdown, and a load refuses to adopt a port it did not bind (naming the
 squatting PID) — a health probe against a foreign process can never report a
 load that did not happen.
+
+**The prompt network** (operator design): per-project system prompts + named
+reference blocks; `[[ref-name]]` expands server-side at request time,
+recursively, for ANY caller via `x_adonis_project` — or automatically via
+model↔project bindings (none always first-class). The 🕸 network map renders
+the whole thing as a draggable graph where a missing reference is a red
+dashed wire you click to create. **Auto-params**: knob suggestions from typed
+sources (the GGUF's own embedded settings → repo config → trainer lineage →
+vendor defaults), provenance cited every time.
 
 The UI teaches itself: every knob hovers a nerd-truth → plain-language →
 example card, and HELP carries HOW-TO/WHEN-TO guides (forcing output shape,

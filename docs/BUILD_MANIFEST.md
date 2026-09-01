@@ -66,7 +66,7 @@ verified in the running server), then checked off. Newest status at top.
 - [x] MTP: spec_type/draft_max load opts wired (--spec-type draft-mtp); A/B harness armed on download
 - [x] VERIFICATION PASS survived (master list 2026-08-31): I-1 re-verified CLEAR, I-3 elevated, C-1 upgraded; D-A/I-4 narrowed to defensible claims (register appends f647866)
 - [x] MTP VERDICT: 6.87 vs 7.18 t/s — 4% SLOWER on Alchemist at 27B/IQ3_M (dispatch-bound verification overhead); serve non-MTP quant; revisit on Battlemage/Kaimera-v2
-- [ ] First-class rerank lane (engine --rerank + /v1/rerank proxy)
+- [x] First-class rerank lane DELIVERED 2026-09-01 (--reranking + /v1/rerank; typed cls-tensor detection; SYCL batch-lane routing; verified in-app)
 - [ ] Idle-TTL auto-unload (last_used tracking already live)
 - [x] **Kaimera v2 PRIMITIVE PROVEN**: L0→Vulkan dma-buf zero-copy on the A770 — 0.031ms import, byte-verified, 1746× vs v0 handoff (kaimera_v2/dmabuf_bridge.c)
 - [x] **Kaimera v2 COMPLETE + VERIFIED**: 5/5 requests, identical output, 0 errors, f_sim=1.000, file 63.7MB -> 13.9KB, warm 2.71s vs v0 3.12s
@@ -95,7 +95,7 @@ tell the operator what exists, which is the only job it has.)*
       Translator, tool-dialect gating) + `brain/templates.py` (vocabulary-
       validated selection over a 70-template library)
 - [x] `/v1/embeddings` — engine-native, both backends (SYCL batch +48%)
-- [ ] `/v1/rerank` (Cohere/Jina/vLLM convention) — validated at child level only
+- [x] `/v1/rerank` (Cohere/Jina convention) — DELIVERED 2026-09-01, verified in-app
 
 ## Phase 4 — Full media surface
 - [ ] Vision input (image message content) → VLM routing — mmproj is wired at

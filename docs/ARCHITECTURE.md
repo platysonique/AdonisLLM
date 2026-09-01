@@ -87,6 +87,11 @@ knobs. That leaves three things on the table, and those three things are our moa
 | **Server** | `adonisllm/server/*.py` | FastAPI app + OpenAI-compatible routers + schemas. |
 | **UI** | `adonisllm/ui/` | Simple web console: browse/download models, load, playground, all params. |
 
+### brain/projects.py — the prompt reference network
+Projects (system prompt + named refs as plain files), [[name]] expansion at
+request time (str.find scanner, recursive, cycle-safe), model↔project
+bindings with the none law, trash-not-delete. UI: 🕸 network map.
+
 ## 4. Design laws (non-negotiable)
 
 - **Server-first.** Every capability is an API before it is a button. The UI is

@@ -438,3 +438,41 @@ runs the same engines interactively: `adonisllm serve` → `:11500/ui`.
 ---
 *© 2026 Adonis Carcamo. AdonisLLM is proprietary; this report may be shared
 for evaluation. Measurements are reproducible on request.*
+
+
+---
+
+## Addendum — 2026-09-01 (frontier deliveries, measured)
+
+**Rerank lane.** Typed detection (cls.* classifier tensors — the marker
+llama.cpp keys rank pooling on), `--reranking` child flag, SYCL batch-lane
+placement rule. In-app: "how do I cook rice?" ranks the cooking-steps
+document +1.73 with distractors at −7.4/−11.0.
+
+**Download persistence.** Job table mirrored to run/downloads.json; boot
+resumes interrupted jobs. Proven by kill -9 mid-639MB-download → restart →
+auto-resume → file complete on disk. The verification itself exposed a
+tmp-file rename race between the worker thread and boot restore (first
+restart crashed); fixed by serializing write+rename under the table lock.
+
+**Kaimera auto-engage.** Per-request token count vs the measured 600-token
+break-even; below = direct decode, above = handoff; decision recorded
+verbatim in /admin/engines. Verified both sides (11 tok direct / 1216 tok
+engaged).
+
+**Kaimera v1 pipelined overlap — honest verdict.** Per-child locks let
+request N+1 prefill on SYCL while N decodes on Vulkan. First measurement
+showed +77% and was DISCARDED — near-identical prompts, pure prompt-cache
+warmth (the warmup-confound class). With distinct prompts: 1B pair −17%,
+8B pair −1%. On one card the phases contend; the loss shrinks toward parity
+as decode goes dispatch-idle. No speedup claimed at ≤8B; ≥20B remains an
+open hypothesis. v1's delivered value is correctness — the prior path had
+no locks and concurrent requests would have raced slot 0.
+
+**Auto-params provenance chain.** GGUF-embedded author settings (4 models on
+this box carry them, incl. the 27B Fable-Fusion: T=1.0/top_k=20/top_p=0.95,
+and rnj-1-instruct whose author says T=0.2 where the arch default would say
+1.0) → generation_config.json → trainer lineage from typed identity fields
+(DeepSeek-R1 distill on Qwen arch → DeepSeek's 0.6/0.95) → vendor family
+defaults → honest none. Fleet-swept 21/21 with zero mismatches; near-miss
+cases (OmniClaw, Dolphin) confirm no false lineage positives.
