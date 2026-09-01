@@ -101,7 +101,9 @@ class LlamaCppSyclEngine(Engine):
         s = get_settings()
         hw = detect_hw()
         prof = hw.dispatch_profile()
-        ub = str(opts.get("ubatch", max(512, prof.recommend_min_ubatch)))
+        # T1r measurement: SYCL ~10% faster at ub>=1024, Vulkan insensitive.
+        # b == ub also satisfies llama-server's embeddings constraint (b <= ub).
+        ub = str(opts.get("ubatch", max(1024, prof.recommend_min_ubatch)))
         ctx = str(opts.get("ctx", s.default_ctx))
         ngl = str(opts.get("gpu_layers", s.default_gpu_layers))
         flags = [
@@ -111,12 +113,16 @@ class LlamaCppSyclEngine(Engine):
             "-sm", "none",              # single Arc GPU — key flag
             "-mg", "0",
             "-fa", "auto",              # oneDNN XMX flash-attn
-            "-b", "2048", "-ub", ub,
+            "-b", ub, "-ub", ub,
             "-ctk", opts.get("cache_type_k", "q8_0"),
             "-ctv", opts.get("cache_type_v", "q8_0"),
             "-c", ctx,
             "--jinja",                  # correct chat templates / tool calling
             "--embeddings",             # enable /v1/embeddings on the child
+            # generative models ship pooling=none, which the OAI embeddings
+            # endpoint rejects; last-token pooling is the causal-LM standard.
+            # Dedicated embedder models can override via load opts.
+            "--pooling", opts.get("pooling", "last"),
             "-np", str(opts.get("parallel", 1)),
         ]
         if opts.get("continuous_batching", True):

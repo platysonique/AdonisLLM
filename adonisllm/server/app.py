@@ -48,6 +48,7 @@ class LoadRequest(BaseModel):
     cache_type_k: str | None = None
     cache_type_v: str | None = None
     draft_model: str | None = None  # speculative / MTP draft
+    pooling: str | None = None      # embeddings pooling (last|mean|cls|none)
     force: bool = False             # override the VRAM budget guard
 
 
@@ -229,7 +230,7 @@ def create_app() -> FastAPI:
         opts = {k: v for k, v in {
             "ctx": body.ctx, "gpu_layers": body.gpu_layers,
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
-            "draft_model": body.draft_model,
+            "draft_model": body.draft_model, "pooling": body.pooling,
         }.items() if v is not None}
 
         if body.engine != "auto":

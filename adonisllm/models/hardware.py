@@ -98,7 +98,7 @@ class HardwareReport:
         arc = self.primary_arc
         if arc and arc.family == "Alchemist":
             return DispatchProfile(
-                dispatch_bound=True, recommend_min_ubatch=512,
+                dispatch_bound=True, recommend_min_ubatch=1024,  # T1r measured
                 prefer_graph_capture=True,
                 notes=("Alchemist: token-gen is dispatch/latency bound at batch=1. "
                        "Amortize with larger ubatch, prefer Level-Zero graph reuse, "
