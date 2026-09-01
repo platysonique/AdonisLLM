@@ -304,6 +304,12 @@ class LlamaCppSyclEngine(Engine):
                 await asyncio.sleep(0.5)
         raise EngineError("llama-server did not become healthy in time")
 
+    def vram_used_mb(self) -> int:
+        if self._proc is None or self._proc.returncode is not None:
+            return 0
+        from ..models.hardware import process_vram_mb
+        return process_vram_mb(self._proc.pid)
+
     async def unload(self) -> None:
         if self._proc and self._proc.returncode is None:
             self._proc.terminate()

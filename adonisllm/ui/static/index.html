@@ -215,7 +215,7 @@ async function refreshEngines(){try{const d=await j("/admin/engines");
   $("engines").innerHTML=d.engines.map(e=>{
     let s=`<div style="margin:3px 0">${e.name}: <b class="${e.available?'on':'off'}">${e.available?"ready":"not built"}</b>`;
     if(e.loading)s+=` · <span style="color:var(--warn)">loading…</span> <button class="ghost" onclick="cancelLoad('${esc(e.name)}')">Cancel</button>`;
-    if(e.loaded_model)s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span> <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
+    if(e.loaded_model)s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span>${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
     if(e.last_error)s+=`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`;
     return s+"</div>"}).join("")}catch(e){}}
 async function cancelLoad(engine){await P("/admin/engines/cancel",{engine:engine||null});

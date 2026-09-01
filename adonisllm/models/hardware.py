@@ -50,6 +50,29 @@ def _run(cmd: list[str], timeout: float = 8.0) -> str:
         return ""
 
 
+def process_vram_mb(pid: int) -> int:
+    """Real Arc VRAM (MB) a process holds, from /proc/<pid>/fdinfo.
+
+    xpu-smi reports 0 on this xe/Level-Zero stack and the driver caches
+    freed VRAM, so neither shows truth; drm-total-local0 in fdinfo is the
+    accurate per-process device-memory figure (max across DRM fds to avoid
+    double-counting shared buffers). A dead child reads 0 — which is the point.
+    """
+    best = 0
+    try:
+        for fd in Path(f"/proc/{pid}/fdinfo").iterdir():
+            try:
+                for line in fd.read_text().splitlines():
+                    if line.startswith("drm-total-local0:"):
+                        kib = int("".join(c for c in line.split(":", 1)[1] if c.isdigit()) or 0)
+                        best = max(best, kib)
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        return 0
+    return best // 1024
+
+
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace").strip()

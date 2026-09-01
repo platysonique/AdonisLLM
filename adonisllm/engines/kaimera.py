@@ -127,6 +127,9 @@ class KaimeraEngine(Engine):
         self._model = model_ref
         self.last_error = None
 
+    def vram_used_mb(self) -> int:
+        return self._prefill.vram_used_mb() + self._decode.vram_used_mb()
+
     async def unload(self) -> None:
         await self._prefill.unload()
         await self._decode.unload()

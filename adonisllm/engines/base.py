@@ -252,6 +252,10 @@ class Engine(abc.ABC):
                 f"{self.name} lacks required capabilities: {', '.join(gaps)}"
             )
 
+    def vram_used_mb(self) -> int:
+        """Real Arc VRAM held by this engine's child(ren); 0 if none alive."""
+        return 0
+
     async def health(self) -> dict[str, Any]:
         return {"engine": self.name, "loaded_model": self.loaded_model,
                 "available": self.is_available()}
