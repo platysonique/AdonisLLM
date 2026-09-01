@@ -95,6 +95,11 @@
   #endpoints .close{position:sticky;float:right;top:0;background:var(--panel)}
   .mth{display:inline-block;font:10px var(--mono);border-radius:4px;padding:1px 6px;
     margin-right:7px;background:#233047;color:#8fb4e8;vertical-align:middle}
+  .ep{background:var(--panel);border:1px solid var(--edge);border-radius:8px;
+    padding:12px 14px;margin:14px 0;max-width:72ch}
+  .ep .nerd{margin-top:8px}
+  .ep .ex{margin-top:8px}
+  #endpoints h3{margin:26px 0 10px}
 </style>
 </head>
 <body>
@@ -503,7 +508,7 @@ $("endpoints").innerHTML=`<button class="close ghost" onclick="toggleEndpoints()
   <h1>API Endpoints</h1>
   <div class="sub">Every door into the server — the engineer's description first, the plain meaning, then a copy-paste example. Base: <b id="epbase"></b></div>`+
   EP.map(([g,rows])=>`<h3>${g}</h3>`+rows.map(([m,path,n,l,ex])=>
-    `<div style="margin:10px 0"><span class="mth">${m}</span><b style="font:13px var(--mono)">${path}</b>
+    `<div class="ep"><span class="mth">${m}</span><b style="font:13px var(--mono)">${path}</b>
      <div class="nerd">${n}</div><div class="plain">${l}</div><div class="ex">${ex}</div></div>`).join("")).join("");
 function toggleEndpoints(){const h=$("endpoints");
   const b=$("epbase"); if(b)b.textContent=location.origin;
