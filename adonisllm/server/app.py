@@ -325,6 +325,21 @@ def create_app() -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat_completions(body: ChatCompletionRequest):
         req = body.to_generation_request()
+        # Alias ids ("MAIN" — the earlier-project house convention — and "auto") resolve
+        # to the model that is ALREADY loaded, LM-Studio-style. The explicit-
+        # load law is untouched: nothing loads here, and with zero or multiple
+        # models loaded the alias is ambiguous → the honest 409 below names it.
+        if req.model in ("MAIN", "auto"):
+            held = _loaded_map()
+            if len(held) == 1:
+                req.model = next(iter(held.values()))
+            elif len(held) > 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(f"alias {req.model!r} is ambiguous — "
+                            f"{len(held)} models loaded: {sorted(held.values())}. "
+                            "Address one by its exact id."),
+                )
         minfo = await _get_model(req.model)
         model_path = minfo.path if minfo else req.model
 

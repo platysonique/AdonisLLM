@@ -42,6 +42,15 @@ verified in the running server), then checked off. Newest status at top.
       (upstream validates against 2025.x). NEXT: gdb backtrace; try llama.cpp
       release tag; consider oneAPI 2025.x pin. No blind patching.
 
+## earlier-project integration (2026-08-31)
+- [x] `MAIN`/`auto` alias in /v1/chat/completions: resolves to the SOLE loaded
+      model (explicit-load law intact — never loads, honest 409 when zero or
+      several are loaded, naming them). Purpose: earlier-project's house convention is
+      model_id=MAIN; she is now backend #7 in earlier-project (`ai.backend=adonisllm`,
+      Switchboard tile + Configure page, family_hint=openai, keyless). Verified:
+      live /v1/models probe + chat probe returned the honest unloaded-409
+      end-to-end. Alias goes live on next server restart.
+
 ## Phase 3 — Multi-engine + brain
 - [ ] `engines/llamacpp_vulkan.py`, `engines/openvino_ir.py`, `engines/vllm_xpu.py`
 - [ ] Router auto-selection + fallback chain; per-workload (latency|throughput)
