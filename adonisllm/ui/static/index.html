@@ -401,10 +401,10 @@ const TIPS={
   l:"Auto-adjusts adventurousness moment to moment.",ex:"0 = fixed temperature."},
  grammar:{n:"GBNF grammar constrains decoding: each step, tokens that cannot continue a valid parse are masked to zero probability. Output is grammatical by construction.",
   l:"A hard rulebook the reply physically cannot break.",
-  ex:'root ::= "yes" | "no"  — the model can ONLY answer yes or no.'},
+  ex:'root ::= "yes" | "no" → verdicts only · root ::= "A" | "B" | "C" | "D" → multiple choice · root ::= [1-9] | "10" → a 1-10 rating, nothing else.'},
  jschema:{n:"JSON Schema is compiled to a grammar; decoding is constrained so the output always parses as JSON matching the schema.",
   l:"Guaranteed valid JSON in exactly your shape — not 'probably'.",
-  ex:'{"type":"object","properties":{"city":{"type":"string"}}}'},
+  ex:'{"type":"object","properties":{"name":{"type":"string"},"price":{"type":"number"}},"required":["name","price"]} → ask it to read an email and you ALWAYS get {"name":…,"price":…} back — paste-able into a spreadsheet or another program.'},
  sys:{n:"Injected as the first message with role=system; sets persistent instructions the model treats as higher-authority context for the whole conversation.",
   l:"The standing orders the assistant follows before anything you type.",
   ex:'"You are a terse SQL expert. Answer with code only."'},
@@ -453,6 +453,30 @@ const HELP=[
   "Constrained decoding masks every token that would violate a GBNF grammar or compiled JSON Schema, so validity is enforced at generation time — not checked after.",
   "Instead of asking nicely for JSON and hoping, the rules make anything else impossible to type.",
   "Schema with {\"city\":string} → the reply is always exactly that JSON."],
+ ["HOW-TO: force the output shape",
+  "Two boxes live under 'Structured output' in the right column. GBNF grammar takes free-form rules; JSON schema takes a schema that is compiled into a grammar. While either box is filled, every candidate token is checked during generation and illegal ones are erased before the dice are rolled — compliance is physics, not politeness.",
+  "Use it any time a PROGRAM must read the answer, or you want exactly one of a fixed set of answers with zero chatter — no 'Sure! Here is…', no markdown, no extra words. Fill the box, send your question normally, clear the box when done.",
+  'Yes/no gate → grammar: root ::= "yes" | "no"<br>Multiple choice → root ::= "A" | "B" | "C" | "D"<br>Score 1-10 → root ::= [1-9] | "10"<br>Pull facts from messy text → schema: {"type":"object","properties":{"company":{"type":"string"},"amount":{"type":"number"}},"required":["company","amount"]} then ask “extract the company and amount from this invoice: …” — the reply is ALWAYS that exact JSON.'],
+ ["WHEN-TO: embeddings (search by meaning)",
+  "POST /v1/embeddings converts text to a high-dimensional vector; geometric closeness between vectors tracks closeness of meaning. Dedicated embedder models (bge, nomic, mxbai — the registry marks them and refuses to chat with them) produce the best vectors; batches route to the SYCL lane (+48% measured).",
+  "Use it when you want a computer to find text by MEANING instead of exact words: search your own notes when you can't recall the phrasing, spot near-duplicate paragraphs, find 'which past ticket looks like this new one', or give a chatbot memory of your documents.",
+  "The recipe (this is RAG): 1) load an embedder · 2) embed every document once, keep the vectors · 3) embed the incoming question · 4) grab the few docs whose vectors sit closest · 5) paste those docs into the chat prompt as context. The model now answers from YOUR files."],
+ ["WHEN-TO: chat vs raw completion",
+  "/v1/chat/completions runs the model's chat template (roles, tool syntax, reasoning tags). /v1/completions sends your text verbatim — no template — and the model simply continues from your last character.",
+  "Chat = talking to an assistant. Raw = autocomplete on steroids: it finishes what you started, mid-sentence, mid-code, mid-list. Code editors and fill-in tools want raw; conversations want chat.",
+  "Same prompt 'def fibonacci(n):' — chat REWRITES a fresh function with commentary; raw CONTINUES the body from your exact cursor position, correct indentation and all."],
+ ["RECIPES: knob settings by job",
+  "Truncation strength (top_k/top_p/min_p) and temperature dominate output character; the exotic samplers are for specific pathologies (DRY for loops, XTC for predictability, mirostat for long-form drift).",
+  "Copy a line, do the task, tweak ONE knob at a time if it's not right.",
+  "Facts / Q&A → temp 0.2 · top_p 0.9 · rest default<br>Code → temp 0.1 · top_k 20 · repeat_penalty 1.05<br>Stories → temp 1.0 · min_p 0.05 · xtc_probability 0.5 · dry_multiplier 0.8<br>Brainstorm → temp 1.3 · min_p 0.03 · presence_penalty 0.5<br>Repeatable experiment → seed 7 · top_k 1 (same answer every run)"],
+ ["HOW-TO: tool calling (models that act)",
+  "Pass OpenAI-style tools:[…] on /v1/chat/completions; certified families get their native dialect (Qwen speaks Hermes-XML, Llama speaks JSON) rendered by the template, and the reply's tool_calls come back parsed. Uncertified families receive NO tools — fail-closed, so they cannot hallucinate calls.",
+  "Lets the model answer 'call get_weather(city=Austin)' instead of guessing the weather. Your program runs the real function, hands the result back, and the model finishes the sentence with facts.",
+  "Any OpenAI SDK: tools=[{type:'function',function:{name:'search_notes',parameters:{…}}}] — agent frameworks plug in unchanged."],
+ ["X-RAY tools: logprobs & tokenize",
+  "logprobs:true (+top_logprobs:N) returns each generated token's probability and the runners-up. POST /v1/tokenize counts tokens with the loaded model's own tokenizer; /v1/detokenize reverses it.",
+  "Logprobs = see how SURE the model was, word by word — grade answers, compare models, catch guessing. Tokenize = check whether your document actually fits the context window BEFORE you send it.",
+  "' Paris' at logprob −0.16 (≈85% sure, runner-up ' not' at −3.9) → near-certain. A 6,000-token document in an 8,192 context leaves ~2,000 tokens of room for the answer."],
  ["Nicknames: models as roles",
   "An alias registry maps stable purpose-names to model ids, resolved server-side on every request; aliases surface as first-class /v1/models cards, rename is live, and hot_swap re-targets the serving engine to the new occupant mid-session.",
   "Give a model a job title — 'coder', 'summarizer', 'main-brain'. Your apps ask for the job title forever; you quietly decide (and change) which model holds the job. No app ever needs an update.",
@@ -486,6 +510,9 @@ document.querySelectorAll("h2").forEach(h=>{
 });
 (function(){const g=document.querySelectorAll("summary");
   g.forEach(s=>{if(s.textContent.includes("Structured")){mark(s,"grammar")}})})();
+document.querySelectorAll(".knob label").forEach(l=>{const t=l.textContent.trim();
+  if(t==="GBNF grammar")mark(l,"grammar");
+  if(t==="JSON schema")mark(l,"jschema");});
 /* help overlay */
 $("help").innerHTML=`<button class="close ghost" onclick="toggleHelp()">✕ close</button>
   <h1>HELP</h1>
