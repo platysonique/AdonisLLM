@@ -69,8 +69,10 @@ to protect the proven binary; re-apply when B+C compile.*
    end-to-end beats v0's 3.12 s — the handoff's ~50 ms should vanish.
 
 ## Effort estimate (honest)
-B is the hard one (SYCL↔L0 native interop, ~1 focused session incl. build
-cycles). C is mechanical against the proven primitive (~1 session). A is
+**KEYSTONE PROVEN 2026-08-31** (`sycl_export_keystone.cpp`): a sycl::queue
+yields a dma-buf-exportable L0 allocation, writable via SYCL, fd exported —
+the one open unknown behind Patch B is closed; B is now mechanical.
+B is the SYCL↔L0 native interop (keystone done). C is mechanical against the proven primitive (~1 session). A is
 written. Integration + the four correctness gates: ~1 session. Total ≈ 3
 focused sessions, each ending on a verified checkpoint (checkpoint-and-go).
 

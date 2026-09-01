@@ -42,3 +42,4 @@ settings.local.*
 # kaimera v2 compiled test binaries
 /kaimera_v2/dmabuf_bridge
 /kaimera_v2/test_two_process
+/kaimera_v2/sycl_export_keystone
