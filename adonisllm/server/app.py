@@ -32,7 +32,6 @@ from .schemas import (
     ExpandPreview,
     BindingSet,
     ProjectCreate,
-    PromptSave,
     RefSave,
     SystemSave,
     RerankRequest,
@@ -119,6 +118,31 @@ def _engine_holding(model_path: str):
         if path == model_path:
             return get_engine(name)
     return None
+
+
+def _gpu_weight_bytes(size_bytes: int, ngl, n_layers: int) -> int:
+    """Weights actually resident in VRAM for a given -ngl (n_gpu_layers).
+    Full offload or unknown layer count -> whole model (conservative); a partial
+    -ngl -> proportional slice; ngl <= 0 -> nothing on the GPU."""
+    if not n_layers or ngl is None or ngl >= n_layers + 1:   # +1 = output layer
+        return size_bytes
+    if ngl <= 0:
+        return 0
+    return int(size_bytes * ngl / (n_layers + 1))
+
+
+def _engine_vram_need(size_bytes: int, n_layers: int, engine: str,
+                      main_ngl, prefill_ngl, overhead: int) -> int:
+    """VRAM a load will occupy: one resident weight copy per backend child that
+    keeps layers on the GPU, plus per-copy ctx/kv/activation overhead. Kaimera
+    runs two children (SYCL prefill + Vulkan decode); each copy is scaled by how
+    many layers THAT child actually offloads, so a partial prefill costs less."""
+    if engine == "kaimera":
+        decode = _gpu_weight_bytes(size_bytes, main_ngl, n_layers)
+        prefill = _gpu_weight_bytes(size_bytes, prefill_ngl, n_layers)
+        copies = (1 if decode else 0) + (1 if prefill else 0)
+        return decode + prefill + max(1, copies) * overhead
+    return _gpu_weight_bytes(size_bytes, main_ngl, n_layers) + overhead
 
 
 def create_app() -> FastAPI:
@@ -327,27 +351,50 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
 
         # --- VRAM budget guard (skip with force=true) --------------------
+        # Offload-aware: reserve only the weights that actually land in VRAM given
+        # each engine's -ngl. Kaimera holds up to two copies (SYCL prefill + Vulkan
+        # decode); lowering kaimera_prefill_gpu_layers shrinks the prefill copy so a
+        # big model fits. See _gpu_weight_bytes / _engine_vram_need.
         if not body.force:
             hw = detect_hw(); arc = hw.primary_arc
             if arc and arc.vram_mb and m.size_bytes:
-                OVERHEAD = 1200 * 1024 * 1024   # ctx/activations per child
+                s = get_settings()
+                OVERHEAD = 1200 * 1024 * 1024   # ctx/activations per resident copy
+                prefill_ngl = s.kaimera_prefill_gpu_layers
+                main_ngl = body.gpu_layers if body.gpu_layers is not None else s.default_gpu_layers
                 committed = 0
                 for name, path in _loaded_map().items():
                     if path == m.path:
                         continue                 # reload of same model
                     lm = await run_in_threadpool(registry.get, Path(path).stem, _EXTRA_MODEL_PATHS)
-                    sz = (lm.size_bytes if lm else 0) + OVERHEAD
-                    committed += sz * (2 if name == "kaimera" else 1)
-                need = (m.size_bytes + OVERHEAD) * (2 if body.engine == "kaimera" else 1)
-                free = arc.vram_mb * 1024 * 1024 - committed
+                    if not lm:
+                        continue
+                    committed += _engine_vram_need(
+                        lm.size_bytes, getattr(lm, "n_layers", 0), name,
+                        s.default_gpu_layers, prefill_ngl, OVERHEAD)
+                need = _engine_vram_need(
+                    m.size_bytes, getattr(m, "n_layers", 0), body.engine,
+                    main_ngl, prefill_ngl, OVERHEAD)
+                total = arc.vram_mb * 1024 * 1024
+                free = total - committed
                 if need > free:
                     idle = []
                     for e in available_engines():
                         if e["loaded_model"]:
                             idle.append(f"{e['name']} (idle {e.get('idle_seconds') or '?'}s)")
+                    GiB = 1024 ** 3
+                    why = ""
+                    if body.engine == "kaimera":
+                        nl = getattr(m, "n_layers", 0)
+                        two_full = prefill_ngl is None or not nl or prefill_ngl >= nl + 1
+                        why = (" (kaimera = 2 full GPU copies: SYCL prefill + Vulkan decode; "
+                               "lower kaimera_prefill_gpu_layers to shrink the prefill copy)"
+                               if two_full else
+                               " (kaimera: Vulkan decode + partial SYCL prefill copy)")
                     raise HTTPException(status_code=409, detail=(
-                        f"insufficient VRAM: need ~{need/1e9:.1f}GB, ~{max(free,0)/1e9:.1f}GB free "
-                        f"of {arc.vram_mb/1024:.1f}GB. Evictable: {', '.join(idle) or 'none'}. "
+                        f"insufficient VRAM: need ~{need/GiB:.1f}GiB{why}, "
+                        f"~{max(free,0)/GiB:.1f}GiB free of {total/GiB:.1f}GiB. "
+                        f"Evictable: {', '.join(idle) or 'none'}. "
                         "Unload something or pass force=true."))
         opts = {k: v for k, v in {
             "ctx": body.ctx, "gpu_layers": body.gpu_layers,
@@ -439,9 +486,13 @@ def create_app() -> FastAPI:
     @app.post("/admin/models/search")
     async def search_models(body: dict):
         q = body.get("query", "")
-        return {"results": await run_in_threadpool(
-            downloader.search_hub, q, body.get("limit", 20),
-            body.get("gguf_only", False))}
+        try:
+            results = await run_in_threadpool(
+                downloader.search_hub, q, body.get("limit", 20),
+                body.get("gguf_only", False))
+        except Exception as e:  # hub errors surface honestly
+            raise HTTPException(status_code=502, detail=f"{type(e).__name__}: {e}") from e
+        return {"results": results}
 
     @app.post("/admin/models/files")
     async def repo_files(body: FilesRequest):
@@ -492,7 +543,6 @@ def create_app() -> FastAPI:
             }
         return out or {"detail": "no model loaded"}
 
-    _PROMPT_DIR = Path(__file__).resolve().parent.parent / "brain" / "prompts"
     _TPL_DIR = Path(__file__).resolve().parent.parent / "brain" / "chat_templates"
 
     @app.get("/admin/chat_templates")
@@ -510,22 +560,6 @@ def create_app() -> FastAPI:
                 "thinking": "enable_thinking" in txt or "thinking" in txt,
             }
         return {"count": len(out), "templates": out}
-
-    @app.get("/admin/prompts")
-    async def list_prompts():
-        """System-prompt presets (drop a .txt in brain/prompts to add one)."""
-        out = {}
-        for p in sorted(_PROMPT_DIR.glob("*.txt")):
-            out[p.stem] = p.read_text().strip()
-        return {"presets": out}
-
-    @app.post("/admin/prompts")
-    async def save_prompt(body: PromptSave):
-        name = body.name.strip().replace("/", "_")
-        if not name:
-            raise HTTPException(status_code=400, detail="name required")
-        (_PROMPT_DIR / f"{name}.txt").write_text(body.text.strip() + "\n")
-        return {"saved": name}
 
     # --- OpenAI: chat completions --------------------------------------
     async def _resolve_engine(req, autoload: bool):
@@ -655,6 +689,18 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/projects/bindings")
     async def bindings_set(body: BindingSet):
+        # A project may be assigned ONLY to a currently loaded model (operator
+        # rule). Unbinding (project=None) is always allowed, so a stale binding
+        # can be cleared even after its model has been unloaded.
+        if body.project:
+            m = await _get_model(body.model_id)
+            if not m:
+                raise HTTPException(status_code=404,
+                                    detail=f"model {body.model_id!r} not found")
+            if m.path not in _loaded_map().values():
+                raise HTTPException(status_code=409, detail=(
+                    f"model {body.model_id!r} is not loaded — load it first, "
+                    f"then assign a project"))
         try:
             return {"bindings": prompt_projects.set_binding(body.model_id, body.project)}
         except FileNotFoundError as ex:

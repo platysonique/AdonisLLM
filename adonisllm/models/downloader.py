@@ -95,7 +95,8 @@ def search_hub(query: str, limit: int = 20, gguf_only: bool = False) -> list[dic
     """Search the HF Hub for models matching a query."""
     s = get_settings()
     api = HfApi(token=s.hf_token or None)
-    kwargs = {"search": query, "limit": limit, "sort": "downloads", "direction": -1}
+    # hub >= 1.x: no `direction` kwarg; sort="downloads" is descending already.
+    kwargs = {"search": query, "limit": limit, "sort": "downloads"}
     if gguf_only:
         kwargs["filter"] = "gguf"
     return [
