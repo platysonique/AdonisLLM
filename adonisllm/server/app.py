@@ -344,6 +344,28 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return {"alias": body.alias.strip(), "model_id": m.id}
 
+    @app.post("/admin/aliases/{alias}/opts")
+    async def set_alias_opts(alias: str, body: dict):
+        """Attach load settings to a nickname ({} strips them).
+
+        Body is the same option names /admin/models/load takes, e.g.
+        {"ctx": 98304}. This is what makes a role stable: every path that
+        brings the model up -- autoload, the UI, a client -- gets it.
+        """
+        allowed = {"ctx", "gpu_layers", "cache_type_k", "cache_type_v",
+                   "draft_model", "pooling", "reasoning_format", "reasoning",
+                   "chat_template", "chat_template_file", "chat_template_kwargs"}
+        bad = set(body) - allowed
+        if bad:
+            raise HTTPException(status_code=400,
+                                detail=f"unknown load option(s): {sorted(bad)}")
+        try:
+            aliases.set_opts(alias, body)
+        except KeyError:
+            raise HTTPException(status_code=404,
+                                detail=f"alias {alias!r} not found") from None
+        return {"alias": alias, "opts": body}
+
     @app.patch("/admin/aliases/{alias}")
     async def patch_alias(alias: str, body: AliasPatch):
         target = aliases.resolve(alias)
@@ -421,6 +443,12 @@ def create_app() -> FastAPI:
         m = await _get_model(body.model_id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
+        # Settings stored on the nickname fill only the fields this request
+        # left unset -- an explicit value in the body always wins.
+        _nick = aliases.resolve_opts(body.model_id)
+        for _k, _v in _nick.items():
+            if getattr(body, _k, None) is None:
+                setattr(body, _k, _v)
 
         # --- VRAM budget guard (skip with force=true) --------------------
         # Offload-aware: reserve only the weights that actually land in VRAM given
@@ -671,7 +699,11 @@ def create_app() -> FastAPI:
                     raise HTTPException(status_code=503,
                                         detail=f"engine {engine.name} not available")
                 try:
-                    await engine.load(model_path)
+                    # The nickname carries what the role MEANS: which model,
+                    # at what context. Without this an autoload silently fell
+                    # back to default_ctx and a client configured for the
+                    # bigger window broke the moment anything reloaded.
+                    await engine.load(model_path, **aliases.resolve_opts(req.model))
                 except EngineError as e:
                     raise HTTPException(status_code=503, detail=str(e)) from e
             else:

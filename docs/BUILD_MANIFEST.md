@@ -275,3 +275,15 @@ this section still read as untouched.)*
       generation paths now raise `EngineError` carrying it. VERIFIED
       end-to-end through SSE: "llama-server 400: request (36016 tokens)
       exceeds the available context size (32768 tokens)".
+- [x] **Nicknames carry their load settings** (operator, 2026-09-05: "the point
+      of having a nickname is to make it whatever we want, and that's what the
+      app calls — not to hard code MAIN"). A role now means model AND context:
+      aliases.json accepts {"model": …, "opts": {"ctx": 98304}} alongside the
+      bare-string form. Applied by BOTH load paths (autoload and explicit; an
+      explicit body value wins), and kept when the nickname is repointed.
+      Closes the hole that made a client's context setting unreliable: every
+      autoload previously fell back to default_ctx=32768 while the client still
+      believed it had the larger window, so it broke on the next reload.
+      VERIFIED: unload to empty, then a cold autoload through the nickname came
+      up at -c 98304 and streamed. Partially delivers the Phase 5 item
+      "per-model persistent configs".

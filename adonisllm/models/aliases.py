@@ -21,15 +21,58 @@ _LOCK = threading.Lock()
 RESERVED = {"MAIN", "auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera"}
 
 
-def _load() -> dict[str, str]:
+def _raw() -> dict:
     try:
         data = json.loads(_PATH.read_text())
-        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def _save(d: dict[str, str]) -> None:
+def _load() -> dict[str, str]:
+    """alias -> model id. Accepts both stored shapes.
+
+    A nickname may be a bare string, or an object carrying LOAD SETTINGS:
+        "NEOCODE": {"model": "…", "opts": {"ctx": 98304}}
+    The nickname is the handle the app calls, so it is the right place to say
+    what that role MEANS -- which model, at what context. Without this, every
+    autoload fell back to default_ctx and a client configured for the bigger
+    window started failing the moment anything reloaded.
+    """
+    out: dict[str, str] = {}
+    for k, v in _raw().items():
+        if isinstance(v, dict):
+            t = v.get("model")
+            if t:
+                out[str(k)] = str(t)
+        else:
+            out[str(k)] = str(v)
+    return out
+
+
+def resolve_opts(name: str) -> dict:
+    """Load settings stored on this nickname ({} when it carries none)."""
+    with _LOCK:
+        v = _raw().get(name)
+    if isinstance(v, dict) and isinstance(v.get("opts"), dict):
+        return dict(v["opts"])
+    return {}
+
+
+def set_opts(alias: str, opts: dict) -> dict:
+    """Attach load settings to an existing nickname. {} strips them."""
+    with _LOCK:
+        raw = _raw()
+        if alias not in raw:
+            raise KeyError(alias)
+        cur = raw[alias]
+        target = cur.get("model") if isinstance(cur, dict) else cur
+        raw[alias] = {"model": target, "opts": dict(opts)} if opts else str(target)
+        _save(raw)
+        return opts
+
+
+def _save(d: dict) -> None:
     tmp = _PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(d, indent=2, sort_keys=True) + "\n")
     tmp.replace(_PATH)          # atomic — never a half-written registry
@@ -55,9 +98,14 @@ def set_alias(alias: str, model_id: str) -> None:
     if "/" in alias:
         raise ValueError("alias must not contain '/'")
     with _LOCK:
-        d = _load()
-        d[alias] = model_id
-        _save(d)
+        raw = _raw()
+        prev = raw.get(alias)
+        # repointing a nickname keeps the settings that define the role
+        if isinstance(prev, dict) and prev.get("opts"):
+            raw[alias] = {"model": model_id, "opts": prev["opts"]}
+        else:
+            raw[alias] = model_id
+        _save(raw)
 
 
 def rename(old: str, new: str) -> bool:

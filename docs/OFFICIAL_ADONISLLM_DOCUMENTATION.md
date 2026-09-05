@@ -223,6 +223,20 @@ on/off`). The BODY still wins; the header is only consulted when the body
 left the field unset. `X-Adonis-Autoload` can only turn autoload ON, since
 its body default of `false` is indistinguishable from "unset".
 
+**A nickname can carry its load settings.** A nickname is the handle an app
+calls, so it is where a role is defined — not just WHICH model, but at what
+context:
+
+    "NEOCODE": {"model": "…", "opts": {"ctx": 98304}}
+
+`POST /admin/aliases/<alias>/opts` with load options (`ctx`, `gpu_layers`,
+`cache_type_k/v`, `draft_model`, `pooling`, `reasoning*`, `chat_template*`);
+`{}` strips them. Every path that brings the model up honours them — autoload,
+the UI, any client — and an explicit value in a load request still wins.
+Repointing the nickname keeps its settings, because they define the role.
+Without this, autoload fell back to `default_ctx` (32768), so a client
+configured for the larger window failed the moment anything reloaded.
+
 ## Part IV — The engines
 
 | | SYCL (XMX) | Vulkan (Mesa) |
