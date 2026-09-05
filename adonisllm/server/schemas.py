@@ -68,6 +68,12 @@ class _SamplerSurface(BaseModel):
     x_adonis_speculative: bool = False
     x_adonis_autoload: bool = False   # opt-in JIT load; default: explicit load only
     x_adonis_project: str | None = None  # project whose refs expand [[names]]
+    # Per-request opt OUT of the host tools. Nothing is removed from the server:
+    # the tools stay available to every other caller and to this one on its next
+    # message. It exists because attaching ~44 tool schemas costs a slow model a
+    # long silent think on turns that plainly need no tools -- a client that
+    # knows this turn is just prose can say so and get answered immediately.
+    x_adonis_tools: bool | None = None
 
     def _sampling(self, max_tokens: int | None) -> SamplingParams:
         stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []
@@ -194,6 +200,10 @@ class ProjectCreate(BaseModel):
 
 class SystemSave(BaseModel):
     text: str
+
+
+class ToolGrantSave(BaseModel):
+    tools: list[str] = []      # names and/or "namespace_*" patterns; [] = none
 
 
 class RefSave(BaseModel):

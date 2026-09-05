@@ -188,6 +188,41 @@ vendor-published family defaults; otherwise an honest none. The UI applies sugge
 a model and prints the source; your hand-set knobs are never silently
 overwritten mid-session.
 
+**Host tools are granted per project.** Host tools (`sdnext_*`, `studio_*`,
+`fs_*`, `note_*`/`recipe_*`/`lore_*`, the model-slot tools, `tools_search`)
+run on THIS box, so the server must dispatch them; a client cannot. WHICH of
+them a request receives is decided by the project the model is bound to:
+
+    projects/<project>/tools.json     {"tools": ["sdnext_*", "studio_*"]}
+
+A bare name grants that one tool; a trailing `*` grants the namespace, matched
+by prefix (`str.startswith` — no regex, per the engine law). The grant is
+enforced in BOTH places that matter: when the schemas are attached to a
+request, and when a returned call is dispatched by name — so a model cannot
+run a tool it was never given a schema for.
+
+**The default is nothing.** No `tools.json`, or no binding at all, grants no
+host tools. This is the correction of a real defect: previously the tool set
+was global while the prompt refs were project-scoped, so every model on the
+box was handed all 50 tools regardless of its binding. A model bound to
+"General Use" received the image-generation toolkit, paying ~2,930 prompt
+tokens per turn (measured: 31 → 2,961 on the same request) and being steered
+into emitting `<tool_call>` instead of an answer. Bindings decide the project;
+the project decides the tools.
+
+`GET /admin/projects/<name>/tools` returns the grants, a namespace-grouped
+catalogue for pickers, and the `effective` tool list. `POST` the same path
+with `{"tools": [...]}` to set them. In the UI: **🔧 Tools** on the project
+row — eleven namespace checkboxes rather than fifty individual ones.
+
+**Editor clients.** VS Code-family extensions can set custom HEADERS but
+cannot add custom JSON body keys, which put the `x_adonis_*` knobs out of
+their reach. Each therefore has a header fallback — `X-Adonis-Tools`,
+`X-Adonis-Autoload`, `X-Adonis-Project` (accepting `true/false/1/0/yes/no/
+on/off`). The BODY still wins; the header is only consulted when the body
+left the field unset. `X-Adonis-Autoload` can only turn autoload ON, since
+its body default of `false` is indistinguishable from "unset".
+
 ## Part IV — The engines
 
 | | SYCL (XMX) | Vulkan (Mesa) |

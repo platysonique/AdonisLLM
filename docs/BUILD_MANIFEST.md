@@ -233,3 +233,45 @@ this section still read as untouched.)*
       repo (kaimera_v2/integration/, 8 files, with rebuild+gate instructions),
       dev snapshots archived for provenance. The invention is integrated
       source with a durable record — not a folder of patches.
+- [x] **PER-PROJECT HOST TOOL GRANTS** (operator call, 2026-09-05): "each
+      project can be assigned to individual models — there should be no reason
+      why my model was reading another's stuff." He was right, and the
+      asymmetry was in the code: prompt refs were gated on the resolved
+      project, host tools were not, so all 50 ran global. A model bound to
+      "General Use" got the sdnext/rzstudio toolkit — measured 31 -> 2,961
+      prompt tokens on an identical request, and the model answered with a
+      `<tool_call>` instead of words. Now `projects/<project>/tools.json`
+      declares the grant (bare name, or `namespace_*` by prefix — no regex);
+      enforced at BOTH the attach site and the dispatch site; default
+      everywhere is nothing (no file, or no binding, grants none).
+      DELIVERED WHOLE: API (`GET`/`POST /admin/projects/{name}/tools`, with a
+      namespace-grouped catalogue) + UI (🔧 Tools, 11 checkboxes not 50) +
+      HELP entry + OFFICIAL doc. VERIFIED: sdnext keeps 49/49 with zero
+      behaviour change, "General Use" and unbound get 0; UI save round-trip
+      in-browser, zero console errors.
+- [x] **Header fallbacks for the `x_adonis_*` knobs** (2026-09-05): editor
+      extensions can set headers but cannot add JSON body keys, so the knobs
+      were unreachable from VS Code-family clients — every coding turn got the
+      host tools forced on and an unloaded slot was a hard 409 with no opt-in.
+      `X-Adonis-Tools`/`X-Adonis-Autoload`/`X-Adonis-Project` now fall back
+      from the body (body still wins). VERIFIED live: 409 -> 200.
+- [x] **SYCL engine was dead under systemd** (root cause, 2026-09-05):
+      `_arc_env()` never carried the oneAPI environment, so the child died at
+      exec with "libsvml.so: cannot open shared object file". Because
+      `llamacpp_sycl` is FIRST in engine_preference, EVERY autoload picked the
+      corpse and answered 503; it only ever worked when the server was started
+      by hand from a shell that had already sourced setvars. Now the real
+      setvars environment is captured once (via the previously-unused
+      `Settings.oneapi_setvars`) and merged for SYCL children only
+      (`needs_oneapi_runtime`; the Vulkan subclass is a separate build and
+      sets it False). NOTE the intermediate trap: adding only the compiler
+      libs made the 503 vanish while llama.cpp fell back to CPU **silently** —
+      a load that looks successful and answers at a crawl. VERIFIED on the
+      full env: RSS 1.4 GB for a 14.5 GB model (weights in VRAM), zero "no
+      usable GPU" warnings, prefill 2 -> 16.4 tok/s.
+- [x] **llama-server's error reason surfaced** (2026-09-05):
+      `raise_for_status()` discarded the child's body, so an editor showed a
+      bare 400 and the one actionable sentence never reached anyone. Both
+      generation paths now raise `EngineError` carrying it. VERIFIED
+      end-to-end through SSE: "llama-server 400: request (36016 tokens)
+      exceeds the available context size (32768 tokens)".

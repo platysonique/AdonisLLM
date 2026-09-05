@@ -6,12 +6,15 @@ it. OpenAI clients that want JIT loading opt in with x_adonis_autoload.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import signal
 import time
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
@@ -24,6 +27,8 @@ from ..engines.base import (EngineCapabilityError, EngineError,
 from ..engines.router import (available_engines, get_engine, live_engines,
                               plan, select_engine)
 from ..brain import projects as prompt_projects
+from ..brain import prompt_tools
+from ..brain import host_tools
 from ..models import aliases, downloader, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
@@ -33,6 +38,7 @@ from .schemas import (
     BindingSet,
     ProjectCreate,
     RefSave,
+    ToolGrantSave,
     SystemSave,
     RerankRequest,
     TokenizeRequest,
@@ -91,6 +97,22 @@ class AliasPatch(BaseModel):
     model_id: str | None = None     # repoint to a different model
     hot_swap: bool = False          # if repointing and the old target is loaded,
                                     # load the new target on that same engine
+
+
+def _header_bool(raw: str | None) -> bool | None:
+    """Parse an X-Adonis-* boolean header. None = absent or unrecognised.
+
+    Deliberately forgiving: this value is typed by hand into an editor's
+    "custom headers" box, so 1/yes/on are accepted alongside true.
+    """
+    if raw is None:
+        return None
+    v = raw.strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    if v in ("0", "false", "no", "off"):
+        return False
+    return None
 
 
 def _persist_env(key: str, value: str) -> None:
@@ -215,6 +237,27 @@ def create_app() -> FastAPI:
     @app.get("/")
     async def root():
         return await server_info()
+
+    @app.post("/admin/shutdown")
+    async def shutdown_server():
+        """Stop the whole AdonisLLM server from the console.
+
+        SIGTERM to ourselves so uvicorn shuts down GRACEFULLY -- that fires the
+        shutdown event above, which unloads every engine child. Hard-killing
+        instead would orphan llama-server children that keep squatting their
+        ports and make the NEXT server's load look successful.
+        The response is sent first, then the signal, so the browser is told
+        what happened instead of just seeing the connection drop.
+        """
+        engines = list(_loaded_map())
+        pid = os.getpid()
+
+        async def _stop():
+            await asyncio.sleep(0.3)      # let the response reach the browser
+            os.kill(pid, signal.SIGTERM)
+
+        asyncio.get_running_loop().create_task(_stop())
+        return {"stopping": True, "pid": pid, "unloading": engines}
 
     # --- settings -------------------------------------------------------
     @app.post("/admin/settings")
@@ -341,6 +384,35 @@ def create_app() -> FastAPI:
         return {"removed": alias}
 
     # --- model lifecycle (explicit — never automatic) -------------------
+    async def _warmup(engine, model_id: str) -> dict | None:
+        """Run one tiny generation so the FIRST real message is not the one that
+        pays for the cold start.
+
+        Loading maps the weights; it does not build the KV cache, touch the
+        sampler, or compile whatever the backend compiles on first use. Without
+        this the user's opening message eats all of that and just sits there.
+        Doing it here moves the wait into the load, where a spinner is expected.
+
+        Never fatal: a model that will not warm can still serve, so a failure is
+        reported alongside the load rather than turned into a load error.
+        """
+        if not get_settings().warmup:
+            return None
+        from ..engines.base import ChatMessage, GenerationRequest, SamplingParams
+        t0 = time.monotonic()
+        try:
+            req = GenerationRequest(
+                model=model_id,
+                messages=[ChatMessage(role="user", content="hi")],
+                sampling=SamplingParams(max_tokens=1, temperature=0.0),
+            )
+            await asyncio.wait_for(engine.generate(req),
+                                   timeout=get_settings().warmup_timeout)
+            return {"ok": True, "seconds": round(time.monotonic() - t0, 2)}
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {e}"[:200],
+                    "seconds": round(time.monotonic() - t0, 2)}
+
     @app.post("/admin/models/load")
     async def load_model(body: LoadRequest):
         if body.engine not in _ENGINE_CHOICES:
@@ -425,7 +497,8 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=503,
                                     detail=f"{engine.name}: {e}") from e
             return {"loaded": m.id, "engine": engine.name, "path": m.path,
-                    "template_reason": getattr(engine, "template_reason", None)}
+                    "template_reason": getattr(engine, "template_reason", None),
+                    "warmup": await _warmup(engine, m.id)}
 
         # auto: the measurement-driven placement brain decides first (with a
         # citable reason); on runtime failure fall through the preference
@@ -447,7 +520,8 @@ def create_app() -> FastAPI:
                 return {"loaded": m.id, "engine": engine.name, "path": m.path,
                         "routing_reason": (reason if engine.name == chosen
                                            else "fallback after: " + "; ".join(errors)),
-                        "fallback_errors": errors or None}
+                        "fallback_errors": errors or None,
+                        "warmup": await _warmup(engine, m.id)}
             except EngineError as e:
                 errors.append(f"{name}: {e}")
         raise HTTPException(
@@ -608,12 +682,117 @@ def create_app() -> FastAPI:
                 )
         return engine
 
+    async def _resolve_server_tools(engine, req, project: str | None,
+                                    use_host_tools: bool = True) -> None:
+        """Answer the model's own prompt-navigation calls before it replies.
+
+        list_prompt_refs / read_prompt_ref read files on THIS box, so a client
+        cannot execute them -- the server must. Run short non-streaming turns
+        until the model stops asking for refs, then let the caller stream (or
+        return) the real answer with those refs already in context. Tools the
+        CLIENT supplied are ignored here and still round-trip as normal.
+        """
+        st = get_settings()
+        names = set()
+        if project and st.lazy_refs:
+            names |= set(prompt_tools.TOOL_NAMES)
+        if st.host_tools and use_host_tools:
+            # Dispatch only what the BOUND project granted. Without this the
+            # name set was global, so a model could have a call it was never
+            # given a schema for run anyway.
+            granted = prompt_projects.get_project_tools(project)
+            names |= {n for n in host_tools.TOOL_NAMES
+                      if prompt_projects.grants_tool(granted, n)}
+        if not names:
+            return
+        from ..engines.base import ChatMessage
+        rounds = max(0, int(get_settings().lazy_ref_max_rounds))
+        for _ in range(rounds):
+            res = await engine.generate(req)
+            calls = [c for c in (res.tool_calls or [])
+                     if (c.get("function") or {}).get("name") in names]
+            if not calls:
+                return
+            req.messages.append(ChatMessage(role="assistant", content=res.text or "",
+                                            tool_calls=res.tool_calls))
+            for c in calls:
+                fn = c.get("function") or {}
+                raw = fn.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw) if isinstance(raw, str) else (raw or {})
+                except Exception:
+                    args = {}
+                nm = fn.get("name")
+                if nm in host_tools.TOOL_NAMES:
+                    out = await host_tools.run(nm, args)
+                else:
+                    out = prompt_tools.run(project, nm, args)
+                req.messages.append(ChatMessage(
+                    role="tool", name=nm, tool_call_id=c.get("id", nm),
+                    content=json.dumps(out)))
+
+        # Rounds exhausted and it is STILL asking for tools. Handing back now
+        # produces an empty reply -- the model emits another tool call, there is
+        # nobody left to run it, and the user sees "(empty)". So take the tools
+        # away and require words: it has the results already, it just has to say
+        # what happened.
+        req.tools = None
+        req.messages.append(ChatMessage(
+            role="user",
+            content="Stop calling tools. Using only the tool results above, "
+                    "tell me plainly what you did and what the outcome was. "
+                    "If something failed, say so and why."))
+
     @app.post("/v1/chat/completions")
-    async def chat_completions(body: ChatCompletionRequest):
+    async def chat_completions(
+        body: ChatCompletionRequest,
+        x_adonis_tools: str | None = Header(default=None),
+        x_adonis_autoload: str | None = Header(default=None),
+        x_adonis_project: str | None = Header(default=None),
+    ):
+        # Editor extensions (Zoo Code, Cline, Continue) can set custom HEADERS
+        # on an OpenAI-compatible provider, but cannot add custom JSON body
+        # keys. Header-less, the x_adonis_* knobs are therefore unreachable
+        # from an editor: every coding turn gets the 50 host tools force-
+        # attached plus up to lazy_ref_max_rounds speculative generations, and
+        # an unloaded slot is a hard 409 with no way to opt in. Same knobs,
+        # second door. The BODY still wins -- a header is only the fallback.
+        _h_tools = _header_bool(x_adonis_tools)
+        if body.x_adonis_tools is None and _h_tools is not None:
+            body.x_adonis_tools = _h_tools
+        # autoload defaults to False, so "unset" and "explicitly false" are
+        # indistinguishable; a header can only ever turn it ON.
+        if not body.x_adonis_autoload and _header_bool(x_adonis_autoload):
+            body.x_adonis_autoload = True
+        if body.x_adonis_project is None and x_adonis_project:
+            body.x_adonis_project = x_adonis_project
         req = body.to_generation_request()
-        _apply_project(req, prompt_projects.resolve_project(
-            body.x_adonis_project, req.model))
+        _project = prompt_projects.resolve_project(body.x_adonis_project, req.model)
+        _apply_project(req, _project)
+        # A caller may opt this ONE turn out of the host tools. The tool set is
+        # untouched -- same 44, same capability, available on the very next
+        # message. This only spares a turn the cost of carrying schemas it does
+        # not need and the speculative rounds that come with them.
+        want_tools = True if body.x_adonis_tools is None else bool(body.x_adonis_tools)
+        if get_settings().host_tools and want_tools:
+            # Referenced and lazy loaded, the same way the prompt refs are: a
+            # normal turn carries the CORE set plus tools_search, not all 45
+            # schemas. Nothing is lost -- _resolve_server_tools dispatches by
+            # NAME against TOOL_NAMES, so any tool found through tools_search
+            # can be called immediately even though its schema never rode along.
+            # x_adonis_tools=true still asks for the whole set up front.
+            attach = (host_tools.TOOLS if body.x_adonis_tools is True
+                      else host_tools.CORE_TOOLS)
+            # Scope to the project this model is BOUND to. The binding is the
+            # single source of truth: the refs already honoured it, the tools
+            # did not. A model bound to "General Use" -- or bound to nothing
+            # at all, like an editor's coding model -- stops inheriting the
+            # sdnext toolkit it was never granted.
+            attach = prompt_projects.filter_tools(_project, attach)
+            if attach:
+                req.tools = list(req.tools or []) + attach
         engine = await _resolve_engine(req, body.x_adonis_autoload)
+        await _resolve_server_tools(engine, req, _project, use_host_tools=want_tools)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 
@@ -737,6 +916,47 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail=f"ref {ref!r} not found")
         return {"trashed": ref}   # data-preservation law: moved to .trash/
 
+    @app.get("/admin/projects/{name}/tools")
+    async def projects_tools_get(name: str):
+        """This project's host-tool grants, plus the catalogue to pick from.
+
+        The catalogue is grouped by namespace so the UI offers ~8 choices
+        instead of 50 checkboxes: granting "sdnext_*" is one decision a person
+        can actually hold in their head.
+        """
+        if prompt_projects.get_project(name) is None:
+            raise HTTPException(status_code=404, detail=f"project {name!r} not found")
+        granted = prompt_projects.get_project_tools(name) or set()
+        groups: dict[str, list[str]] = {}
+        for n in sorted(host_tools.TOOL_NAMES):
+            head, sep, _ = n.partition("_")
+            key = f"{head}_*" if sep and head in (
+                "sdnext", "studio", "fs", "note", "recipe", "lore") else n
+            groups.setdefault(key, []).append(n)
+        return {
+            "project": name,
+            "tools": sorted(granted),
+            "catalogue": [
+                {"pattern": k, "covers": v,
+                 "granted": prompt_projects.grants_tool(granted, v[0])}
+                for k, v in sorted(groups.items())
+            ],
+            "effective": sorted(
+                n for n in host_tools.TOOL_NAMES
+                if prompt_projects.grants_tool(granted, n)),
+        }
+
+    @app.post("/admin/projects/{name}/tools")
+    async def projects_tools_save(name: str, body: ToolGrantSave):
+        try:
+            saved = prompt_projects.save_project_tools(name, body.tools)
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        return {"saved": saved,
+                "effective": sorted(
+                    n for n in host_tools.TOOL_NAMES
+                    if prompt_projects.grants_tool(set(saved), n))}
+
     @app.post("/admin/projects/{name}/expand")
     async def projects_expand(name: str, body: ExpandPreview):
         e = prompt_projects.expand(name, body.text)
@@ -773,9 +993,21 @@ def create_app() -> FastAPI:
             sys_text = (proj or {}).get("system", "").strip()
             if sys_text:
                 from ..engines.base import ChatMessage
-                req.messages.insert(0, ChatMessage(
-                    role="system",
-                    content=prompt_projects.expand(project, sys_text).text))
+                if get_settings().lazy_refs:
+                    # Do NOT inline the ref bodies. Give the model a manifest and
+                    # two tools so it opens only what this turn needs. Eagerly
+                    # expanding 'sdnext' produced ~14k tokens of system prompt
+                    # before the user had said anything.
+                    content = prompt_tools.strip_links(sys_text)
+                    man = prompt_tools.manifest(project)
+                    if man:
+                        content = f"{content}\n\n{man}"
+                    extra = prompt_tools.tools_for(project)
+                    if extra:
+                        req.tools = list(req.tools or []) + extra
+                else:
+                    content = prompt_projects.expand(project, sys_text).text
+                req.messages.insert(0, ChatMessage(role="system", content=content))
 
     # --- rerank (Cohere/Jina convention) --------------------------------
     @app.post("/v1/rerank")

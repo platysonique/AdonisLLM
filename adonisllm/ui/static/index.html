@@ -105,7 +105,9 @@
 <body>
 <header>
   <div class="hrow"><h1>AdonisLLM</h1><span class="tag">server-first · Arc-native · every knob</span>
-    <button id="helpbtn" onclick="toggleHelp()">HELP</button></div>
+    <button id="helpbtn" onclick="toggleHelp()">HELP</button>
+    <button id="shutbtn" class="danger" onclick="shutdownServer()"
+      title="stop the AdonisLLM server (engines unload cleanly; restart from a terminal with: adonisllm)">⏻ Shut down</button></div>
   <div id="srv">loading server info…</div>
 </header>
 <main>
@@ -145,14 +147,34 @@
   <section>
     <h2>Engines</h2><div id="engines" class="eng">…</div>
     <h2>Project</h2>
-    <div class="row"><select id="proj" onchange="pickProject()">
+    <div class="tag" style="margin:-4px 0 6px;line-height:1.45">
+      A <b>project</b> = one system prompt + reusable <b>[[references]]</b>.
+      The <b>edit</b> row below picks which project you're editing (its system prompt
+      + pills). The <b>assign</b> rows bind a project to a loaded model so that model's
+      requests use it.</div>
+    <div class="row"><span class="tag">edit project:</span><select id="proj" onchange="pickProject()">
       <option value="">— no project —</option></select>
       <button class="ghost" onclick="newProject()">+ New</button>
       <button class="ghost" onclick="toggleRefPanel()">+ Ref</button>
+      <button class="ghost" onclick="toggleToolPanel()" title="which host tools this project's models may use">🔧 Tools</button>
       <button class="ghost" onclick="openNetwork()" title="visual map of the reference network">🕸</button></div>
-    <div class="row" style="margin-top:4px"><span class="tag">assign to model:</span>
+    <div id="toolpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
+      <div class="tag" style="line-height:1.45;margin-bottom:6px">
+        Host tools run on THIS box. A model gets a tool only if the project it is
+        bound to grants it — so a coding model never receives the image tools, and
+        a model bound to nothing receives none. Default for a new project: none.</div>
+      <div id="toollist">…</div>
+      <div class="row" style="margin-top:6px"><button onclick="saveProjTools()">Save grants</button>
+        <button class="ghost" onclick="toggleToolPanel()">close</button>
+        <span id="tooleff" class="tag"></span></div>
+    </div>
+    <div class="tag" style="margin:8px 0 2px;color:var(--fg);opacity:.8">— assign a project to a model —</div>
+    <div class="row"><span class="tag">model:</span>
+      <select id="bindmodel" onchange="pickBindModel()" style="flex:1">
+        <option value="">— choose a model —</option></select></div>
+    <div class="row" style="margin-top:4px"><span class="tag">uses project:</span>
       <select id="bindsel" onchange="setBinding()" style="flex:1">
-        <option value="">— none (no prompt network) —</option></select></div>
+        <option value="">— none (no project) —</option></select></div>
     <div id="refpills"></div>
     <div id="refpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
       <div id="reflist" style="margin-bottom:6px"></div>
@@ -162,9 +184,6 @@
         <button class="ghost" onclick="toggleRefPanel()">close</button></div>
     </div>
     <h2>System prompt</h2>
-    <div class="row"><select id="preset" onchange="applyPreset()">
-      <option value="">— preset —</option></select>
-      <button class="ghost" onclick="savePreset()">Save as…</button></div>
     <textarea id="sys" rows="4" placeholder="You are AdonisLLM… (use [[ref-name]] anywhere)" onblur="saveProjSystem()" onfocus="LAST_TA=this"></textarea>
     <h2>Sampling</h2>
     <div id="knobs"></div>
@@ -191,8 +210,15 @@ KNOBS.forEach(k=>knobRow($("knobs"),k)); KNOBS2.forEach(k=>knobRow($("knobs2"),k
 function knobVals(){const o={};[...KNOBS,...KNOBS2].forEach(([k])=>{
   const v=$("k_"+k).value.trim(); if(v!=="")o[k]=isNaN(+v)?v:+v});return o}
 
+function fmtDetail(e){
+  const d=e&&e.detail;
+  if(typeof d==="string")return d;
+  if(Array.isArray(d))return d.map(x=>(Array.isArray(x.loc)?x.loc.join(".")+": ":"")+(x.msg||JSON.stringify(x))).join("; ");
+  if(d)return typeof d==="object"?JSON.stringify(d):String(d);
+  return (e&&Object.keys(e).length)?JSON.stringify(e):"request failed";
+}
 async function j(url,opts){const r=await fetch(url,opts);
-  if(!r.ok){let d;try{d=(await r.json()).detail}catch(e){d=r.status}throw new Error(d)}
+  if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}throw new Error(fmtDetail(e)||("HTTP "+r.status))}
   return r.json()}
 const P=(url,body)=>j(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
 const esc=s=>s.split("'").join("\\'");   // no regex — house law
@@ -209,6 +235,28 @@ async function refreshServer(){try{const d=await j("/admin/server");
   ].join("");
   $("tokstate").textContent=d.hf_token_set?"token saved ✓ (downloads authenticated)":"no token — public repos only";
 }catch(e){$("srv").textContent="server unreachable: "+e.message}}
+
+/* ---------- shutdown ---------- */
+async function shutdownServer(){
+  let loaded=[];
+  try{const d=await j("/admin/server");
+      loaded=Object.entries(d.loaded||{}).map(([e,path])=>path.split("/").pop()+" @ "+e);}catch(_){}
+  const warn=loaded.length?"\n\nThis also unloads: "+loaded.join(", "):"";
+  if(!confirm("Shut down the AdonisLLM server?"+warn+
+     "\n\nThe console will stop responding. Restart from a terminal with:  adonisllm"))return;
+  if(typeof POLL!=="undefined")clearInterval(POLL);   // stop the 8s poll or the
+  let msg="AdonisLLM has shut down.";                 // dead page spams errors
+  try{const r=await P("/admin/shutdown",{});
+      if(r.unloading&&r.unloading.length)msg+=" Unloaded: "+r.unloading.join(", ")+".";}
+  catch(_){msg="Shutdown sent \u2014 the server stopped answering (expected).";}
+  document.body.innerHTML=
+    '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;'+
+    'height:100vh;gap:14px;text-align:center;padding:24px;font:15px/1.6 system-ui,sans-serif;color:#8b93a7">'+
+    '<div style="font-size:36px">\u23fb</div>'+
+    '<div style="color:#e6e9ef;font-size:18px">'+msg+'</div>'+
+    '<div>Restart it from a terminal with '+
+    '<code style="background:#1c2233;padding:2px 8px;border-radius:5px;color:#e6e9ef">adonisllm</code></div></div>';
+}
 
 /* ---------- engines ---------- */
 async function refreshEngines(){try{const d=await j("/admin/engines");
@@ -229,29 +277,46 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
       ${m.is_embedder?`<span class="pill" style="background:#2c2440;color:#c4a8e8">embedder</span>`:""}
       ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}”</span>`).join("")}
       <span class="pill ${m.loaded_on?'loaded':'unloaded'}">${m.loaded_on?('loaded @ '+m.loaded_on):'not loaded'}</span>
-      <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")}catch(e){}}
+      <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("");MODELS=d.models||[];renderBindModels();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
 
-let BINDINGS={};
+let BINDINGS={}, MODELS=[], BINDTARGET="";
 async function loadBindings(){
   BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
-  renderBindSel();
+  renderBindSel(); renderBindModels();
+}
+function renderBindModels(){
+  const sel=$("bindmodel"); if(!sel)return;
+  const cur=BINDTARGET;
+  const loaded=MODELS.filter(m=>m.loaded_on);       // a project binds to LOADED models only
+  if(!loaded.length){sel.innerHTML='<option value="">— no models loaded —</option>';sel.value="";return}
+  sel.innerHTML='<option value="">— choose a loaded model —</option>'+loaded.map(m=>{
+    const nick=(m.aliases&&m.aliases.length)?` “${m.aliases[0]}”`:"";
+    const bound=BINDINGS[m.id]?` → ${BINDINGS[m.id]}`:"";
+    return `<option value="${esc(m.id)}">${esc(m.id)}${nick} ● @ ${esc(m.loaded_on)}${bound}</option>`;
+  }).join("");
+  sel.value=cur;
+}
+function pickBindModel(){
+  BINDTARGET=$("bindmodel").value;
+  $("bindsel").value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
 }
 function renderBindSel(){
   const sel=$("bindsel"); if(!sel)return;
-  const opts=['<option value="">— none (no prompt network) —</option>']
+  const opts=['<option value="">— none (no project) —</option>']
     .concat([...document.querySelectorAll("#proj option")].slice(1)
       .map(o=>`<option value="${o.value}">${o.textContent}</option>`));
   sel.innerHTML=opts.join("");
-  sel.value=(MODEL&&BINDINGS[MODEL])||"";
+  sel.value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
 }
 async function setBinding(){
-  if(!MODEL){alert("Pick a model first — the binding attaches a project to a model.");return}
+  if(!BINDTARGET){alert("Choose a loaded model first — a project can only be assigned to a loaded model.");return}
   const project=$("bindsel").value||null;
-  await fetch("/admin/projects/bindings",{method:"POST",
+  const r=await fetch("/admin/projects/bindings",{method:"POST",
     headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({model_id:MODEL,project})});
+    body:JSON.stringify({model_id:BINDTARGET,project})});
+  if(!r.ok){const e=await r.json().catch(()=>({}));status("✗ "+(e.detail||("assign failed ("+r.status+")")));return}
   await loadBindings();
-  status(project?`project “${project}” assigned to ${MODEL}`:`no project for ${MODEL} (none law)`);
+  status(project?`project “${project}” assigned to ${BINDTARGET}`:`no project for ${BINDTARGET} (none law)`);
 }
 async function autoParams(id){
   try{
@@ -264,10 +329,10 @@ async function autoParams(id){
     }else status(d.source);
   }catch(e){}
 }
-async function pick(id){MODEL=id;refreshModels();
+async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).loaded_on?id:"";refreshModels();
   autoParams(id);
   if(BINDINGS[id]){$("proj").value=BINDINGS[id];await pickProject();}
-  renderBindSel();
+  renderBindModels();renderBindSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
@@ -348,10 +413,13 @@ async function pollJobs(){const d=await j("/admin/models/downloads");
 /* ---------- chat ---------- */
 function addMsg(role,text){const el=document.createElement("div");el.className="msg "+role;
   el.textContent=text;$("chatlog").appendChild(el);el.scrollIntoView();return el}
+let SENDING=false;
 async function send(){
-  if(!MODEL||$("send").disabled)return;
+  if(SENDING)return;
   const text=$("prompt").value.trim();if(!text)return;
-  $("prompt").value="";$("send").disabled=true;
+  if(!MODEL){const ld=(MODELS||[]).find(m=>m.loaded_on);if(ld)MODEL=ld.id;}
+  if(!MODEL){addMsg("assistant","⚠ No model is active — load one from the left panel, then chat.");return;}
+  SENDING=true;$("prompt").value="";$("send").disabled=true;
   MSGS.push({role:"user",content:text});addMsg("user",text);
   const out=addMsg("assistant","");let full="";const t0=performance.now();let n=0;
   const msgs=[];const sys=$("sys").value.trim();if(sys)msgs.push({role:"system",content:sys});
@@ -363,7 +431,7 @@ async function send(){
   try{
     const r=await fetch("/v1/chat/completions",{method:"POST",
       headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    if(!r.ok){const e=await r.json();throw new Error(e.detail||JSON.stringify(e))}
+    if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}throw new Error(fmtDetail(e))}
     const rd=r.body.getReader();const dec=new TextDecoder();let buf="";
     while(true){const{done,value}=await rd.read();if(done)break;
       buf+=dec.decode(value,{stream:true});
@@ -377,21 +445,28 @@ async function send(){
           $("status").innerHTML=`<span class="tok">${n} chunks · ${(n/((performance.now()-t0)/1000)).toFixed(1)}/s</span>`}}}
     MSGS.push({role:"assistant",content:full});
   }catch(e){out.textContent="⚠ "+e.message}
-  $("send").disabled=false}
+  SENDING=false;$("send").disabled=false}
 $("prompt").addEventListener("keydown",e=>{
-  // Enter sends, like everything else in the world; Shift/Ctrl+Enter = newline
+  // Enter sends; Shift+Enter or Ctrl+Enter inserts a newline (extra lines)
   if(e.key!=="Enter")return;
-  if(e.shiftKey||e.ctrlKey){
-    if(e.ctrlKey){e.preventDefault();insertAtCursor("\n")}
-    return;
-  }
+  if(e.shiftKey||e.ctrlKey){e.preventDefault();insertAtCursor("\n");return;}
   e.preventDefault();send();
 });
 
-let PRESETS={};
-async function loadPresets(){try{const d=await j("/admin/prompts");PRESETS=d.presets||{};
-  $("preset").innerHTML='<option value="">— preset —</option>'+
-    Object.keys(PRESETS).map(k=>`<option value="${k}">${k}</option>`).join("")}catch(e){}}
+/* ---- UI text scaling: Ctrl and +/- to zoom, Ctrl+0 to reset (persisted) ---- */
+let UISCALE=parseFloat(localStorage.getItem("adonis_ui_scale"))||1;
+function applyScale(){document.documentElement.style.zoom=UISCALE;
+  localStorage.setItem("adonis_ui_scale",String(UISCALE));}
+applyScale();
+window.addEventListener("keydown",e=>{
+  if(!e.ctrlKey||e.altKey||e.metaKey)return;
+  const set=v=>{UISCALE=Math.round(Math.min(2.5,Math.max(0.5,v))*10)/10;applyScale();
+    status("UI scale "+Math.round(UISCALE*100)+"%  (Ctrl+0 resets)");};
+  if(e.key==="="||e.key==="+"){e.preventDefault();set(UISCALE+0.1);}
+  else if(e.key==="-"||e.key==="_"){e.preventDefault();set(UISCALE-0.1);}
+  else if(e.key==="0"){e.preventDefault();set(1);}
+});
+
 /* ---- PROJECT PROMPT REFERENCE SYSTEM (operator design) ---- */
 let PROJ="", PROJ_REFS=[], LAST_TA=null;
 function status(msg){const el=$("status");if(el){el.textContent=msg;}}
@@ -407,6 +482,10 @@ async function pickProject(){
   if(!PROJ){PROJ_REFS=[];renderRefPills();return}
   const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
   $("sys").value=d.system||""; PROJ_REFS=Object.keys(d.refs); renderRefPills();
+  // Refs are per-project: if the manage panel is open, repaint it for THIS project.
+  // Without this the panel keeps the previous project's names, so the delete (X)
+  // buttons point at refs that do not exist here and every delete fails.
+  if($("refpanel") && $("refpanel").style.display==="block") await renderRefList();
 }
 async function newProject(){
   const name=prompt("Project name:"); if(!name)return;
@@ -426,6 +505,32 @@ function renderRefPills(){
        title="click to insert [[${esc(r)}]] at the cursor"
        onclick="insertRef('${esc(r)}')">[[${esc(r)}]]</span>`).join(" ");
 }
+async function toggleToolPanel(){
+  const el=$("toolpanel");
+  if(el.style.display==="none"){
+    if(!PROJ){alert("Pick a project first — tool grants live on a project.");return}
+    el.style.display="block"; await paintProjTools();
+  } else el.style.display="none";
+}
+async function paintProjTools(){
+  if(!PROJ) return;
+  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/tools")).json();
+  $("toollist").innerHTML=(d.catalogue||[]).map(c=>
+    `<label style="display:block;margin:2px 0"><input type="checkbox" class="tgrant" value="${esc(c.pattern)}"`
+    +`${c.granted?" checked":""}> <code>${esc(c.pattern)}</code> `
+    +`<span class="tag">${c.covers.length} tool${c.covers.length>1?"s":""}</span></label>`).join("");
+  $("tooleff").textContent=`${(d.effective||[]).length} tool(s) granted`;
+}
+async function saveProjTools(){
+  if(!PROJ) return;
+  const tools=[...document.querySelectorAll(".tgrant")].filter(c=>c.checked).map(c=>c.value);
+  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/tools",
+    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tools})});
+  const d=await r.json();
+  if(!r.ok){alert(d.detail||"save failed");return}
+  $("tooleff").textContent=`${(d.effective||[]).length} tool(s) granted`;
+  status(`tool grants saved for “${PROJ}” — ${(d.effective||[]).length} tool(s)`);
+}
 function toggleRefPanel(){
   if(!PROJ){alert("Pick or create a Project first — references live inside a project.");return}
   const el=$("refpanel");
@@ -436,13 +541,23 @@ async function renderRefList(){
   const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
   PROJ_REFS=Object.keys(d.refs); renderRefPills();
   $("reflist").innerHTML=PROJ_REFS.length
-    ? "existing (click = insert · ✎ = edit): "+PROJ_REFS.map(r=>
+    ? "existing (click = insert · ✎ = edit · ✕ = delete): "+PROJ_REFS.map(r=>
         `<span class="pill" style="cursor:pointer" onclick="insertRef('${esc(r)}')">${esc(r)}</span>`+
-        `<b style="cursor:pointer;color:var(--dim)" onclick="editRef('${esc(r)}')">✎</b>`).join(" ")
+        `<b style="cursor:pointer;color:var(--dim)" title="edit" onclick="editRef('${esc(r)}')">✎</b>`+
+        `<b style="cursor:pointer;color:var(--warn);margin-right:6px" title="delete" onclick="delRef('${esc(r)}')">✕</b>`).join(" ")
     : '<span class="tag">no references in this project yet — create the first below</span>';
   window._REFS_CACHE=d.refs;
 }
 function editRef(name){$("refname").value=name;$("refbody").value=(window._REFS_CACHE||{})[name]||""}
+async function delRef(name){
+  if(!PROJ)return;
+  if(!confirm(`Delete reference [[${name}]] from “${PROJ}”?  (moved to .trash — recoverable)`))return;
+  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs/"+encodeURIComponent(name),{method:"DELETE"});
+  if(!r.ok){const e=await r.json().catch(()=>({}));status("✗ "+(e.detail||"delete failed"));return}
+  if($("refname").value===name){$("refname").value="";$("refbody").value="";}
+  await renderRefList();
+  status(`reference [[${name}]] deleted (trashed, recoverable)`);
+}
 function insertAtCursor(txt){
   const ta=LAST_TA||$("prompt");
   const a=ta.selectionStart??ta.value.length, b=ta.selectionEnd??a;
@@ -463,7 +578,7 @@ async function saveRef(){
 }
 loadProjects().then(loadBindings);
 
-/* ---- NETWORK MAP: the prompt network as a living graph ---- */
+/* ---- PROJECT MAP: the project (system-prompt starter + refs) as a living graph ---- */
 const NET={nodes:{},pos:{},sel:null};
 function netEdges(content){          // [[name]] scanner — indexOf, no regex
   const out=[];let p=0;
@@ -582,18 +697,14 @@ function netInsert(){const name=$("netname").value.trim();
   if(name&&name!=="SYSTEM")insertRef(name);
   $("netstatus").textContent=`[[${name}]] inserted into the prompt`}
 
-function applyPreset(){const k=$("preset").value;if(k&&PRESETS[k])$("sys").value=PRESETS[k]}
-async function savePreset(){const t=$("sys").value.trim();if(!t)return;
-  const n=prompt("Save this system prompt as:");if(!n)return;
-  await P("/admin/prompts",{name:n,text:t});await loadPresets();$("preset").value=n}
-refreshServer();refreshEngines();refreshModels();pollJobs();loadPresets();
-setInterval(()=>{refreshServer();refreshEngines()},8000);
+refreshServer();refreshEngines();refreshModels();pollJobs();
+let POLL=setInterval(()=>{refreshServer();refreshEngines()},8000);
 </script>
 <div id="tip"></div>
 <div id="help"></div>
 <div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
   <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
-    <h1 style="font-size:16px">🕸 <span id="netproj"></span> — prompt network</h1>
+    <h1 style="font-size:16px">🕸 <span id="netproj"></span> — project map</h1>
     <span class="tag">drag nodes · click to edit · red = referenced but missing (click to create it)</span>
     <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
     <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
@@ -756,7 +867,11 @@ const HELP=[
  ["Bindings, the none law & auto-params",
   "A binding assigns a project to a model server-side; requests for that model inherit the network with no client change. Precedence: explicit x_adonis_project > binding > none, and the sentinel 'none' force-disables a binding per request. Suggested sampling comes from typed sources in tiers: the GGUF's own general.sampling.* keys, generation_config.json, TRAINER LINEAGE (the model's own general.name — a DeepSeek distill on a Qwen arch gets DeepSeek's card, not Qwen's), then vendor family defaults — provenance always cited.",
   "Pick a model, choose its project in 'assign to model' — or leave it at none: systems that arrive already designed are never forced into a network. When you pick a model, the knobs auto-set from the model's own declared settings and the status line tells you exactly where the numbers came from.",
-  "The 27B Fable-Fusion carries its author's settings INSIDE the file (T=1.0, top_k=20, top_p=0.95) — we read them instead of guessing. The 🕸 button shows your whole prompt network as a draggable map; red dashed = referenced but missing, click to create."],
+  "The 27B Fable-Fusion carries its author's settings INSIDE the file (T=1.0, top_k=20, top_p=0.95) — we read them instead of guessing. The 🕸 button shows the whole project (its starter system prompt + refs) as a draggable map; red dashed = referenced but missing, click to create."],
+ ["Tool grants: what a project's models may touch",
+  "Host tools run on THIS box, so they cannot be dispatched by a client. Which ones a request receives is decided by the PROJECT the model is bound to: projects/&lt;project&gt;/tools.json lists names and namespace patterns (a trailing * grants the namespace, matched by prefix — no regex, per the engine law). Precedence is unchanged (explicit x_adonis_project &gt; binding &gt; none), the grant is applied both when the schemas are attached and when a call is dispatched, and the default everywhere is NOTHING: no grant file, or no binding at all, means no host tools.",
+  "Your image tools stop following your coding model around. Before this, every model on the box was handed all 50 tools whatever it was bound to — so a coding assistant burned ~2,900 tokens of image-generation schemas on every message and would answer with a tool call instead of an answer. Now a project grants what it needs, and a model bound to nothing gets a clean prompt.",
+  "🔧 Tools on the project row → tick sdnext_* and studio_* for your image project, leave a coding project empty. Editors (Zoo Code, Cline, Continue) can also opt a single turn out with the header X-Adonis-Tools: false, or opt into loading with X-Adonis-Autoload: true."],
  ["Nicknames: models as roles",
   "An alias registry maps stable purpose-names to model ids, resolved server-side on every request; aliases surface as first-class /v1/models cards, rename is live, and hot_swap re-targets the serving engine to the new occupant mid-session.",
   "Give a model a job title — 'coder', 'summarizer', 'main-brain'. Your apps ask for the job title forever; you quietly decide (and change) which model holds the job. No app ever needs an update.",

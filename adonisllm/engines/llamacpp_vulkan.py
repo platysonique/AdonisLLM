@@ -13,6 +13,7 @@ from .llamacpp_sycl import LlamaCppSyclEngine
 
 class LlamaCppVulkanEngine(LlamaCppSyclEngine):
     name = "llamacpp_vulkan"
+    needs_oneapi_runtime = False    # separate build; no Intel compiler runtime
     default_bin = ROOT / "vendor" / "llama.cpp" / "build-vulkan" / "bin" / "llama-server"
     child_port = 11511          # distinct child so SYCL + Vulkan can coexist
 

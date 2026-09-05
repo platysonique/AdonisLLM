@@ -9,8 +9,10 @@ full sampling surface through llama.cpp's rich `/completion` + OpenAI shims.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
+import subprocess
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -71,8 +73,65 @@ def port_owner(port: int) -> int | None:
     return None
 
 
+def _child_error(status: int, body: str) -> str:
+    """llama-server's error body, reduced to one actionable sentence.
+
+    The child says exactly what is wrong -- most often "request (N tokens)
+    exceeds the available context size (M tokens)". raise_for_status() threw
+    that away, so an editor showed a bare 400 and the one sentence that names
+    the fix never reached the person who could act on it.
+    """
+    try:
+        err = (json.loads(body) or {}).get("error") or {}
+        msg = err.get("message") or ""
+    except (ValueError, AttributeError):
+        msg = ""
+    return f"llama-server {status}: {msg or body[:400].strip()}"
+
+
+_ONEAPI_ENV: dict[str, str] | None = None
+
+
+def _oneapi_env(setvars: str) -> dict[str, str]:
+    """The environment `setvars.sh` produces, captured once per process.
+
+    Under systemd nothing has sourced setvars, so a SYCL child inherited none
+    of it: it first died at exec ("libsvml.so: cannot open shared object
+    file"), and with only the compiler libs added it started but could not
+    reach the GPU. Sourcing costs about a second, so the result is cached.
+
+    Never fatal: if setvars is missing or fails, return {} and let the caller
+    run with the inherited environment -- the child will say so in its log
+    rather than this raising during a load.
+    """
+    global _ONEAPI_ENV
+    if _ONEAPI_ENV is not None:
+        return _ONEAPI_ENV
+    _ONEAPI_ENV = {}
+    try:
+        if Path(setvars).is_file():
+            out = subprocess.run(
+                ["bash", "-c", f'source "{setvars}" --force >/dev/null 2>&1; env -0'],
+                capture_output=True, timeout=60,
+            )
+            if out.returncode == 0:
+                for item in out.stdout.split(b"\0"):
+                    if not item:
+                        continue
+                    k, sep, v = item.decode("utf-8", "replace").partition("=")
+                    if sep and k:
+                        _ONEAPI_ENV[k] = v
+    except (OSError, subprocess.SubprocessError):
+        _ONEAPI_ENV = {}
+    return _ONEAPI_ENV
+
+
 class LlamaCppSyclEngine(Engine):
     name = "llamacpp_sycl"
+    # This build links Intel's compiler runtime (libsvml/libimf/libirng/
+    # libintlc) and oneDNN. The Vulkan subclass is a separate build with no
+    # oneAPI link deps and sets this False.
+    needs_oneapi_runtime = True
     default_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
     child_port = _INTERNAL_PORT
 
@@ -130,6 +189,15 @@ class LlamaCppSyclEngine(Engine):
     def _arc_env(self) -> dict[str, str]:
         s = get_settings()
         env = os.environ.copy()
+        # The oneAPI environment comes FIRST so our explicit knobs below still
+        # win. ggml_sycl_init needs far more than the compiler libs on
+        # LD_LIBRARY_PATH -- the Unified Runtime adapters and the Level-Zero
+        # loader are wired by setvars -- and without them SYCL reports
+        # "failed to initialize" and llama.cpp quietly serves from the CPU.
+        # That is the dangerous shape: the load SUCCEEDS, the model answers,
+        # and only the token rate says the Arc was never used.
+        if self.needs_oneapi_runtime:
+            env.update(_oneapi_env(s.oneapi_setvars))
         if s.enable_sysman:
             env["ZES_ENABLE_SYSMAN"] = "1"
         env["ONEAPI_DEVICE_SELECTOR"] = s.oneapi_device_selector
@@ -410,7 +478,8 @@ class LlamaCppSyclEngine(Engine):
             r = await client.post(
                 f"{self._base}{self._endpoint(req)}", json=self._payload(req, False)
             )
-            r.raise_for_status()
+            if r.status_code >= 400:
+                raise EngineError(_child_error(r.status_code, r.text))
             data = r.json()
         choice = data["choices"][0]
         # Legacy completions return choices[].text; chat returns choices[].message.
@@ -441,7 +510,9 @@ class LlamaCppSyclEngine(Engine):
                 "POST", f"{self._base}{self._endpoint(req)}",
                 json=self._payload(req, True),
             ) as r:
-                r.raise_for_status()
+                if r.status_code >= 400:
+                    body = (await r.aread()).decode("utf-8", "replace")
+                    raise EngineError(_child_error(r.status_code, body))
                 async for line in r.aiter_lines():
                     if not line or not line.startswith("data:"):
                         continue

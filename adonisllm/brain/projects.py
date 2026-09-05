@@ -19,6 +19,7 @@ Laws honored here:
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -202,3 +203,85 @@ def resolve_project(explicit: str | None, model_id: str) -> str | None:
             return None
         return explicit
     return get_bindings().get(model_id)
+
+
+# --- per-project host tool grants -------------------------------------------
+# A project's TOOLS are declared as data, for the same reason its refs are
+# files: capability should be readable and editable without touching engine
+# code. Grammar of projects/<project>/tools.json:
+#     {"tools": ["sdnext_*", "studio_*", "current_model"]}
+# A bare name grants that one tool; a trailing * grants the namespace.
+#
+# The default is NOTHING. No file, or no binding at all, grants no host tools.
+# That is the point: before this, every model on the box was handed the sdnext
+# toolkit whatever it was bound to, so a coding model in an editor answered
+# with <tool_call> for sdnext_list_checkpoints. A model gets its tools on
+# purpose now, never by inheriting another project's.
+
+
+def _tools_path(project: str) -> Path:
+    return _root() / _safe(project) / "tools.json"
+
+
+def get_project_tools(project: str | None) -> set[str] | None:
+    """Tool-name patterns this project grants, or None when it grants none."""
+    if not project:
+        return None
+    p = _tools_path(project)
+    if not p.exists():
+        return None
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # A malformed grant file must not silently widen access. Grant
+        # nothing and leave the broken file visible, the way an unknown
+        # [[ref]] stays verbatim rather than vanishing.
+        return None
+    pats = raw.get("tools") if isinstance(raw, dict) else raw
+    if not isinstance(pats, list):
+        return None
+    return {str(x).strip() for x in pats if str(x).strip()} or None
+
+
+def grants_tool(patterns: set[str] | None, name: str) -> bool:
+    """Does this grant list cover `name`?  Trailing * = namespace prefix.
+
+    No regex (engine law): a literal compare, or str.startswith on the part
+    before the star.
+    """
+    if not patterns or not name:
+        return False
+    for pat in patterns:
+        if pat == "*":
+            return True
+        if pat.endswith("*"):
+            if name.startswith(pat[:-1]):
+                return True
+        elif pat == name:
+            return True
+    return False
+
+
+def save_project_tools(project: str, patterns: list[str]) -> list[str]:
+    """Write this project's grant list. Empty list = grants nothing.
+
+    Kept as its own file rather than folded into bindings.json: WHICH project
+    a model gets is one decision, WHAT a project may touch is another, and the
+    second must not be edited by accident while making the first.
+    """
+    d = _root() / _safe(project)
+    if not d.is_dir():
+        raise FileNotFoundError(f"project {project!r} not found")
+    clean = sorted({str(x).strip() for x in patterns if str(x).strip()})
+    _tools_path(project).write_text(
+        json.dumps({"tools": clean}, indent=2) + "\n", encoding="utf-8")
+    return clean
+
+
+def filter_tools(project: str | None, tools: list[dict]) -> list[dict]:
+    """Keep only the tool schemas `project` grants. Ungranted -> empty list."""
+    pats = get_project_tools(project)
+    if not pats:
+        return []
+    return [t for t in tools
+            if grants_tool(pats, ((t.get("function") or {}).get("name") or ""))]
