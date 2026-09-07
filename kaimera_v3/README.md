@@ -69,14 +69,13 @@ alloc walk still broke the run at a different point (suballocation_block_size,
 or the buffer-type max is consulted elsewhere / a per-tensor cap intervenes).
 The safety worked exactly as designed: refused, no misplacement, child exited.
 
-NEXT (to make gate 1 pass): make the two allocation walks provably identical —
-options: (a) force BOTH backends to one buffer-per-tensor (max_size = per-tensor
-size) so there is no pooling to disagree on; (b) drive the Vulkan split from the
-exporter's actual per-buffer `sizes[]` (I send them — consume them as the split
-plan instead of re-deriving); (c) trace WHY Vulkan split at 922 MB despite the
-4 GiB max_size override (suballocation_block_size vs max_buffer_size). (b) is the
-most robust: the exporter already dictates the sizes; the importer should obey
-them, not recompute.
+FIX ATTEMPT (0e2e82c2f, 2026-09-07): the split disagreed because SYCL pooled to
+~4 GiB (L0 max) but Vulkan's max_buffer_size is ~880 MiB — a 4 GiB shared buffer is
+un-importable. Both get_max_size now return a hardcoded 512 MiB cap while sharing, so
+buffers are Vulkan-allocatable and split identically. Compiled (build-v3-*), UNVERIFIED
+— run gate 1 when the card is free. If buffer 0 sizes now MATCH and it loads, gates 2-6
+follow. If the handshake itself is the problem (importer never received sizes), the
+Vulkan log will say so (kaimera v3: weight handshake failed / no messages).
 
 ## The gates — these decide when v3 is done
 1. **Loads:** Vulkan log shows `kaimera v3: imported weight buffer k/n` for every weight

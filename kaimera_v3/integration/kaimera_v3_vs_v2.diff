@@ -1,8 +1,8 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index d13b5f369..54dff3e8b 100644
+index d13b5f369..898986423 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
-@@ -92,6 +92,14 @@
+@@ -92,6 +92,20 @@
  static bool g_sycl_loaded = false;
  int g_ggml_sycl_debug = 0;
  int g_ggml_sycl_enable_optimize = 1;
@@ -13,11 +13,17 @@ index d13b5f369..54dff3e8b 100644
 +// rewrites Q4_K/Q4_0/... blocks in place at first matmul, which the Vulkan
 +// reader cannot decode. So when exporting, reorder is disabled at the source.
 +static bool kaimera_weight_export_on() { return getenv("KAIMERA_WEIGHT_EXPORT") != nullptr; }
++// KAIMERA v3 shared weight-buffer cap: both backends pool weights into buffers
++// no larger than this, so their allocation walks split at identical points AND
++// every shared buffer is small enough for Vulkan to create (Arc Vulkan
++// max_buffer_size ~880 MiB; SYCL L0 max ~4 GiB — a 4 GiB shared buffer is
++// un-importable). 512 MiB has margin; no 9B weight tensor exceeds it.
++#define KAIMERA_WEIGHT_BUF_CAP (512ull << 20)
 +// ===== end KAIMERA v3 gate =====
  int g_ggml_sycl_enable_graph = 0;
  int g_ggml_sycl_enable_dnn = 1;
  int g_ggml_sycl_fa_onednn = 1;
-@@ -166,7 +174,8 @@ static ggml_sycl_device_info ggml_sycl_init() {
+@@ -166,7 +180,8 @@ static ggml_sycl_device_info ggml_sycl_init() {
          info.devices[i].cc =
              100 * prop.get_major_version() + 10 * prop.get_minor_version();
          info.devices[i].nsm = prop.get_max_compute_units() / 16; //16: Number of Xe Cores
@@ -27,7 +33,7 @@ index d13b5f369..54dff3e8b 100644
          info.devices[i].smpbo = prop.get_local_mem_size();
          info.devices[i].warp_size = WARP_SIZE;
          info.devices[i].usm_system_support = device.has(sycl::aspect::usm_system_allocations);
-@@ -579,7 +588,31 @@ static int kaimera_export_fd(sycl::queue & q, void * ptr) {
+@@ -579,7 +594,31 @@ static int kaimera_export_fd(sycl::queue & q, void * ptr) {
      return efd.fd;
  }
  
@@ -60,7 +66,7 @@ index d13b5f369..54dff3e8b 100644
  // ===== end KAIMERA v2 helpers =====
  
  struct ggml_backend_sycl_buffer_context {
-@@ -599,6 +632,7 @@ struct ggml_backend_sycl_buffer_context {
+@@ -599,6 +638,7 @@ struct ggml_backend_sycl_buffer_context {
          }
  
      ~ggml_backend_sycl_buffer_context() {
@@ -68,7 +74,7 @@ index d13b5f369..54dff3e8b 100644
          if (dev_ptr != nullptr) {
              ggml_sycl_set_device(device);
              if (is_usm_system)
-@@ -1002,6 +1036,7 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
+@@ -1002,6 +1042,7 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
              GGML_LOG_ERROR("%s: kaimera exportable alloc failed (%zu B)\n", __func__, size);
              return nullptr;
          }
@@ -76,7 +82,7 @@ index d13b5f369..54dff3e8b 100644
      } else {
          SYCL_CHECK(CHECK_TRY_ERROR(dev_ptr = (void *)ggml_sycl_malloc_device(size, *stream)));
          if (!dev_ptr) {
-@@ -1019,6 +1054,9 @@ catch (sycl::exception const &exc) {
+@@ -1019,11 +1060,15 @@ catch (sycl::exception const &exc) {
  }
  
  static size_t ggml_backend_sycl_buffer_type_get_alignment(ggml_backend_buffer_type_t buft) {
@@ -86,7 +92,13 @@ index d13b5f369..54dff3e8b 100644
      return SYCL_BUFFER_ALIGNMENT;
      GGML_UNUSED(buft);
  }
-@@ -6975,10 +7013,47 @@ extern "C" bool ggml_backend_sycl_kaimera_export(const kaimera_kv_range * ranges
+ 
+ static size_t ggml_backend_sycl_buffer_type_get_max_size(ggml_backend_buffer_type_t buft) {
++    if (kaimera_weight_export_on()) return KAIMERA_WEIGHT_BUF_CAP;   // KAIMERA v3: shared cap
+     return dpct::get_current_device().get_max_mem_alloc_size();
+ 
+     GGML_UNUSED(buft);
+@@ -6975,10 +7020,47 @@ extern "C" bool ggml_backend_sycl_kaimera_export(const kaimera_kv_range * ranges
  }
  // ===== end KAIMERA v2 export proc =====
  
@@ -115,7 +127,7 @@ index d13b5f369..54dff3e8b 100644
 +        fds.push_back(fd); sizes.push_back((uint64_t) a.size);
 +    }
 +    const uint64_t align    = 4096;
-+    const uint64_t max_size = (uint64_t) dpct::get_current_device().get_max_mem_alloc_size();
++    const uint64_t max_size = KAIMERA_WEIGHT_BUF_CAP;   // KAIMERA v3: shared cap, not the L0 max
 +    kaimera_weights_serve_forever(sock, fds, align, max_size, sizes);
 +    GGML_LOG_INFO("kaimera v3: exported %zu weight buffer(s), %.2f GiB, align %llu, max %llu\n",
 +                  fds.size(), (double) [&]{ uint64_t t=0; for (auto s_: sizes) t+=s_; return t; }() / (1024.0*1024*1024),
@@ -197,7 +209,7 @@ index d9f193513..b1132562b 100644
 +}
 +// ===== end KAIMERA v3 weights channel =====
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index 356e1d991..f9b2cc12a 100644
+index 356e1d991..e1557c5ce 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -2579,6 +2579,7 @@ struct ggml_backend_vk_buffer_context {
@@ -208,7 +220,7 @@ index 356e1d991..f9b2cc12a 100644
  
      ggml_backend_vk_buffer_context(vk_device_ref device, vk_buffer&& dev_buffer, std::string& name) :
          device(device),
-@@ -3650,6 +3651,108 @@ static vk_buffer ggml_vk_create_buffer_check(vk_device& device, size_t size, vk:
+@@ -3650,6 +3651,111 @@ static vk_buffer ggml_vk_create_buffer_check(vk_device& device, size_t size, vk:
      }
  }
  
@@ -226,6 +238,9 @@ index 356e1d991..f9b2cc12a 100644
 +};
 +static kaimera_import_state & kaimera_imp() { static kaimera_import_state st; return st; }
 +static bool kaimera_import_on() { return getenv("KAIMERA_WEIGHT_IMPORT") != nullptr; }
++// Must equal the exporter cap (ggml-sycl KAIMERA_WEIGHT_BUF_CAP): hardcoded on
++// BOTH sides so the split does not depend on the handshake payload.
++#define KAIMERA_WEIGHT_BUF_CAP (512ull << 20)
 +// Connect (once) and receive. Blocks until the exporter serves — it starts
 +// serving when its last weight lands, and the engine awaits that before it
 +// even spawns this child, so in practice this returns at once.
@@ -317,7 +332,7 @@ index 356e1d991..f9b2cc12a 100644
  static vk_buffer ggml_vk_create_buffer_device(vk_device& device, size_t size) {
      vk_buffer buf;
      try {
-@@ -16415,6 +16518,7 @@ static enum ggml_status ggml_backend_vk_buffer_init_tensor(ggml_backend_buffer_t
+@@ -16415,6 +16521,7 @@ static enum ggml_status ggml_backend_vk_buffer_init_tensor(ggml_backend_buffer_t
  static void ggml_backend_vk_buffer_memset_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, uint8_t value, size_t offset, size_t size) {
      VK_LOG_DEBUG("ggml_backend_vk_buffer_memset_tensor(" << buffer << ", " << tensor << ", " << value << ", " << offset << ", " << size << ")");
      ggml_backend_vk_buffer_context * buf_ctx = (ggml_backend_vk_buffer_context *)buffer->context;
@@ -325,7 +340,7 @@ index 356e1d991..f9b2cc12a 100644
      vk_buffer buf = buf_ctx->dev_buffer;
  
      if (size == 0) {
-@@ -16428,6 +16532,7 @@ static void ggml_backend_vk_buffer_memset_tensor(ggml_backend_buffer_t buffer, g
+@@ -16428,6 +16535,7 @@ static void ggml_backend_vk_buffer_memset_tensor(ggml_backend_buffer_t buffer, g
  static void ggml_backend_vk_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
      VK_LOG_DEBUG("ggml_backend_vk_buffer_set_tensor(" << buffer << ", " << tensor << ", " << data << ", " << offset << ", " << size << ")");
      ggml_backend_vk_buffer_context * buf_ctx = (ggml_backend_vk_buffer_context *)buffer->context;
@@ -333,7 +348,7 @@ index 356e1d991..f9b2cc12a 100644
      vk_buffer buf = buf_ctx->dev_buffer;
  
      if (size == 0) {
-@@ -16440,6 +16545,7 @@ static void ggml_backend_vk_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml
+@@ -16440,6 +16548,7 @@ static void ggml_backend_vk_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml
  static void ggml_backend_vk_buffer_set_tensor_2d(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset,
                                                   size_t size, size_t n_copies, size_t stride_tensor, size_t stride_data) {
      VK_LOG_DEBUG("ggml_backend_vk_buffer_set_tensor_2d(" << buffer << ", " << tensor << ", " << data << ", " << offset << ", " << size << ", " <<
@@ -341,7 +356,7 @@ index 356e1d991..f9b2cc12a 100644
                   n_copies << ", " << stride_tensor << ", " << stride_data << ")");
      ggml_backend_vk_buffer_context * buf_ctx = (ggml_backend_vk_buffer_context *)buffer->context;
      vk_buffer buf = buf_ctx->dev_buffer;
-@@ -16483,6 +16589,7 @@ static bool ggml_backend_vk_buffer_cpy_tensor(ggml_backend_buffer_t buffer, cons
+@@ -16483,6 +16592,7 @@ static bool ggml_backend_vk_buffer_cpy_tensor(ggml_backend_buffer_t buffer, cons
      if (ggml_nbytes(src) == 0) {
          return true;
      }
@@ -349,7 +364,7 @@ index 356e1d991..f9b2cc12a 100644
  
      if (ggml_backend_buffer_is_vk(src->buffer)) {
          ggml_backend_vk_buffer_context * src_buf_ctx = (ggml_backend_vk_buffer_context *)src->buffer->context;
-@@ -16502,6 +16609,7 @@ static bool ggml_backend_vk_buffer_cpy_tensor(ggml_backend_buffer_t buffer, cons
+@@ -16502,6 +16612,7 @@ static bool ggml_backend_vk_buffer_cpy_tensor(ggml_backend_buffer_t buffer, cons
  
  static void ggml_backend_vk_buffer_clear(ggml_backend_buffer_t buffer, uint8_t value) {
      ggml_backend_vk_buffer_context * ctx = (ggml_backend_vk_buffer_context *)buffer->context;
@@ -357,7 +372,7 @@ index 356e1d991..f9b2cc12a 100644
  
      ggml_vk_buffer_memset(ctx->dev_buffer, 0, value, buffer->size);
  }
-@@ -16532,28 +16640,53 @@ static ggml_backend_buffer_t ggml_backend_vk_buffer_type_alloc_buffer(ggml_backe
+@@ -16532,28 +16643,53 @@ static ggml_backend_buffer_t ggml_backend_vk_buffer_type_alloc_buffer(ggml_backe
      ggml_backend_vk_buffer_type_context * ctx = (ggml_backend_vk_buffer_type_context *) buft->context;
  
      vk_buffer dev_buffer = nullptr;
@@ -403,7 +418,7 @@ index 356e1d991..f9b2cc12a 100644
  
  static size_t ggml_backend_vk_buffer_type_get_max_size(ggml_backend_buffer_type_t buft) {
      ggml_backend_vk_buffer_type_context * ctx = (ggml_backend_vk_buffer_type_context *) buft->context;
-+    if (kaimera_weights_pending()) return (size_t) kaimera_imp().max_size;   // KAIMERA v3: same split points
++    if (kaimera_weights_pending()) return (size_t) KAIMERA_WEIGHT_BUF_CAP;   // KAIMERA v3: shared cap = identical splits
      return ctx->device->suballocation_block_size;
  }
  
@@ -412,7 +427,7 @@ index 356e1d991..f9b2cc12a 100644
      return ggml_nbytes(tensor);
  
      UNUSED(buft);
-@@ -16667,6 +16800,8 @@ static ggml_backend_buffer_type_t ggml_backend_vk_get_default_buffer_type(ggml_b
+@@ -16667,6 +16803,8 @@ static ggml_backend_buffer_type_t ggml_backend_vk_get_default_buffer_type(ggml_b
  static void ggml_backend_vk_set_tensor_2d_async(ggml_backend_t backend, ggml_tensor * tensor, const void * data, size_t offset,
                                                  size_t size, size_t n_copies, size_t stride_tensor, size_t stride_data) {
      VK_LOG_DEBUG("ggml_backend_vk_set_tensor_2d_async(" << size << ", " << n_copies << ")");
@@ -421,7 +436,7 @@ index 356e1d991..f9b2cc12a 100644
      ggml_backend_vk_context * ctx = (ggml_backend_vk_context *)backend->context;
      GGML_ASSERT((tensor->buffer->buft == ggml_backend_vk_get_default_buffer_type(backend) || tensor->buffer->buft == ggml_backend_vk_host_buffer_type()) && "unsupported buffer type");
  
-@@ -19483,11 +19618,21 @@ extern "C" bool ggml_backend_vk_kaimera_import(const kaimera_kv_range * ranges,
+@@ -19483,11 +19621,21 @@ extern "C" bool ggml_backend_vk_kaimera_import(const kaimera_kv_range * ranges,
      return true;
  }
  
