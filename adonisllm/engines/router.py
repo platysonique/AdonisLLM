@@ -57,6 +57,9 @@ def available_engines() -> list[dict]:
                              else round(__import__("time").monotonic() - eng.last_used)),
             "vram_used_mb": eng.vram_used_mb(),
             "gpu_active": getattr(eng, "gpu_active", None),
+            # only meaningful while a model is actually up
+            "loaded_ctx": (getattr(eng, "loaded_ctx", None)
+                           if eng.loaded_model else None),
             "last_error": eng.last_error,
             "last_decision": getattr(eng, "last_decision", None),
         })

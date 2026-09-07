@@ -265,7 +265,9 @@ async function shutdownServer(){
 }
 
 /* ---------- engines ---------- */
+let ENGINES=[];
 async function refreshEngines(){try{const d=await j("/admin/engines");
+  ENGINES=d.engines||[];
   $("engines").innerHTML=d.engines.map(e=>{
     let s=`<div style="margin:3px 0">${e.name}: <b class="${e.available?'on':'off'}">${e.available?"ready":"not built"}</b>`;
     if(e.loading)s+=` · <span style="color:var(--warn)">loading…</span> <button class="ghost" onclick="cancelLoad('${esc(e.name)}')">Cancel</button>`;
@@ -278,10 +280,12 @@ async function refreshEngines(){try{const d=await j("/admin/engines");
         : (e.gpu_active===false
             ? `<span class="tag" style="color:var(--bad)" title="llama.cpp could not reach the GPU and is serving from the CPU — expect a crawl">⚠ CPU FALLBACK</span>`
             : `<span class="tag" title="not determined">device ?</span>`);
-      s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span> ${gpu}${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
+      const rc = e.loaded_ctx
+        ? ` <span class="tag" style="color:var(--ok)" title="context the running child was started with">ctx ${e.loaded_ctx.toLocaleString()}</span>` : "";
+      s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span> ${gpu}${rc}${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
     }
     if(e.last_error)s+=`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`;
-    return s+"</div>"}).join("")}catch(e){}}
+    return s+"</div>"}).join("");paintRunningCtx()}catch(e){}}
 // ---- context sizer -------------------------------------------------------
 // The numbers are MEASURED, not derived: the textbook KV formula overestimates
 // this fleet ~3.7x (it would refuse a 262k context that actually fits in
@@ -292,7 +296,18 @@ function sizerNum(){const n=$("ctxnum");let v=Math.max(1024,parseInt(n.value||"0
 function sizerMove(){const v=parseInt($("ctxrange").value,10);$("ctxnum").value=v;sizerPaint(v)}
 let _sizerT=null;
 function sizerPaint(v){clearTimeout(_sizerT);_sizerT=setTimeout(()=>sizerFetch(v),120)}
+function paintRunningCtx(){
+  // The slider shows a PROPOSAL. Without this line the default 32768 reads
+  // like the live value and is not — the operator called that out.
+  const el=$("sizernow"); if(!el) return;
+  const e=(ENGINES||[]).find(x=>x.loaded_model&&x.loaded_ctx);
+  if(!e){el.innerHTML=`<span style="opacity:.7">nothing loaded — the slider below is a proposal</span>`;return}
+  const cur=$("ctxnum")?parseInt($("ctxnum").value,10):null;
+  el.innerHTML=`running now: <b style="color:var(--ok)">${e.loaded_ctx.toLocaleString()}</b> tokens on ${esc(e.name)}`
+    +(cur&&cur!==e.loaded_ctx?` · <span style="color:var(--warn)">slider proposes ${cur.toLocaleString()} — reload to apply</span>`:"");
+}
 async function sizerFetch(ctx){
+  paintRunningCtx();
   if(!MODEL){$("sizertext").textContent="pick a model…";return}
   try{
     const d=await j(`/admin/models/vram?model_id=${encodeURIComponent(MODEL)}&ctx=${ctx}`);
@@ -392,12 +407,6 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
   renderBindModels();renderBindSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
-    if(m.context_length){
-      SIZER_MAX=m.context_length;
-      const r=$("ctxrange"); if(r){r.max=SIZER_MAX;
-        const cur=Math.min(parseInt($("ctxnum").value,10)||32768,SIZER_MAX);
-        r.value=cur; $("ctxnum").value=cur; sizerFetch(cur);}
-    }
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
     $("send").disabled=!m.loaded_on;
     $("modelcard").style.display="block";
@@ -412,7 +421,7 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
       <tr><td>chat template</td><td>${m.has_chat_template?"embedded in GGUF":"<b style='color:var(--warn)'>missing — auto-selected from library on load</b>"}</td></tr>
       <tr><td>router says</td><td><b>${m.recommended_engine||"?"}</b> — ${m.recommended_reason||""}</td></tr>
       <tr><td>path</td><td>${m.path}</td></tr>
-      <tr><td>state</td><td>${m.loaded_on?("<span class='tok'>loaded on "+m.loaded_on+"</span>"):"not loaded"}</td></tr></table>
+      <tr><td>state</td><td>${m.loaded_on?("<span class='tok'>loaded on "+m.loaded_on+"</span>"+(()=>{const e=(ENGINES||[]).find(x=>x.name===m.loaded_on);return e&&e.loaded_ctx?" <span class='tag'>context "+e.loaded_ctx.toLocaleString()+"</span>":""})()):"not loaded"}</td></tr></table>
     <div class="row" style="margin-top:8px">
       <select id="engsel"><option value="auto">engine: auto</option>
         <option value="llamacpp_sycl">llamacpp_sycl</option>
@@ -430,6 +439,7 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
       <div id="sizerbar" style="height:12px;border-radius:6px;background:var(--edge);overflow:hidden;margin:6px 0">
         <div id="sizerfill" style="height:100%;width:0%;background:var(--ok);transition:width .15s"></div>
       </div>
+      <div id="sizernow" class="tag" style="margin-bottom:2px"></div>
       <div id="sizertext" class="tag">pick a model…</div>
     </div>
       <button onclick="loadModel()">${m.loaded_on?"Reload":"Load"}</button>
@@ -440,7 +450,24 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
       <button class="ghost" onclick="addNick()">Set nickname</button><span class="qm" data-tip="nickname">?</span>
       ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8"><b style="cursor:pointer" title="click to rename" onclick="renameNick('${esc(a)}')">“${a}”</b> <b style="cursor:pointer" onclick="rmNick('${esc(a)}')">✕</b></span>`).join("")}
     </div>`;
+    sizerInit(m);      // the sizer lives INSIDE this card, so seed it after render
   }catch(e){$("modelcard").style.display="none"}}
+
+function sizerInit(m){
+  // Seed the slider from the context that is RUNNING for this model, not from
+  // a hardcoded default. The card is rebuilt on every pick(), so this has to
+  // happen after innerHTML or it gets wiped -- which is exactly the bug the
+  // operator caught: the box read 32768 while the child ran at 98,304.
+  if(!m||!m.context_length) return;
+  SIZER_MAX=m.context_length;
+  const r=$("ctxrange"), n=$("ctxnum");
+  if(!r||!n) return;
+  r.max=SIZER_MAX;
+  const live=(ENGINES||[]).find(x=>x.name===m.loaded_on&&x.loaded_ctx);
+  const cur=Math.min(live?live.loaded_ctx:(parseInt(n.value,10)||32768),SIZER_MAX);
+  r.value=cur; n.value=cur;
+  sizerFetch(cur);
+}
 
 async function addNick(){const a=$("nick").value.trim();if(!a||!MODEL)return;
   try{await P("/admin/aliases",{alias:a,model_id:MODEL});$("nick").value="";

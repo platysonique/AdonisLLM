@@ -133,6 +133,7 @@ class LlamaCppSyclEngine(Engine):
     # oneAPI link deps and sets this False.
     needs_oneapi_runtime = True
     gpu_active: bool | None = None      # set at load; None until we have looked
+    loaded_ctx: int | None = None       # the -c the RUNNING child actually got
     default_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
     child_port = _INTERNAL_PORT
 
@@ -321,6 +322,13 @@ class LlamaCppSyclEngine(Engine):
                 "we do not own would report a load that never happened. Stop "
                 f"that process first (kill {squatter}).")
         flags = self._launch_flags(model_ref, **opts)
+        # Read it back out of the flags rather than recomputing: this is the
+        # number the child is actually running with, which is the only one
+        # worth showing anyone.
+        try:
+            self.loaded_ctx = int(flags[flags.index("-c") + 1])
+        except (ValueError, IndexError):
+            self.loaded_ctx = None
         s = get_settings()
         s.run_dir.mkdir(parents=True, exist_ok=True)
         self._log_path = s.run_dir / f"{self.name}.log"

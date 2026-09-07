@@ -333,3 +333,17 @@ this section still read as untouched.)*
       tool-grants panel is the pattern to copy)
 - [ ] STILL OPEN from this phase: load dialog pre-filled from stored settings;
       recent-errors panel; nickname editor showing target AND load settings.
+- [x] **The running context is stated, everywhere** (operator, 2026-09-07:
+      "i have nothing that actually tells me the current context window
+      value"). Correct and my fault: the sizer's box showed 32768 because that
+      was the slider's DEFAULT, while the child ran at 98,304 — a number that
+      reads like the live value and is not. Engines now carry `loaded_ctx`,
+      read back out of the flags actually passed to the child so it cannot
+      drift from reality, and cleared when nothing is loaded. Shown on the
+      engine card ("ctx 98,304"), in the model card's state row, and above the
+      slider as "running now: 98,304 tokens", with an explicit "slider proposes
+      131,072 — reload to apply" whenever the two differ. Fixed in passing: the
+      sizer markup lives INSIDE the model card, which pick() rebuilds on every
+      selection, so seeding it before the render was silently wiped — sizerInit
+      now runs after innerHTML. VERIFIED in-browser: box 98,304, slider 98,304,
+      card "context 98,304", child `-c 98304`, zero console errors.
