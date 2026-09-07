@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-from ..config import get_settings
+from ..config import ROOT, get_settings
 from .base import (
     Engine,
     EngineCapabilities,
@@ -136,6 +136,9 @@ class KaimeraEngine(Engine):
             # v3 SHARED WEIGHTS: SYCL child exports its weight VRAM, Vulkan
             # child imports it as its own weight storage — one copy on the card.
             wsock = str(s.run_dir / "kaimera_weights.sock")
+            # v3 children run the v3-built binaries; single-engine stays on v2.
+            self._prefill.default_bin = ROOT / "vendor/llama.cpp/build-v3-sycl/bin/llama-server"
+            self._decode.default_bin  = ROOT / "vendor/llama.cpp/build-v3-vulkan/bin/llama-server"
             self._prefill._kaimera_weight_role = ("export", wsock)
             self._decode._kaimera_weight_role = ("import", wsock)
             self._prefill._kaimera_full_offload = True   # a shared layer must live in VRAM
