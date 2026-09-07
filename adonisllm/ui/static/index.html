@@ -136,8 +136,10 @@
 <header>
   <div class="hrow"><h1>AdonisLLM</h1><span class="tag">server-first · Arc-native · every knob</span>
     <button id="helpbtn" onclick="toggleHelp()">HELP</button>
+    <button id="restartbtn" onclick="restartServer()"
+      title="restart the AdonisLLM server — unloads models, comes back on its own in a few seconds">⟳ Restart</button>
     <button id="shutbtn" class="danger" onclick="shutdownServer()"
-      title="stop the AdonisLLM server (engines unload cleanly; restart from a terminal with: adonisllm)">⏻ Shut down</button></div>
+      title="stop the AdonisLLM server — under systemd it STAYS down until you start it again">⏻ Shut down</button></div>
   <div id="srv">loading server info…</div>
 </header>
 <main>
@@ -311,13 +313,28 @@ async function refreshServer(){try{const d=await j("/admin/server");
 }catch(e){$("srv").textContent="server unreachable: "+e.message}}
 
 /* ---------- shutdown ---------- */
+async function restartServer(){
+  if(!confirm("Restart the AdonisLLM server?\n\nLoaded models are unloaded; the server comes back on its own in a few seconds."))return;
+  if(typeof POLL!=="undefined")clearInterval(POLL);
+  try{await P("/admin/server/restart",{});}catch(_){}
+  document.body.style.opacity="0.55";
+  status("restarting\u2026 waiting for the server to come back");
+  let tries=0;
+  const iv=setInterval(async()=>{
+    tries++;
+    try{const r=await fetch("/v1/models",{cache:"no-store"});
+        if(r.ok){clearInterval(iv);location.reload();return;}}catch(_){}
+    if(tries>90){clearInterval(iv);document.body.style.opacity="1";
+      status("\u2717 server did not come back after 90s \u2014 check the terminal");}
+  },1000);
+}
 async function shutdownServer(){
   let loaded=[];
   try{const d=await j("/admin/server");
       loaded=Object.entries(d.loaded||{}).map(([e,path])=>path.split("/").pop()+" @ "+e);}catch(_){}
   const warn=loaded.length?"\n\nThis also unloads: "+loaded.join(", "):"";
   if(!confirm("Shut down the AdonisLLM server?"+warn+
-     "\n\nThe console will stop responding. Restart from a terminal with:  adonisllm"))return;
+     "\n\nThe console will stop responding and it STAYS down (systemd will not resurrect it). Bring it back by running:  adonisllm\n\nJust want it to come back now? Use \u27f3 Restart instead."))return;
   if(typeof POLL!=="undefined")clearInterval(POLL);   // stop the 8s poll or the
   let msg="AdonisLLM has shut down.";                 // dead page spams errors
   try{const r=await P("/admin/shutdown",{});
@@ -328,7 +345,7 @@ async function shutdownServer(){
     'height:100vh;gap:14px;text-align:center;padding:24px;font:15px/1.6 system-ui,sans-serif;color:#8b93a7">'+
     '<div style="font-size:36px">\u23fb</div>'+
     '<div style="color:#e6e9ef;font-size:18px">'+msg+'</div>'+
-    '<div>Restart it from a terminal with '+
+    '<div>Bring it back by running '+
     '<code style="background:#1c2233;padding:2px 8px;border-radius:5px;color:#e6e9ef">adonisllm</code></div></div>';
 }
 

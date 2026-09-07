@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import signal
+import subprocess
 import time
 import secrets
 import uuid
@@ -294,6 +295,18 @@ def create_app() -> FastAPI:
     async def root():
         return await server_info()
 
+    def _adonis_unit_active() -> bool:
+        """True when we run under the `adonisllm` systemd user unit — then a
+        plain SIGTERM is futile (Restart=always resurrects us in 5s), so stop
+        the UNIT instead."""
+        try:
+            return subprocess.run(["systemctl", "--user", "is-active", "--quiet",
+                                   "adonisllm"], timeout=3).returncode == 0
+        except Exception:
+            return False
+
+    _LAUNCHER = str(Path(__file__).resolve().parents[2] / "run-adonisllm.sh")
+
     @app.post("/admin/shutdown")
     async def shutdown_server():
         """Stop the whole AdonisLLM server from the console.
@@ -307,13 +320,48 @@ def create_app() -> FastAPI:
         """
         engines = list(_loaded_map())
         pid = os.getpid()
+        supervised = _adonis_unit_active()
 
         async def _stop():
             await asyncio.sleep(0.3)      # let the response reach the browser
-            os.kill(pid, signal.SIGTERM)
+            if supervised:
+                subprocess.Popen(["systemctl", "--user", "--no-block", "stop",
+                                  "adonisllm"], start_new_session=True)
+            else:
+                os.kill(pid, signal.SIGTERM)
 
         asyncio.get_running_loop().create_task(_stop())
-        return {"stopping": True, "pid": pid, "unloading": engines}
+        return {"stopping": True, "pid": pid, "supervised": supervised,
+                "unloading": engines}
+
+    @app.post("/admin/server/restart")
+    async def restart_server():
+        """Restart the whole server from the console — the reliable button."""
+        engines = list(_loaded_map())
+        pid = os.getpid()
+        supervised = _adonis_unit_active()
+
+        async def _restart():
+            await asyncio.sleep(0.3)
+            if supervised:
+                subprocess.Popen(
+                    ["bash", "-c",
+                     "systemctl --user reset-failed adonisllm 2>/dev/null; "
+                     "systemctl --user --no-block restart adonisllm"],
+                    start_new_session=True)
+            else:
+                script = (f"sleep 0.5; kill -TERM {pid} 2>/dev/null; "
+                          f"for i in $(seq 1 40); do kill -0 {pid} 2>/dev/null "
+                          f"|| break; sleep 0.5; done; kill -KILL {pid} 2>/dev/null; "
+                          f"exec '{_LAUNCHER}'")
+                subprocess.Popen(["setsid", "bash", "-lc", script],
+                                 start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 stdin=subprocess.DEVNULL)
+
+        asyncio.get_running_loop().create_task(_restart())
+        return {"restarting": True, "pid": pid, "supervised": supervised,
+                "unloading": engines}
 
     # --- settings -------------------------------------------------------
     @app.post("/admin/settings")
@@ -685,15 +733,21 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/models/unload")
     async def unload_model(body: UnloadRequest):
-        names = [body.engine] if body.engine else list(_loaded_map())
+        # No engine named -> unload EVERY engine (each unload force-kills its
+        # child if graceful stop times out). Using _loaded_map() here missed a
+        # child left in a partial/stuck state, so "Unload" did not free it.
+        names = [body.engine] if body.engine else [e["name"] for e in available_engines()]
         out = []
         for name in names:
             try:
                 eng = get_engine(name)
             except KeyError:
                 continue
-            await eng.unload()
-            out.append(name)
+            try:
+                await eng.unload()
+                out.append(name)
+            except Exception as e:
+                log.warning("unload %s: %s", name, e)
         return {"unloaded": out}
 
     # --- HF browse / download -------------------------------------------
