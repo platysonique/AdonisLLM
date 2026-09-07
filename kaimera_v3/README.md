@@ -248,3 +248,37 @@ OmniClaw (loads, wrong output). Do NOT trust HTTP 200 / warmup — verify actual
 offset, nbytes}; on the importer, bind each tensor into the shared buffers by NAME, so
 identical-size buffers can never be swapped. Belt: also verify a checksum/first-tensor-name
 per buffer at import to catch drift loudly.
+
+## GATE 1 PASSES for MULTIMODAL — per-tensor name binding SHIPPED & WORKING (2026-09-07)
+
+Built the per-tensor name-based binding. **OmniClaw (Qwen3.5-9B multimodal) now loads AND
+generates correctly on the kaimera engine** — "Paris", "Tokyo", coherent reasoning, no more
+garbage. Verified end to end.
+
+How it works:
+- **Exporter** (`kaimera_v3_export_weights`, llama-model-loader.cpp): after building the
+  exported buffer list, writes a sidecar manifest `<sock>.manifest` — one line per weight
+  tensor `bufidx offset nbytes name`, where offset = `data - buffer_base` (intra-buffer).
+  Written BEFORE serving fds (importer blocks on the socket, so it always finds it). Socket
+  fd-passing protocol UNCHANGED (text-only path cannot regress).
+- **Importer** (`ggml_backend_vk_kaimera_place_tensor` + `kaimera_v3_import_fixup`): indexes
+  each imported buffer by exporter order (`kaimera_import_state::imported_buf`), then after
+  each ctx loads, binds every shared tensor BY NAME to `imported_buf[bufidx]` at the
+  exporter's offset (`data = vk_ptr_base + offset`; Vulkan's get_base is the constant
+  vk_ptr_base, so that encodes the intra-buffer offset). mmproj/own-copy tensors are left
+  untouched.
+
+What the bug actually was: of OmniClaw's **426** weight tensors, ggml-alloc placed exactly
+**4** at different intra-buffer offsets on Vulkan than SYCL did (same buffer sizes, so the
+old order+size import imported the right bytes but the tensors inside read from the wrong
+spots → garbage). The name-bind corrected precisely those 4. Dolphin (Llama-3.2-3B) had 0
+divergences, which is why it worked before.
+
+Placement bug found & fixed along the way: the fixup must run BEFORE `load_all_data`'s
+final-cleanup block, which `return`s early via `progress_callback` on the very call that
+carries the weights.
+
+**Verified state:** v3 correct for BOTH text-only (Dolphin) AND multimodal (OmniClaw), one
+shared weight copy, real inference correct. The mmproj still loads its own small copy per
+child (by design). This is the durable fix — placement is name-driven, so backend allocator
+divergences can no longer misplace a tensor.
