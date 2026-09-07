@@ -42,8 +42,33 @@ class Settings(BaseSettings):
     )
     # Paths to external engine binaries (auto-probed if empty).
     llama_server_bin: str = ""              # e.g. ~/earlier-project build output
-    default_ctx: int = 8192
+    # 8192 was smaller than the prompt this server injects itself: a project
+    # bound in projects/bindings.json is prepended to every request, and the
+    # 'sdnext' project alone is ~21.5k chars (~13k tokens). Every chat call
+    # therefore died with "request (13238 tokens) exceeds the available context
+    # size (8192 tokens)" no matter how short the user's message was.
+    # 32768 clears that with room for an actual conversation. Per-model override
+    # still works via the load option opts["ctx"].
+    default_ctx: int = 32768
+    # Lazy prompt refs: inject a manifest + two navigation tools instead of
+    # inlining every [[ref]]. Measured on the 'sdnext' project: 14,158 tokens
+    # eager vs 1,452 lazy. Set False to restore full eager expansion.
+    lazy_refs: bool = True
+    lazy_ref_max_rounds: int = 6        # tool hops allowed before answering
+    # Server-side host tools (current_model / load_model / sdnext_*). The model
+    # can act on this box instead of guessing; a client could not run these.
+    host_tools: bool = True
+    # One tiny generation right after a load, so the FIRST real message is not
+    # the one paying for the cold start (KV cache, sampler, backend first-use
+    # compile). Never fatal -- a model that will not warm still serves.
+    warmup: bool = True
+    warmup_timeout: float = 120.0       # seconds; a slow load still returns
     default_gpu_layers: int = 999           # offload all layers to Arc by default
+    # Kaimera runs two llama-server children (SYCL prefill + Vulkan decode), each
+    # holding weights in VRAM. Decode keeps the full model (uses default_gpu_layers);
+    # the prefill child uses this. Default 999 = full (2 copies). Lower it (e.g. 0)
+    # to shrink/eliminate the 2nd copy so a big model fits under Kaimera.
+    kaimera_prefill_gpu_layers: int = 999
 
     # --- Arc tuning defaults (overridden by dispatch profile at runtime) ---
     oneapi_setvars: str = "/opt/intel/oneapi/setvars.sh"

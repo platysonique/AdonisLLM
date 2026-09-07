@@ -39,8 +39,12 @@ class _PrefillChild(LlamaCppSyclEngine):
     child_port = 11512
 
     def _launch_flags(self, model_path: str, **opts):
-        flags = super()._launch_flags(model_path, **opts)
         s = get_settings()
+        # Prefill child can hold fewer GPU layers than decode: decode keeps the
+        # full model, prefill offloads only kaimera_prefill_gpu_layers. At the 999
+        # default this is a full 2nd copy (unchanged); lower it to fit big models.
+        opts = {**opts, "gpu_layers": s.kaimera_prefill_gpu_layers}
+        flags = super()._launch_flags(model_path, **opts)
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
         return flags + ["--slot-save-path", str(slot_dir)]

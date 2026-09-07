@@ -6,7 +6,12 @@
 <title>AdonisLLM</title>
 <style>
   :root{--bg:#131722;--panel:#1a2030;--edge:#2c3550;--fg:#dce3f2;--dim:#8b96ad;
-        --acc:#4f8ff7;--good:#3fcf8e;--warn:#f7b955;--bad:#f76c6c;--mono:ui-monospace,monospace}
+        --acc:#4f8ff7;--good:#3fcf8e;--warn:#f7b955;--bad:#f76c6c;--mono:ui-monospace,"Cascadia Mono","JetBrains Mono","DejaVu Sans Mono",monospace;
+    /* Operator, 2026-09-07: the mono packed everything so tight it strained
+       to read. Mono now earns its place only where character alignment
+       actually matters -- log lines, ids, paths, numeric knobs. Everything
+       else gets a proper UI face with real line-height. */
+    --ui:system-ui,-apple-system,"Segoe UI",Inter,Roboto,"Helvetica Neue",sans-serif}
   *{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;
      scrollbar-color:#323d5c transparent}
   ::-webkit-scrollbar{width:9px;height:9px}
@@ -14,12 +19,13 @@
   ::-webkit-scrollbar-thumb{background:#323d5c;border-radius:5px;
     border:2px solid var(--bg)}
   ::-webkit-scrollbar-thumb:hover{background:#4f8ff7}
-  body{background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;min-height:100vh}
+  body{background:var(--bg);color:var(--fg);font:14.5px/1.62 var(--ui);min-height:100vh;
+       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   header{padding:10px 20px;border-bottom:1px solid var(--edge)}
   .hrow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
   header h1{font-size:18px;letter-spacing:.5px}
   header .tag{color:var(--dim);font-size:12px}
-  #srv{display:flex;gap:18px;flex-wrap:wrap;margin-top:7px;font:12px var(--mono)}
+  #srv{display:flex;gap:18px;flex-wrap:wrap;margin-top:7px;font:12.5px/1.5 var(--ui)}
   #srv .kv{color:var(--dim)} #srv .kv b{color:var(--fg);font-weight:600}
   #srv .kv b.on{color:var(--good)} #srv .kv b.warn{color:var(--warn)}
   main{display:grid;grid-template-columns:360px 1fr 300px;height:calc(100vh - 84px)}
@@ -35,17 +41,29 @@
   button:disabled{opacity:.4;cursor:default}
   .row{display:flex;gap:6px;margin:6px 0;align-items:center}
   .card{background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:9px 11px;margin:7px 0;cursor:pointer}
-  .card .id{font:12px var(--mono);word-break:break-all}
+  .card .id{font:12.5px/1.5 var(--mono);word-break:break-all;letter-spacing:.1px}
   .card .meta{color:var(--dim);font-size:11px;margin-top:3px}
   .card.sel{border-color:var(--acc)}
   .pill{display:inline-block;border-radius:20px;padding:1px 8px;font-size:10px;margin-left:6px}
   .pill.fit{background:#11301f;color:var(--good)} .pill.tight{background:#332511;color:var(--warn)}
   .pill.loaded{background:#11301f;color:var(--good)} .pill.unloaded{background:#1c2233;color:var(--dim)}
   #modelcard{background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:12px;margin-bottom:10px}
-  #modelcard table{font:12px var(--mono);border-collapse:collapse;width:100%}
+  #modelcard table{font:13px/1.65 var(--ui);border-collapse:collapse;width:100%}
   #modelcard td{padding:2px 8px 2px 0;color:var(--dim);vertical-align:top}
   #modelcard td:last-child{color:var(--fg);word-break:break-all}
-  #chatlog{display:flex;flex-direction:column;gap:10px;padding-bottom:12px}
+  /* Center is a flex column so the CHAT gets the leftover height. Before this
+     the log card's fixed height ate the playground. */
+  section#center{display:flex;flex-direction:column;min-height:0}
+  /* The model card is tall (table + sizer). Uncapped it swallowed the column
+     and left the playground at its 180px floor -- the operator's "practically
+     no chat area". Bound it and give it its own scroll. */
+  #modelcard{flex:0 0 auto;max-height:28vh;overflow-y:auto}
+  #chatlog{display:flex;flex-direction:column;gap:10px;padding-bottom:12px;
+           flex:1 1 auto;min-height:240px;overflow-y:auto}
+  #logcard{flex:0 0 auto}
+  /* drag the bottom edge to trade log height for chat height */
+  #logbody{resize:vertical}
+  #logcard.collapsed #logbody{display:none}
   .msg{max-width:88%;border-radius:10px;padding:9px 12px;white-space:pre-wrap;word-break:break-word}
   .msg.user{align-self:flex-end;background:#1d2c4d}
   .msg.assistant{align-self:flex-start;background:var(--panel);border:1px solid var(--edge)}
@@ -53,11 +71,11 @@
   #composer textarea{flex:1;resize:vertical;min-height:44px}
   .knob{display:grid;grid-template-columns:1fr 74px;align-items:center;gap:6px;margin:4px 0}
   .knob label{font-size:12px;color:var(--dim)}
-  .knob input{padding:4px 6px;font:12px var(--mono)}
+  .knob input{padding:4px 6px;font:12.5px var(--mono)}
   details{margin:8px 0}
   summary{cursor:pointer;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:1px}
-  #status{font:11px var(--mono);color:var(--dim);margin-top:6px;min-height:15px}
-  .eng{font:12px var(--mono)} .eng b.on{color:var(--good)} .eng b.off{color:var(--bad)}
+  #status{font:12px/1.5 var(--ui);color:var(--dim);margin-top:6px;min-height:15px}
+  .eng{font:12.5px/1.72 var(--ui)} .eng b.on{color:var(--good)} .eng b.off{color:var(--bad)}
   /* Left column = independent module cards. Each scrolls INSIDE itself so a
      long HF search can never push the on-disk list off the screen. */
   .module{background:var(--panel);border:1px solid var(--edge);border-radius:10px;
@@ -81,7 +99,7 @@
     border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;display:none;
     box-shadow:0 8px 30px rgba(0,0,0,.5)}
   #tip .nerd{color:var(--fg)} #tip .plain{color:#9fbfae;margin-top:5px}
-  #tip .ex{color:var(--dim);margin-top:5px;font:11px var(--mono)}
+  #tip .ex{color:var(--dim);margin-top:5px;font:12px/1.6 var(--mono)}
   #helpbtn{margin-left:8px;background:transparent;border:1px solid var(--edge);color:var(--dim)}
   #help,#endpoints{position:fixed;top:4%;bottom:4%;left:50%;transform:translateX(-50%);
     width:min(860px,94vw);z-index:50;background:var(--bg);border:1px solid var(--acc);
@@ -132,6 +150,13 @@
         <button class="ghost" onclick="saveToken()">Save</button>
       </div>
       <div id="tokstate" class="tag"></div>
+      <div style="border-top:1px solid var(--edge);margin:9px 0 7px"></div>
+      <div class="row" style="align-items:center">
+        <span class="tag">API key</span>
+        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="keyGen()">Create</button>
+        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="keyClear()">Turn off</button>
+      </div>
+      <div id="keystate" class="tag" style="word-break:break-all"></div>
     </div>
 
     <div class="module">
@@ -166,6 +191,23 @@
       <button id="send" onclick="send()" disabled>Send</button>
     </div>
     <div id="status"></div>
+
+    <div class="module" id="logcard" style="margin-top:12px">
+      <h2><span style="cursor:pointer" onclick="logCollapse()" title="collapse / expand">▾</span> Live log
+        <select id="logsrc" onchange="logSwitch()" style="font-size:11px;padding:2px 6px">
+          <option value="server">server</option>
+          <option value="llamacpp_sycl">llamacpp_sycl child</option>
+          <option value="llamacpp_vulkan">llamacpp_vulkan child</option>
+          <option value="kaimera">kaimera child</option>
+        </select>
+        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="logToggle()"><span id="logpausetxt">pause</span></button>
+        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="logClear()">clear</button>
+        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="logExport()">⭳ export</button>
+        <span id="logstate" class="tag"></span>
+      </h2>
+      <div id="logbody" class="modbody" style="height:17vh;max-height:60vh;font:12px/1.6 var(--mono);
+           background:var(--bg);border:1px solid var(--edge);border-radius:6px;padding:7px"></div>
+    </div>
   </section>
 
   <!-- ============ RIGHT: engines + system prompt + params ============ -->
@@ -363,6 +405,99 @@ async function sizerFetch(ctx){
       +(d.max_ctx&&ctx>d.max_ctx?` <span style="color:var(--warn)">— above the model's ${d.max_ctx} limit</span>`:"");
   }catch(e){$("sizertext").textContent="sizer: "+e.message}
 }
+/* ---------- live log ----------------------------------------------------
+   Diagnostics belong in the app: the operator should not need a second
+   terminal running journalctl to see why a load failed. `server` is this
+   process (uvicorn access lines included); the child sources are where
+   llama.cpp says things like "no usable GPU" that never reach our logger. */
+let LOG_SRC="server", LOG_SEQ=0, LOG_PAUSED=false, LOG_ROWS=[], LOG_TIMER=null;
+const LOG_MAX=1500;
+function logLine(r){
+  const t=r.t?new Date(r.t*1000).toLocaleTimeString():"";
+  const col=r.level==="ERROR"?"var(--bad)":r.level==="WARNING"?"var(--warn)"
+           :r.level==="CHILD"?"var(--dim)":"inherit";
+  return `<div style="color:${col};white-space:pre-wrap;word-break:break-word">`
+        +`<span style="opacity:.55">${t}</span> ${esc(r.msg)}</div>`;
+}
+function logRender(){
+  const b=$("logbody"); if(!b) return;
+  const stuck = b.scrollTop + b.clientHeight >= b.scrollHeight - 24;  // autoscroll only if already at the bottom
+  b.innerHTML=LOG_ROWS.slice(-LOG_MAX).map(logLine).join("")
+    || `<div class="modempty">no log lines yet</div>`;
+  if(stuck) b.scrollTop=b.scrollHeight;
+  $("logstate").textContent=`${LOG_ROWS.length} line${LOG_ROWS.length===1?"":"s"}`
+    +(LOG_PAUSED?" · paused":"");
+}
+async function logPoll(){
+  if(!LOG_PAUSED){
+    // Remember which source this request was FOR. Switching sources while a
+    // fetch is in flight otherwise lands server lines in the child view.
+    const want=LOG_SRC;
+    try{
+      const q=want==="server"
+        ? `/admin/logs?source=server&after=${LOG_SEQ}&limit=400`
+        : `/admin/logs?source=${encodeURIComponent(want)}&limit=400`;
+      const d=await j(q);
+      if(want===LOG_SRC){                       // still the view we asked for
+        if(want==="server"){
+          if(d.lines&&d.lines.length){LOG_ROWS=LOG_ROWS.concat(d.lines).slice(-LOG_MAX);
+            LOG_SEQ=d.last_seq||LOG_SEQ; logRender();}
+        }else{ // child logs are a whole-file tail, so replace rather than append
+          LOG_ROWS=d.lines||[];
+          if(d.note&&!LOG_ROWS.length) LOG_ROWS=[{t:0,level:"CHILD",msg:d.note}];
+          logRender();
+        }
+      }
+    }catch(e){}
+  }
+  LOG_TIMER=setTimeout(logPoll, LOG_SRC==="server"?1500:3000);
+}
+function logSwitch(){
+  clearTimeout(LOG_TIMER);            // drop the pending tick for the old source
+  LOG_SRC=$("logsrc").value; LOG_SEQ=0; LOG_ROWS=[]; logRender();
+  logPoll();                          // repaint immediately, do not wait a cycle
+}
+function logToggle(){LOG_PAUSED=!LOG_PAUSED;$("logpausetxt").textContent=LOG_PAUSED?"resume":"pause";logRender();}
+function logClear(){LOG_ROWS=[];logRender();}
+function logCollapse(){
+  const c=$("logcard"); c.classList.toggle("collapsed");
+  c.querySelector("h2 span").textContent=c.classList.contains("collapsed")?"▸":"▾";
+}
+function logExport(){
+  // Export what you are LOOKING AT, not a fresh server tail — if you paused to
+  // read something, that is the thing you want in the file.
+  const txt=LOG_ROWS.map(r=>{
+    const t=r.t?new Date(r.t*1000).toISOString():"";
+    return `${t} ${(r.level||"").padEnd(8)} ${r.msg}`;
+  }).join("\n");
+  const stamp=new Date().toISOString().replace(/[:.]/g,"-").slice(0,19);
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([txt],{type:"text/plain"}));
+  a.download=`adonisllm-${LOG_SRC}-${stamp}.log`;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+  status(`exported ${LOG_ROWS.length} log lines`);
+}
+async function refreshKeys(){
+  try{const d=await j("/admin/api_keys");
+    $("keystate").innerHTML = d.enabled
+      ? `<b style="color:var(--warn)">ON</b> — clients must send this on /v1/*:<br>`
+        +`<code style="user-select:all">${esc(d.keys[0])}</code>`
+        +`<br><span style="opacity:.7">put it in Zoo Code's API Key field, or /v1 calls will 401</span>`
+      : `<span style="opacity:.7">off — /v1 is open to anything that can reach this port</span>`;
+  }catch(e){}
+}
+async function keyGen(){
+  if(!confirm("Create an API key?\n\nEvery client hitting /v1/* — including Zoo Code — will "
+             +"immediately need it or get 401. The key is shown so you can copy it in."))return;
+  const d=await P("/admin/api_keys",{generate:true});
+  await refreshKeys(); status("API key created — copy it into your clients now");
+}
+async function keyClear(){
+  if(!confirm("Turn the API key off? /v1 becomes open to anything that can reach this port."))return;
+  await P("/admin/api_keys",{key:""});
+  await refreshKeys(); status("API key cleared — /v1 is open again");
+}
 async function refreshAlerts(){try{
   const d=await j("/admin/alerts"); const a=d.alerts||[];
   $("alerts").style.display=a.length?"block":"none";
@@ -479,6 +614,7 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
       <div id="sizertext" class="tag">pick a model…</div>
     </div>
       <button onclick="loadModel()">${m.loaded_on?"Reload":"Load"}</button>
+      <button class="ghost" onclick="openHfCard()" title="the author's own model card from HuggingFace">Full Card</button>
       ${m.loaded_on?`<button class="danger" onclick="unloadModel('${esc(m.loaded_on)}')">Unload</button>`:""}
       <span id="loadstate" class="tag"></span></div>
     <div class="row" style="margin-top:6px">
@@ -550,20 +686,42 @@ function seedEmptyPanels(){
   if($("dljobs")&&!$("dljobs").innerHTML.trim())
     $("dljobs").innerHTML=`<div class="modempty">nothing downloading</div>`;
 }
+async function dlForget(repo,filename,busy){
+  if(busy && !confirm("Cancel this download?\n\nThe transfer is killed and the partial "
+      +"file is deleted. Files that already finished downloading are never touched."))return;
+  const q=`/admin/models/downloads?repo_id=${encodeURIComponent(repo)}`
+        +(filename?`&filename=${encodeURIComponent(filename)}`:"");
+  try{const d=await j(q,{method:"DELETE"});
+    status(d.note||"download removed from the list");
+  }catch(e){status("✗ "+e.message)}
+  pollJobs();
+}
 async function dl(repo,filename){await P("/admin/models/download",{repo_id:repo,filename});pollJobs()}
 async function pollJobs(){const d=await j("/admin/models/downloads");
   const jobs=d.jobs||[];
   const live=jobs.filter(x=>x.status==="queued"||x.status==="downloading");
   $("dljobs").innerHTML=jobs.map(x=>{
-      const pct=(typeof x.percent==="number")?x.percent
-               :(x.total_bytes?Math.round((x.done_bytes||0)/x.total_bytes*100):null);
-      const bar=(pct!=null)?`<div style="height:6px;border-radius:3px;background:var(--edge);margin-top:5px;overflow:hidden">
-          <div style="height:100%;width:${pct}%;background:var(--acc)"></div></div>`:"";
-      return `<div class="card" style="cursor:default"><div class="id">${x.repo_id}${x.filename?" / "+x.filename:""}</div>
-        <div class="meta">${x.status}${pct!=null?" · "+pct+"%":""}${x.error?" — "+x.error:""}</div>${bar}</div>`;
+      const gb=b=>(b/1e9).toFixed(2)+" GB";
+      const done=x.done_bytes||0, tot=x.total_bytes||0;
+      const pct = tot ? Math.min(100,Math.round(done/tot*100))
+                      : (x.status==="done"?100:null);
+      const busy = x.status==="downloading"||x.status==="queued";
+      // Unknown total -> an indeterminate stripe, never a made-up percentage.
+      const bar = (pct!=null)
+        ? `<div style="height:8px;border-radius:4px;background:var(--edge);margin-top:6px;overflow:hidden">
+             <div style="height:100%;width:${pct}%;background:${x.status==="error"?"var(--bad)":"var(--acc)"};transition:width .4s"></div></div>`
+        : (busy?`<div style="height:8px;border-radius:4px;margin-top:6px;overflow:hidden;
+             background:repeating-linear-gradient(90deg,var(--edge) 0 10px,var(--panel) 10px 20px)"></div>`:"");
+      const size = tot ? `${gb(done)} / ${gb(tot)}` : (done?gb(done):"");
+      return `<div class="card" style="cursor:default;position:relative">
+        <b style="position:absolute;top:6px;right:9px;cursor:pointer;opacity:.65"
+           title="${busy?'stop tracking this download':'remove from the list'}"
+           onclick="dlForget('${esc(x.repo_id)}','${esc(x.filename||"")}',${busy})">✕</b>
+        <div class="id" style="padding-right:18px">${x.repo_id}${x.filename?" / "+x.filename:""}</div>
+        <div class="meta">${x.status}${pct!=null?" · <b>"+pct+"%</b>":""}${size?" · "+size:""}${x.error?" — "+x.error:""}</div>${bar}</div>`;
     }).join("") || `<div class="modempty">nothing downloading</div>`;
   $("dlcount").textContent=live.length?live.length+" active":"";
-  if(live.length)setTimeout(pollJobs,2000);
+  if(live.length)setTimeout(pollJobs,1000);
   else refreshModels(true)}
 
 /* ---------- chat ---------- */
@@ -743,6 +901,74 @@ function netEdges(content){          // [[name]] scanner — indexOf, no regex
     out.push(content.slice(a+2,b).trim());p=b+2}
   return out;
 }
+/* Render a HuggingFace card: markdown plus the loose HTML authors sprinkle in.
+   EVERYTHING is escaped first, then only tags WE generate are re-introduced —
+   so a model card cannot inject script into the operator's console. Images are
+   rewritten to absolute repo URLs because cards reference them relatively. */
+function mdRender(src, repo){
+  const esc0=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const abs=u=>/^https?:|^data:/i.test(u)?u
+      :`https://huggingface.co/${repo}/resolve/main/${u.replace(/^\.?\//,"")}`;
+  // strip YAML front matter — it is metadata, not prose
+  src=src.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,"");
+  const code=[];                      // park fenced code so nothing rewrites it
+  src=src.replace(/```([\s\S]*?)```/g,(m,c)=>`\u0000${code.push(c)-1}\u0000`);
+  let h=esc0(src);
+  // author HTML we allow back, from the escaped text
+  h=h.replace(/&lt;\/?(b|strong)&gt;/gi,m=>m.includes("/")?"</strong>":"<strong>")
+     .replace(/&lt;\/?(i|em)&gt;/gi,m=>m.includes("/")?"</em>":"<em>")
+     .replace(/&lt;br\s*\/?&gt;/gi,"<br>")
+     .replace(/&lt;h([1-6])&gt;([\s\S]*?)&lt;\/h\1&gt;/gi,(m,n,t)=>`<h3>${t}</h3>`)
+     .replace(/&lt;img[^&]*?src=(?:&quot;|")([^"&]+)(?:&quot;|")[^&]*?&gt;/gi,
+              (m,u)=>`<img src="${abs(u)}" loading="lazy">`)
+     .replace(/&lt;\/?[a-z][^&]*?&gt;/gi,"");        // drop any other tag
+  // markdown
+  h=h.replace(/^######\s+(.*)$/gm,"<h4>$1</h4>")
+     .replace(/^#####\s+(.*)$/gm,"<h4>$1</h4>")
+     .replace(/^####\s+(.*)$/gm,"<h4>$1</h4>")
+     .replace(/^###\s+(.*)$/gm,"<h3>$1</h3>")
+     .replace(/^##\s+(.*)$/gm,"<h3>$1</h3>")
+     .replace(/^#\s+(.*)$/gm,"<h2>$1</h2>")
+     .replace(/^\s*([-*_])\1{2,}\s*$/gm,"<hr>")
+     .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g,(m,a,u)=>`<img src="${abs(u)}" alt="${a}" loading="lazy">`)
+     .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g,
+              '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+     .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+     .replace(/`([^`\n]+)`/g,"<code>$1</code>")
+     .replace(/^\s*[-*+]\s+(.*)$/gm,"<li>$1</li>")
+     .replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g,"<ul>$1</ul>")
+     .replace(/(https?:\/\/[^\s<]+)/g,
+              '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  h=h.split(/\n{2,}/).map(b=>/^\s*<(h[234]|ul|hr|img|table)/.test(b.trim())?b
+                                :`<p>${b.replace(/\n/g,"<br>")}</p>`).join("");
+  return h.replace(/\u0000(\d+)\u0000/g,(m,i)=>
+    `<pre style="background:var(--bg);border:1px solid var(--edge);border-radius:6px;
+      padding:9px 11px;overflow:auto"><code>${esc0(code[+i])}</code></pre>`);
+}
+async function openHfCard(){
+  if(!MODEL){status("pick a model first");return}
+  const w=$("hfcard"), b=$("hfcardbody");
+  w.style.display="flex"; $("hfcardtitle").textContent="Model card — loading…";
+  b.textContent="fetching from HuggingFace…";
+  try{
+    const d=await j("/admin/models/hf_card?model_id="+encodeURIComponent(MODEL));
+    $("hfcardtitle").textContent="Model card — "+d.repo_id;
+    $("hfcardlink").href=d.url;
+    b.innerHTML=d.text?mdRender(d.text,d.repo_id):"<p>(the repo has no README.md)</p>";
+    b.querySelectorAll("img").forEach(i=>{i.style.maxWidth="100%";i.style.borderRadius="6px";
+      i.onerror=()=>{i.replaceWith(Object.assign(document.createElement("span"),
+        {className:"tag",textContent:"[image unavailable]"}))};});
+    b.scrollTop=0;
+  }catch(e){
+    $("hfcardtitle").textContent="Model card";
+    // say WHY, not "failed" — usually a local file with no hub origin
+    b.textContent="Could not load the card.\n\n"+e.message;
+  }
+}
+function closeHfCard(){$("hfcard").style.display="none"}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&$("hfcard")&&$("hfcard").style.display==="flex")closeHfCard();
+});
 async function openNetwork(){
   if(!PROJ){alert("Pick or create a Project first.");return}
   const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
@@ -855,10 +1081,25 @@ function netInsert(){const name=$("netname").value.trim();
 
 refreshServer();refreshEngines();refreshModels();pollJobs();
 let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts()},8000);
-refreshAlerts(); seedEmptyPanels();
+refreshAlerts(); seedEmptyPanels(); logPoll(); refreshKeys();
 </script>
 <div id="tip"></div>
 <div id="help"></div>
+<div id="hfcard" style="display:none;position:fixed;inset:5% 8%;z-index:65;background:var(--panel);
+     border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;
+     display:none;flex-direction:column;overflow:hidden">
+  <div class="row" style="justify-content:space-between;align-items:center;padding:10px 14px;
+       border-bottom:1px solid var(--edge)">
+    <b id="hfcardtitle">Model card</b>
+    <span>
+      <a id="hfcardlink" href="#" target="_blank" rel="noopener noreferrer"
+         class="ghost" style="font-size:11px;padding:3px 9px;text-decoration:none">open on HF ↗</a>
+      <button class="ghost" style="font-size:11px;padding:3px 9px" onclick="closeHfCard()">close</button>
+    </span>
+  </div>
+  <div id="hfcardbody" style="flex:1;overflow:auto;padding:14px 22px;
+       word-break:break-word;font:14px/1.75 var(--ui);max-width:900px;margin:0 auto"></div>
+</div>
 <div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
   <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
     <h1 style="font-size:16px">🕸 <span id="netproj"></span> — project map</h1>

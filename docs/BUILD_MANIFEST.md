@@ -363,3 +363,42 @@ this section still read as untouched.)*
 - NOTE for future UI work: `/ui` is a FileResponse re-read per request, so UI
   edits need NO server restart. Restarting to see a CSS change unloads the
   operator's model for nothing.
+- [x] **Live log card + export** (operator ask): in-app tail via a bounded ring
+      buffer on the logging tree (server/logbuf.py), plus per-engine child logs
+      — where llama.cpp says "no usable GPU" and we never see it. Pause, clear,
+      source switch, and an export that saves WHAT YOU ARE LOOKING AT, not a
+      fresh tail. Diagnostics belong in the app; journalctl in a second
+      terminal is a side channel the operator should not need.
+- [x] **API keys actually enforced** — `api_keys` was configurable and REPORTED
+      as api_key_required while nothing ever checked it: a declaration waiting
+      to be believed. Now a middleware gates /v1/* (Bearer or X-API-Key).
+      Scope stated on purpose: /admin stays open, because the console is a
+      browser page with no key and locking the operator out of his own box
+      remotely is the worse failure.
+- [x] **Fonts eased** (operator: "the mono compacts everything so tight its
+      straining"). Mono now only where character alignment earns it — logs,
+      ids, paths, numeric knobs; a real UI face with 1.6+ line-height
+      everywhere else.
+- [x] **Downloader: real progress, real cancel.**
+      * Progress: jobs carried only a STATUS WORD. They now carry total_bytes
+        (from the hub's own file metadata) and done_bytes measured off disk.
+        FIRST ATTEMPT WAS WRONG and read 0 forever: huggingface_hub does not
+        name its partial after the file, it writes hash-named blobs under
+        .cache/huggingface/download/. Fixed to measure that cache.
+      * Cancel: ✕ used to mean "stop watching and let it finish", because a
+        thread blocked in hf_hub_download cannot be interrupted. Downloads now
+        run in a spawned CHILD PROCESS, so terminate() means it. Cancel kills
+        the transfer and removes the partial; finished files are never touched.
+      * Deadlock fixed the hard way: forget() called _save() while holding
+        _LOCK, which _save() also takes. threading.Lock is not reentrant — the
+        whole server hung. Save outside the lock.
+- [x] **Full Card** (operator ask): a floating window with the model's own
+      HuggingFace README, rendered — headings, bold, lists, code, links,
+      images resolved to absolute repo URLs. Everything is escaped FIRST and
+      only tags we generate are reintroduced, so a model card cannot inject
+      script into the console.
+- [ ] **RESUME IS BROKEN — operator was right.** 15.64 GB of orphaned
+      .incomplete blobs in one repo dir: each server restart abandons the
+      partial and starts a new one instead of resuming. Not yet root-caused
+      (candidates: per-attempt token in the blob name, xet chunking). Until
+      fixed, a restart during a large download costs the whole transfer.

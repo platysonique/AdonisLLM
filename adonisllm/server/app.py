@@ -11,12 +11,14 @@ import json
 import os
 import signal
 import time
+import secrets
 import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
+                               StreamingResponse)
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -28,6 +30,7 @@ from ..engines.router import (available_engines, get_engine, live_engines,
                               plan, select_engine)
 from ..brain import projects as prompt_projects
 from ..models import vram_profile
+from . import logbuf
 from ..brain import prompt_tools
 from ..brain import host_tools
 from ..models import aliases, downloader, registry
@@ -208,8 +211,34 @@ def create_app() -> FastAPI:
             model_id = target
         return await run_in_threadpool(registry.get, model_id, _EXTRA_MODEL_PATHS)
 
+    @app.middleware("http")
+    async def _api_key_gate(request, call_next):
+        """Enforce api_keys on the OpenAI surface.
+
+        Until now `api_keys` was configurable and REPORTED as
+        api_key_required, but nothing ever checked it -- the declaration was a
+        lie waiting to be believed. Now setting a key actually closes /v1/*.
+
+        Scope is deliberate and stated: only /v1/* is gated. The console and
+        /admin/* stay open because the UI is a browser page with no key to
+        send, and locking the operator out of his own machine remotely is the
+        worse failure. /admin is protected by not being exposed, not by this.
+        """
+        keys = get_settings().api_keys
+        if keys and request.url.path.startswith("/v1/"):
+            sent = (request.headers.get("authorization", "") or "")
+            if sent.lower().startswith("bearer "):
+                sent = sent[7:]
+            sent = sent.strip() or request.headers.get("x-api-key", "").strip()
+            if sent not in keys:
+                return JSONResponse(status_code=401, content={"error": {
+                    "message": "invalid or missing API key",
+                    "type": "invalid_request_error"}})
+        return await call_next(request)
+
     @app.on_event("startup")
     async def _warm():
+        logbuf.install()          # in-app log tail; see server/logbuf.py
         await _scan()
         resumed = await run_in_threadpool(downloader.restore_and_resume)
         if resumed:
@@ -1042,6 +1071,100 @@ def create_app() -> FastAPI:
         e = prompt_projects.expand(name, body.text)
         return {"text": e.text, "used": e.used,
                 "unknown": e.unknown, "cycles": e.cycles}
+
+    @app.get("/admin/models/hf_card")
+    async def hf_card(model_id: str):
+        """The model's own HuggingFace card (README.md), verbatim.
+
+        The local GGUF carries typed facts; the card carries what the AUTHOR
+        said — intended use, quant guidance, prompt format, the caveats that
+        never make it into metadata.
+        """
+        m = await _get_model(model_id)
+        if not m:
+            raise HTTPException(status_code=404,
+                                detail=f"model {model_id!r} not found")
+        repo = downloader.repo_id_for_path(m.path)
+        if not repo:
+            raise HTTPException(status_code=404, detail=(
+                "cannot tell which HuggingFace repo this file came from — "
+                f"its path ({m.path}) matches neither models/<org>__<repo>/ "
+                "nor a <org>/<repo>/ cache layout"))
+        try:
+            text = await run_in_threadpool(downloader.fetch_model_card, repo)
+        except Exception as exc:  # noqa: BLE001 — hub errors belong to the caller
+            raise HTTPException(status_code=502, detail=(
+                f"{repo}: {type(exc).__name__}: {exc}")) from exc
+        return {"model_id": m.id, "repo_id": repo, "text": text,
+                "url": f"https://huggingface.co/{repo}"}
+
+    @app.delete("/admin/models/downloads")
+    async def download_forget(repo_id: str, filename: str | None = None):
+        """Remove a download from the list — finished, failed, or running."""
+        return downloader.forget(repo_id, filename)
+
+    @app.get("/admin/api_keys")
+    async def api_keys_get():
+        """Current keys, shown in full: this is a localhost console and a key
+        you cannot read is a key you cannot put in a client."""
+        keys = get_settings().api_keys
+        return {"enabled": bool(keys), "keys": keys,
+                "note": "gates /v1/* only; /admin stays open for this console"}
+
+    @app.post("/admin/api_keys")
+    async def api_keys_set(body: dict):
+        """Create (or set) the key. {} or {"key": ""} turns auth OFF again.
+
+        Persisted to .env as ADONIS_API_KEYS so it survives a restart, and
+        applied immediately by clearing the settings cache.
+        """
+        key = (body or {}).get("key")
+        if key is None and (body or {}).get("generate"):
+            key = "adl-" + secrets.token_urlsafe(32)
+        keys = [key.strip()] if isinstance(key, str) and key.strip() else []
+        _persist_env("ADONIS_API_KEYS", json.dumps(keys))
+        os.environ["ADONIS_API_KEYS"] = json.dumps(keys)
+        reload_settings()
+        return {"enabled": bool(keys), "keys": keys}
+
+    @app.get("/admin/logs")
+    async def logs(source: str = "server", limit: int = 300,
+                   after: int = 0, level: str = ""):
+        """Live log tail for the console.
+
+        source=server -> this process's own records (uvicorn access included).
+        source=<engine name> -> that engine child's stdout log, which is where
+        llama.cpp says things like "no usable GPU" that never reach us.
+        Poll with `after` to stream only what is new.
+        """
+        if source and source != "server":
+            try:
+                eng = get_engine(source)
+            except KeyError:
+                raise HTTPException(status_code=404,
+                                    detail=f"no engine {source!r}") from None
+            lp = getattr(eng, "_log_path", None)
+            if not lp or not Path(lp).exists():
+                return {"lines": [], "last_seq": 0, "source": source,
+                        "note": "this engine has not started a child yet"}
+            txt = Path(lp).read_text(errors="replace").splitlines()
+            keep = txt[-max(1, min(limit, 2000)):]
+            return {"source": source, "last_seq": 0,
+                    "lines": [{"seq": 0, "t": 0, "level": "CHILD",
+                               "name": source, "msg": l} for l in keep]}
+        return {"source": "server", **logbuf.tail(limit=limit, after=after,
+                                                  level=level)}
+
+    @app.get("/admin/logs/export")
+    async def logs_export(source: str = "server", limit: int = 2000):
+        """The same tail as a downloadable text file — one click, no shell."""
+        d = await logs(source=source, limit=limit)
+        body = logbuf.as_text(d.get("lines", [])) if source == "server" \
+            else "\n".join(r["msg"] for r in d.get("lines", []))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return PlainTextResponse(
+            body, headers={"Content-Disposition":
+                           f'attachment; filename="adonisllm-{source}-{stamp}.log"'})
 
     @app.get("/admin/alerts")
     async def alerts():
