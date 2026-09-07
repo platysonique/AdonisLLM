@@ -237,6 +237,36 @@ Repointing the nickname keeps its settings, because they define the role.
 Without this, autoload fell back to `default_ctx` (32768), so a client
 configured for the larger window failed the moment anything reloaded.
 
+**Context sizer — measured, not derived.** `GET /admin/models/vram?model_id=&ctx=&cache_type=`
+returns the VRAM a context will cost and, critically, `basis`: `measured`
+(two or more real loads), `sampled` (one), or `unknown` — and when it is
+unknown there is NO number, because a confident wrong figure is worse than
+none. Every successful load records its real cost (`cache/vram_profile.json`,
+keyed by model + KV quant) from `/proc/<pid>/fdinfo` `drm-total-local0`.
+
+The textbook KV formula is returned as `formula_mb` for reference only. It
+overestimates this fleet badly: on a qwen35 9B (32 layers, 4 KV heads,
+key_length 256) it demands 8.50 GiB of KV at 131,072 where the child actually
+held 4.23 GiB including compute buffers — modern architectures do not carry a
+cache on every layer, and the GGUF keys we can read do not say which do. A
+sizer built on that formula refuses contexts that fit. Measured: 32,768 ctx =
+8,050 MB, 131,072 ctx = 9,878 MB → 19.0 KB/token; predicted 8,659 MB at
+65,536, actual 8,660 MB.
+
+`registry.py` now also reads `attention.head_count_kv` and
+`attention.key_length` (falling back to `embedding_length / head_count`),
+typed from the GGUF as the no-regex law requires.
+
+**Engine device honesty.** `/admin/engines` reports `gpu_active`: true, false,
+or null when undetermined. It is read from the child's own startup log. A
+llama.cpp child that cannot reach the accelerator does not fail — it loads,
+answers, and serves from the CPU, which is exactly what happened on
+2026-09-06 with nothing on screen to say so.
+
+**Alerts.** `GET /admin/alerts` returns operator-facing problems detected while
+serving; `DELETE` clears them. The first is context mismatch: a client sending
+more tokens than the loaded model holds. Repeats are counted, not duplicated.
+
 ## Part IV — The engines
 
 | | SYCL (XMX) | Vulkan (Mesa) |

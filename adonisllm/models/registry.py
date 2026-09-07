@@ -47,6 +47,12 @@ class ModelInfo:
     architecture: str = ""         # GGUF general.architecture verbatim
     quant: str = ""                # GGUF general.file_type (typed enum)
     size_bytes: int = 0
+    n_layers: int = 0              # GGUF {arch}.block_count — for VRAM offload math
+    # KV-cache geometry, typed from the GGUF. Without these the context sizer
+    # cannot say what a context costs, and a load either fails on VRAM or
+    # silently under-sizes. Never inferred from a filename (no-regex law).
+    n_head_kv: int = 0             # {arch}.attention.head_count_kv (GQA groups)
+    head_dim: int = 0              # {arch}.attention.key_length, else n_embd/n_head
     context_length: int | None = None
     has_mmproj: bool = False
     is_embedder: bool = False      # encoder arch: embeddings only, cannot chat
@@ -120,6 +126,11 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                               "general.basename", "general.organization",
                               "general.file_type")
                       or key.endswith(".context_length")
+                      or key.endswith(".block_count")   # layer count -> VRAM offload math
+                      or key.endswith(".attention.head_count_kv")
+                      or key.endswith(".attention.head_count")
+                      or key.endswith(".attention.key_length")
+                      or key.endswith(".embedding_length")
                       or key.startswith("general.sampling.")):
                     out[key] = val
             # Rerankers are encoder models WITH a classification head — the
@@ -230,6 +241,23 @@ def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
     quant = _FILE_TYPE.get(ft, "") if isinstance(ft, int) else ""
     ctx = next((int(v) for k, v in meta.items()
                 if k.endswith(".context_length") and isinstance(v, int)), None)
+    n_layers = next((int(v) for k, v in meta.items()
+                     if k.endswith(".block_count") and isinstance(v, int)), 0)
+
+    def _mv(suffix: str) -> int:
+        return next((int(v) for k, v in meta.items()
+                     if k.endswith(suffix) and isinstance(v, int)), 0)
+
+    # GQA: head_count_kv is the number of KV heads actually stored. Models
+    # that predate the key are multi-head, so KV heads == attention heads.
+    n_head = _mv(".attention.head_count")
+    n_head_kv = _mv(".attention.head_count_kv") or n_head
+    # key_length is authoritative when present; otherwise the classic
+    # embedding_length / head_count. Zero when neither is knowable — the
+    # sizer must say "unknown", never show a confident wrong number.
+    head_dim = _mv(".attention.key_length")
+    if not head_dim and n_head:
+        head_dim = _mv(".embedding_length") // n_head
     has_mmproj = dir_has_mmproj
     fits = None
     if usable_vram_mb:
@@ -238,7 +266,9 @@ def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
         id=f"{p.parent.name}/{p.stem}" if p.parent != root else p.stem,
         path=str(p), format="gguf",
         family=_family_of(arch) if arch else "unknown",
-        architecture=arch, quant=quant, size_bytes=size, context_length=ctx,
+        architecture=arch, quant=quant, size_bytes=size, n_layers=n_layers,
+        n_head_kv=n_head_kv, head_dim=head_dim,
+        context_length=ctx,
         has_mmproj=has_mmproj, is_embedder=arch in _EMBEDDER_ARCHS,
         is_reranker=bool(meta.get("_has_cls_head")),
         has_chat_template=int(meta.get("_chat_template_len", 0) or 0) > 40,

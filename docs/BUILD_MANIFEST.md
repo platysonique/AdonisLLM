@@ -302,12 +302,12 @@ this section still read as untouched.)*
       match wins, disagreeing matches yield none rather than guessing (same
       honesty as the MAIN/auto ambiguity law). VERIFIED: load by real model id
       -> `-c 131072`.
-- [ ] **Registry: capture the KV-cache metadata.** `registry.py` reads
+- [x] **Registry: capture the KV-cache metadata.** DONE 2026-09-07 — n_head_kv + head_dim typed from the GGUF. `registry.py` reads
       `block_count` only. The sizer below cannot exist without
       `{arch}.attention.head_count_kv` and `{arch}.attention.key_length`
       (or `embedding_length`/`head_count`). Typed GGUF fields, never filename
       guesses — the no-regex law applies.
-- [ ] **CONTEXT SIZER with live VRAM math** (operator ask): adjustable context
+- [x] **CONTEXT SIZER — MEASURED, not derived** (operator ask, DONE 2026-09-07). The plan said formula; the formula was WRONG. Measured on a qwen35 9B: the child held 4.23 GiB of KV+buffers at 131,072 where the formula demanded 8.50 GiB — archs that skip the cache on some layers make it run ~2x high, and it would have refused a 262k context that fits in 12.3 GB. So every load now records its real cost and the sizer interpolates: predicted 8,659 MB at 65,536, actual 8,660 MB. `basis` is measured/sampled/unknown, and unknown shows NO number. Original plan text kept below for the record: adjustable context
       that computes the space it will take as you move it —
       `KV bytes = 2 x n_layers x n_ctx x n_head_kv x head_dim x bytes_per_elem`,
       with bytes_per_elem from the chosen `-ctk/-ctv` (f16 2, q8_0 ~1.06,
@@ -318,16 +318,18 @@ this section still read as untouched.)*
 - [ ] **Load dialog shows the settings it is ABOUT to use**, pre-filled from
       what is stored for that model, so a chosen number is never silently
       replaced by a default.
-- [ ] **Engine card tells the truth about GPU vs CPU.** 2026-09-06: a SYCL
+- [x] **Engine card tells the truth about GPU vs CPU.** DONE 2026-09-07 — `gpu_active` from the child's own startup markers; card reads GPU or ⚠ CPU FALLBACK. 2026-09-06: a SYCL
       child started, reported success, and served from the CPU because
       ggml_sycl_init failed — nothing in the UI said so, and only the token
       rate ever revealed it. A load that fell back to CPU is not a healthy
       load; say so on the card.
-- [ ] **Client context-mismatch warning.** The server sees every request and
+- [x] **Client context-mismatch warning.** DONE 2026-09-07 — /admin/alerts, repeats counted not duplicated; verified live with a 120,016-token request against a 65,536 model. The server sees every request and
       knows its own limit. One line — "a client sent 100,459 tokens; this model
       holds 98,304" — replaces an entire evening of a client retrying on a
       40-second timer with nothing on screen explaining it.
-- [ ] Live VRAM bar in the header (`vram_used_mb` already exists, just unshown)
+- [x] VRAM shown per engine on the card (GB held), alongside the device badge
 - [ ] Recent-errors panel (`last_error` is already tracked per engine, buried)
 - [ ] Nickname editor showing target AND load settings together (the project
       tool-grants panel is the pattern to copy)
+- [ ] STILL OPEN from this phase: load dialog pre-filled from stored settings;
+      recent-errors panel; nickname editor showing target AND load settings.

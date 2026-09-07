@@ -132,6 +132,7 @@ class LlamaCppSyclEngine(Engine):
     # libintlc) and oneDNN. The Vulkan subclass is a separate build with no
     # oneAPI link deps and sets this False.
     needs_oneapi_runtime = True
+    gpu_active: bool | None = None      # set at load; None until we have looked
     default_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
     child_port = _INTERNAL_PORT
 
@@ -347,8 +348,30 @@ class LlamaCppSyclEngine(Engine):
             await self.unload()
             raise
         self.last_error = None
+        self.gpu_active = self._detect_gpu_offload()
         import time as _time; self.last_used = _time.monotonic()
         self._model = model_ref
+
+    # Markers llama.cpp prints when it could not reach the GPU and quietly
+    # served from the CPU instead. 2026-09-06: a SYCL child did exactly this
+    # -- load reported success, and only the token rate said otherwise. A load
+    # that fell back to CPU is not a healthy load; name it.
+    _CPU_FALLBACK_MARKERS = (
+        "no usable gpu",
+        "failed to initialize",
+        "compiled without support for gpu offload",
+        "gpu-layers option will be ignored",
+    )
+
+    def _detect_gpu_offload(self) -> bool | None:
+        """True = weights on the GPU, False = fell back to CPU, None = unknown."""
+        try:
+            txt = self._log_path.read_text(errors="replace").lower()
+        except (OSError, AttributeError):
+            return None
+        if any(m in txt for m in self._CPU_FALLBACK_MARKERS):
+            return False
+        return True
 
     async def _wait_healthy(self, timeout: float = 180.0) -> None:
         async with httpx.AsyncClient() as client:

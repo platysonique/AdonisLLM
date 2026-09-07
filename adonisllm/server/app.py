@@ -27,6 +27,7 @@ from ..engines.base import (EngineCapabilityError, EngineError,
 from ..engines.router import (available_engines, get_engine, live_engines,
                               plan, select_engine)
 from ..brain import projects as prompt_projects
+from ..models import vram_profile
 from ..brain import prompt_tools
 from ..brain import host_tools
 from ..models import aliases, downloader, registry
@@ -97,6 +98,27 @@ class AliasPatch(BaseModel):
     model_id: str | None = None     # repoint to a different model
     hot_swap: bool = False          # if repointing and the old target is loaded,
                                     # load the new target on that same engine
+
+
+_ALERTS: list[dict] = []          # newest last; small on purpose
+_ALERTS_MAX = 20
+
+
+def _alert(kind: str, text: str, **extra) -> None:
+    """Record something the OPERATOR needs to see, not just the log.
+
+    2026-09-06: a client configured for a larger window than the model held
+    retried on a 40s timer for an entire evening. The server knew both numbers
+    the whole time and said nothing on screen. Diagnostics belong in the app.
+    """
+    import time as _t
+    row = {"kind": kind, "text": text, "at": int(_t.time()), **extra}
+    for i, r in enumerate(_ALERTS):
+        if r.get("kind") == kind and r.get("text") == text:
+            _ALERTS[i] = {**row, "count": r.get("count", 1) + 1}
+            return
+    _ALERTS.append({**row, "count": 1})
+    del _ALERTS[:-_ALERTS_MAX]
 
 
 def _header_bool(raw: str | None) -> bool | None:
@@ -406,6 +428,21 @@ def create_app() -> FastAPI:
         return {"removed": alias}
 
     # --- model lifecycle (explicit — never automatic) -------------------
+    def _record_vram(engine, model_id: str, ctx: int | None, cache_k: str | None) -> None:
+        """Note what this load actually cost, so the sizer stops guessing.
+
+        Measured, never derived: the textbook KV formula overestimates this
+        fleet ~2x (see models/vram_profile.py). Best-effort only -- telemetry
+        must never be able to fail a load.
+        """
+        try:
+            used = engine.vram_used_mb()
+            if used:
+                vram_profile.record(model_id, int(ctx or get_settings().default_ctx),
+                                    int(used), cache_k or "q8_0")
+        except Exception:
+            pass
+
     async def _warmup(engine, model_id: str) -> dict | None:
         """Run one tiny generation so the FIRST real message is not the one that
         pays for the cold start.
@@ -526,9 +563,11 @@ def create_app() -> FastAPI:
             except EngineError as e:
                 raise HTTPException(status_code=503,
                                     detail=f"{engine.name}: {e}") from e
+            _wu = await _warmup(engine, m.id)
+            _record_vram(engine, m.id, body.ctx, body.cache_type_k)
             return {"loaded": m.id, "engine": engine.name, "path": m.path,
                     "template_reason": getattr(engine, "template_reason", None),
-                    "warmup": await _warmup(engine, m.id)}
+                    "warmup": _wu}
 
         # auto: the measurement-driven placement brain decides first (with a
         # citable reason); on runtime failure fall through the preference
@@ -547,11 +586,13 @@ def create_app() -> FastAPI:
                 continue
             try:
                 await engine.load(m.path, **opts)
+                _wu2 = await _warmup(engine, m.id)
+                _record_vram(engine, m.id, body.ctx, body.cache_type_k)
                 return {"loaded": m.id, "engine": engine.name, "path": m.path,
                         "routing_reason": (reason if engine.name == chosen
                                            else "fallback after: " + "; ".join(errors)),
                         "fallback_errors": errors or None,
-                        "warmup": await _warmup(engine, m.id)}
+                        "warmup": _wu2}
             except EngineError as e:
                 errors.append(f"{name}: {e}")
         raise HTTPException(
@@ -838,7 +879,10 @@ def create_app() -> FastAPI:
             except EngineCapabilityError as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
             except EngineError as e:
-                raise HTTPException(status_code=503, detail=str(e)) from e
+                msg = str(e)
+                if "exceeds the available context size" in msg:
+                    _alert("context_mismatch", msg, model=req.model)
+                raise HTTPException(status_code=503, detail=msg) from e
             return JSONResponse({
                 "id": cid, "object": "chat.completion", "created": created,
                 "model": req.model,
@@ -999,6 +1043,53 @@ def create_app() -> FastAPI:
         return {"text": e.text, "used": e.used,
                 "unknown": e.unknown, "cycles": e.cycles}
 
+    @app.get("/admin/alerts")
+    async def alerts():
+        """Things the operator should see. Newest last; repeats are counted,
+        not duplicated, so one misconfigured client cannot bury the rest."""
+        return {"alerts": list(_ALERTS)}
+
+    @app.delete("/admin/alerts")
+    async def alerts_clear():
+        _ALERTS.clear()
+        return {"cleared": True}
+
+    @app.get("/admin/models/vram")
+    async def model_vram(model_id: str, ctx: int | None = None,
+                         cache_type: str = "q8_0"):
+        """What a given context will actually cost this model, and how sure.
+
+        `basis` is the honest part: "measured" (>=2 real loads), "sampled"
+        (one), or "unknown" -- in which case there is NO number, because a
+        confident wrong figure is worse than none. `formula_mb` is the
+        dense-attention upper bound for reference only; it runs ~2x high on
+        archs that do not carry a KV cache on every layer.
+        """
+        m = await _get_model(model_id)
+        if not m:
+            raise HTTPException(status_code=404,
+                                detail=f"model {model_id!r} not found")
+        s = get_settings()
+        ctx = int(ctx or m.context_length or s.default_ctx)
+        weights_mb = int((m.size_bytes or 0) / (1024 * 1024))
+        est = vram_profile.estimate(m.id, ctx, weights_mb, cache_type)
+        BPE = {"f16": 2.0, "q8_0": 1.0625, "q4_0": 0.5625}
+        formula_mb = None
+        if m.n_layers and m.n_head_kv and m.head_dim:
+            formula_mb = round(
+                (2 * m.n_layers * ctx * m.n_head_kv * m.head_dim
+                 * BPE.get(cache_type, 1.0625)) / (1024 * 1024))
+        hw = detect_hw(); arc = hw.primary_arc
+        total_mb = int(arc.vram_mb) if arc and arc.vram_mb else None
+        return {
+            "model_id": m.id, "ctx": ctx, "cache_type": cache_type,
+            "weights_mb": weights_mb, "max_ctx": m.context_length,
+            "vram_total_mb": total_mb,
+            "formula_mb": formula_mb,          # upper bound, reference only
+            "samples": vram_profile.samples(m.id, cache_type),
+            **est,
+        }
+
     @app.get("/admin/models/params")
     async def model_params(model_id: str):
         """Suggested sampling parameters with provenance. Tiers: the GGUF's
@@ -1115,7 +1206,10 @@ def create_app() -> FastAPI:
             except EngineCapabilityError as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
             except EngineError as e:
-                raise HTTPException(status_code=503, detail=str(e)) from e
+                msg = str(e)
+                if "exceeds the available context size" in msg:
+                    _alert("context_mismatch", msg, model=req.model)
+                raise HTTPException(status_code=503, detail=msg) from e
             return JSONResponse({
                 "id": cid, "object": "text_completion", "created": created,
                 "model": req.model,

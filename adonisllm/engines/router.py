@@ -56,6 +56,7 @@ def available_engines() -> list[dict]:
             "idle_seconds": (None if eng.last_used is None or not eng.loaded_model
                              else round(__import__("time").monotonic() - eng.last_used)),
             "vram_used_mb": eng.vram_used_mb(),
+            "gpu_active": getattr(eng, "gpu_active", None),
             "last_error": eng.last_error,
             "last_decision": getattr(eng, "last_decision", None),
         })

@@ -145,6 +145,12 @@
 
   <!-- ============ RIGHT: engines + system prompt + params ============ -->
   <section>
+    <div id="alerts" style="display:none;border:1px solid var(--bad);border-radius:8px;padding:8px;margin-bottom:8px">
+      <div class="row" style="justify-content:space-between">
+        <b style="color:var(--bad)">Needs your attention</b>
+        <button class="ghost" onclick="clearAlerts()">dismiss</button></div>
+      <div id="alertlist"></div>
+    </div>
     <h2>Engines</h2><div id="engines" class="eng">…</div>
     <h2>Project</h2>
     <div class="tag" style="margin:-4px 0 6px;line-height:1.45">
@@ -263,9 +269,60 @@ async function refreshEngines(){try{const d=await j("/admin/engines");
   $("engines").innerHTML=d.engines.map(e=>{
     let s=`<div style="margin:3px 0">${e.name}: <b class="${e.available?'on':'off'}">${e.available?"ready":"not built"}</b>`;
     if(e.loading)s+=` · <span style="color:var(--warn)">loading…</span> <button class="ghost" onclick="cancelLoad('${esc(e.name)}')">Cancel</button>`;
-    if(e.loaded_model)s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span>${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
+    if(e.loaded_model){
+      // A load that fell back to the CPU is NOT a healthy load. 2026-09-06 a
+      // SYCL child reported success and served from the CPU with nothing on
+      // screen saying so; only the token rate ever told us.
+      const gpu = e.gpu_active===true
+        ? `<span class="tag" style="color:var(--ok)" title="weights are on the Arc">GPU</span>`
+        : (e.gpu_active===false
+            ? `<span class="tag" style="color:var(--bad)" title="llama.cpp could not reach the GPU and is serving from the CPU — expect a crawl">⚠ CPU FALLBACK</span>`
+            : `<span class="tag" title="not determined">device ?</span>`);
+      s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span> ${gpu}${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
+    }
     if(e.last_error)s+=`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`;
     return s+"</div>"}).join("")}catch(e){}}
+// ---- context sizer -------------------------------------------------------
+// The numbers are MEASURED, not derived: the textbook KV formula overestimates
+// this fleet ~3.7x (it would refuse a 262k context that actually fits in
+// 12.3 GB). The server records what each real load cost and interpolates.
+let SIZER_MAX=262144;
+function sizerNum(){const n=$("ctxnum");let v=Math.max(1024,parseInt(n.value||"0",10)||1024);
+  $("ctxrange").value=Math.min(v,SIZER_MAX);sizerPaint(v)}
+function sizerMove(){const v=parseInt($("ctxrange").value,10);$("ctxnum").value=v;sizerPaint(v)}
+let _sizerT=null;
+function sizerPaint(v){clearTimeout(_sizerT);_sizerT=setTimeout(()=>sizerFetch(v),120)}
+async function sizerFetch(ctx){
+  if(!MODEL){$("sizertext").textContent="pick a model…";return}
+  try{
+    const d=await j(`/admin/models/vram?model_id=${encodeURIComponent(MODEL)}&ctx=${ctx}`);
+    const total=d.vram_total_mb||0, used=d.vram_mb;
+    if(d.basis==="unknown"||!used){
+      $("sizerfill").style.width="0%";
+      $("sizertext").innerHTML=`<span style="color:var(--warn)">no measurement yet for this model — load it once and this becomes exact.</span>`
+        +(d.formula_mb?` <span class="tag">textbook upper bound ${(d.formula_mb/1024).toFixed(1)} GB (runs high)</span>`:"");
+      return;
+    }
+    const pct=total?Math.min(100,used/total*100):0, fits=total?used<total:true;
+    $("sizerfill").style.width=pct.toFixed(1)+"%";
+    $("sizerfill").style.background=fits?"var(--ok)":"var(--bad)";
+    $("sizertext").innerHTML=
+      `<b>${(used/1024).toFixed(1)} GB</b> of ${(total/1024).toFixed(1)} GB`
+      +` · weights ${(d.weights_mb/1024).toFixed(1)} GB`
+      +` · ${d.per_token_kb} KB/token`
+      +` <span class="tag" title="${d.samples.length} real load(s) recorded">${d.basis}</span>`
+      +(fits?"":` <span style="color:var(--bad)">— will not fit</span>`)
+      +(d.max_ctx&&ctx>d.max_ctx?` <span style="color:var(--warn)">— above the model's ${d.max_ctx} limit</span>`:"");
+  }catch(e){$("sizertext").textContent="sizer: "+e.message}
+}
+async function refreshAlerts(){try{
+  const d=await j("/admin/alerts"); const a=d.alerts||[];
+  $("alerts").style.display=a.length?"block":"none";
+  $("alertlist").innerHTML=a.slice().reverse().map(x=>
+    `<div class="tag" style="margin:3px 0">${esc(x.text)}`
+    +(x.count>1?` <b>(x${x.count})</b>`:"")+`</div>`).join("");
+}catch(e){}}
+async function clearAlerts(){await j("/admin/alerts",{method:"DELETE"});refreshAlerts()}
 async function cancelLoad(engine){await P("/admin/engines/cancel",{engine:engine||null});
   await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);if(MODEL)pick(MODEL)}
 
@@ -335,6 +392,12 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
   renderBindModels();renderBindSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
+    if(m.context_length){
+      SIZER_MAX=m.context_length;
+      const r=$("ctxrange"); if(r){r.max=SIZER_MAX;
+        const cur=Math.min(parseInt($("ctxnum").value,10)||32768,SIZER_MAX);
+        r.value=cur; $("ctxnum").value=cur; sizerFetch(cur);}
+    }
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
     $("send").disabled=!m.loaded_on;
     $("modelcard").style.display="block";
@@ -355,6 +418,20 @@ async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).load
         <option value="llamacpp_sycl">llamacpp_sycl</option>
         <option value="llamacpp_vulkan">llamacpp_vulkan</option>
         <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option></select>
+    </div>
+    <div id="sizer" style="margin-top:8px;border:1px solid var(--edge);border-radius:8px;padding:8px">
+      <div class="row" style="align-items:center;gap:8px">
+        <span class="tag">context</span>
+        <input id="ctxrange" type="range" min="4096" max="262144" step="4096" value="32768"
+               oninput="sizerMove()" onchange="sizerMove()" style="flex:1">
+        <input id="ctxnum" type="number" min="1024" step="1024" value="32768"
+               oninput="sizerNum()" style="width:96px">
+      </div>
+      <div id="sizerbar" style="height:12px;border-radius:6px;background:var(--edge);overflow:hidden;margin:6px 0">
+        <div id="sizerfill" style="height:100%;width:0%;background:var(--ok);transition:width .15s"></div>
+      </div>
+      <div id="sizertext" class="tag">pick a model…</div>
+    </div>
       <button onclick="loadModel()">${m.loaded_on?"Reload":"Load"}</button>
       ${m.loaded_on?`<button class="danger" onclick="unloadModel('${esc(m.loaded_on)}')">Unload</button>`:""}
       <span id="loadstate" class="tag"></span></div>
@@ -377,7 +454,8 @@ async function rmNick(a){await j("/admin/aliases/"+encodeURIComponent(a),{method
   await refreshModels();pick(MODEL)}
 async function loadModel(){if(!MODEL)return;
   $("loadstate").innerHTML=`loading… (first load reads the whole file) <button class="ghost" onclick="cancelLoad(null)">Cancel</button>`;
-  try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value});
+  const _ctx=parseInt($("ctxnum")?.value||"0",10)||null;
+  try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value,ctx:_ctx});
     $("loadstate").textContent="loaded on "+r.engine;
     await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);pick(MODEL);
   }catch(e){$("loadstate").textContent="✗ "+e.message}}
@@ -698,7 +776,8 @@ function netInsert(){const name=$("netname").value.trim();
   $("netstatus").textContent=`[[${name}]] inserted into the prompt`}
 
 refreshServer();refreshEngines();refreshModels();pollJobs();
-let POLL=setInterval(()=>{refreshServer();refreshEngines()},8000);
+let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts()},8000);
+refreshAlerts();
 </script>
 <div id="tip"></div>
 <div id="help"></div>
@@ -872,6 +951,18 @@ const HELP=[
   "Host tools run on THIS box, so they cannot be dispatched by a client. Which ones a request receives is decided by the PROJECT the model is bound to: projects/&lt;project&gt;/tools.json lists names and namespace patterns (a trailing * grants the namespace, matched by prefix — no regex, per the engine law). Precedence is unchanged (explicit x_adonis_project &gt; binding &gt; none), the grant is applied both when the schemas are attached and when a call is dispatched, and the default everywhere is NOTHING: no grant file, or no binding at all, means no host tools.",
   "Your image tools stop following your coding model around. Before this, every model on the box was handed all 50 tools whatever it was bound to — so a coding assistant burned ~2,900 tokens of image-generation schemas on every message and would answer with a tool call instead of an answer. Now a project grants what it needs, and a model bound to nothing gets a clean prompt.",
   "🔧 Tools on the project row → tick sdnext_* and studio_* for your image project, leave a coding project empty. Editors (Zoo Code, Cline, Continue) can also opt a single turn out with the header X-Adonis-Tools: false, or opt into loading with X-Adonis-Autoload: true."],
+ ["Context sizer: what a context really costs",
+  "Move the context slider and the bar shows predicted VRAM against the card's real capacity, sourced from MEASUREMENT rather than arithmetic. Every successful load records what it actually cost (/proc fdinfo drm-total-local0); two loads at different context give a real per-token slope, one gives a rough figure, none says so honestly instead of inventing a number. The textbook KV formula is shown only as an upper bound because it runs high on this fleet: on a qwen35 9B it demands 17.4 GB at 262k, where the measured cost is 12.3 GB — a formula-driven sizer would refuse a context that fits.",
+  "Stop guessing whether a context will fit. Drag it, read the number, load it. Green means it fits on the card; red means it will not. The first load of a new model says 'no measurement yet' — load it once and the number becomes exact.",
+  "Measured on OmniClaw 9B: 32,768 ctx = 8,050 MB and 131,072 ctx = 9,878 MB, so 19.0 KB per token. The sizer then predicted 8,659 MB at 65,536 and the real load came in at 8,660 MB."],
+ ["When a load is secretly on the CPU",
+  "The engine card reads GPU or ⚠ CPU FALLBACK, taken from the child's own startup log ('no usable GPU', 'failed to initialize', 'compiled without support for GPU offload'). A llama.cpp child that cannot reach the accelerator does not fail — it loads, answers, and serves from the CPU.",
+  "A model that quietly runs on the processor instead of the Arc feels broken rather than slow, and nothing used to say why. Now the card tells you before you spend an hour wondering.",
+  "2026-09-06: a SYCL child reported a successful load while serving entirely from the CPU. The only evidence was the token rate. Now it says so."],
+ ["Needs your attention (alerts)",
+  "The server records operator-facing problems it detects while serving — most importantly a client whose context window exceeds what the loaded model holds. Repeats are counted rather than duplicated, so one misconfigured client cannot bury everything else.",
+  "Your editor extension and your model have to agree about how much context exists. When they do not, the extension just retries forever with nothing on screen explaining it. This panel names the mismatch and both numbers.",
+  "'request (120016 tokens) exceeds the available context size (65536 tokens)' — raise the model's context with the sizer, or lower the window in the client."],
  ["Nicknames: models as roles",
   "An alias registry maps stable purpose-names to model ids, resolved server-side on every request; aliases surface as first-class /v1/models cards, rename is live, and hot_swap re-targets the serving engine to the new occupant mid-session.",
   "Give a model a job title — 'coder', 'summarizer', 'main-brain'. Your apps ask for the job title forever; you quietly decide (and change) which model holds the job. No app ever needs an update.",
