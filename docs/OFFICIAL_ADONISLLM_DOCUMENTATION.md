@@ -253,10 +253,11 @@ pins store-wide — fixed). `hot_swap` now carries the new occupant's settings
 too, instead of loading it bare at defaults.
 
 **Runaway guard.** `max_output_tokens` (env `ADONIS_MAX_OUTPUT_TOKENS`,
-default 4096; 0 disables) is a hard server-side ceiling on generated tokens.
-A request that sends no `max_tokens` — or an absurd one — is clamped, so a
-thinking model that never stops cannot monopolise the single `-np 1` slot
-and hang the server. Raise it if you genuinely need longer outputs.
+default 8192; 0 disables) is the default `max_tokens` for a request that
+**omits** it — the only way a generation ran to the full window and hung the
+single `-np 1` slot. It is **not a ceiling**: an explicit `max_tokens` is
+always honoured, never clamped, so the full context window is always
+reachable when you ask for it.
 
 **Context sizer — measured, not derived.** `GET /admin/models/vram?model_id=&ctx=&cache_type=`
 returns the VRAM a context will cost and, critically, `basis`: `measured`

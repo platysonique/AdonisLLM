@@ -50,12 +50,12 @@ class Settings(BaseSettings):
     # 32768 clears that with room for an actual conversation. Per-model override
     # still works via the load option opts["ctx"].
     default_ctx: int = 32768
-    # Hard server-side ceiling on generated tokens per request. A client that
-    # sends no max_tokens (or a huge one) is clamped to this — so a runaway
-    # generation (e.g. a thinking model that won't stop) can't monopolize the
-    # single -np 1 slot and hang the server. Raise via ADONIS_MAX_OUTPUT_TOKENS;
-    # set 0 to disable the cap.
-    max_output_tokens: int = 4096
+    # Runaway guard — the DEFAULT max_tokens for a request that OMITS it (the
+    # only way a generation ran to the full window and hung the -np 1 slot).
+    # An explicit max_tokens is ALWAYS honoured, never clamped, so the full
+    # context window is always reachable on request. ADONIS_MAX_OUTPUT_TOKENS;
+    # 0 disables the guard (unset requests then run to the window).
+    max_output_tokens: int = 8192
     # Lazy prompt refs: inject a manifest + two navigation tools instead of
     # inlining every [[ref]]. Measured on the 'sdnext' project: 14,158 tokens
     # eager vs 1,452 lazy. Set False to restore full eager expansion.
