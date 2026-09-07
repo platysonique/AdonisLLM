@@ -444,6 +444,14 @@ class LlamaCppSyclEngine(Engine):
             "mirostat_eta": sp.mirostat_eta,
             "seed": sp.seed,
         }
+        if stream:
+            # llama-server defaults include_usage to FALSE (server-task.h:52),
+            # so a streamed turn carries NO token counts unless we ask. Always
+            # ask: the counts feed our own trace log, and whether they reach the
+            # CLIENT is decided upstream by that caller's own stream_options.
+            # Legal on both routes -- stream_options is registered in
+            # make_llama_cmpl_schema (server-schema.cpp:26), the SHARED schema.
+            body["stream_options"] = {"include_usage": True}
         if sp.max_tokens is not None:
             body["max_tokens"] = sp.max_tokens
         if sp.stop:
@@ -553,6 +561,15 @@ class LlamaCppSyclEngine(Engine):
                     try:
                         obj = _json.loads(chunk)
                     except ValueError:
+                        continue
+                    # The usage event is its OWN chunk with an empty
+                    # choices array (server-task.cpp:506-514). Read it before
+                    # the choices lookup and stop: there is no delta here.
+                    if obj.get("usage"):
+                        u = obj["usage"] or {}
+                        yield StreamDelta(usage=TokenUsage(
+                            prompt_tokens=u.get("prompt_tokens", 0),
+                            completion_tokens=u.get("completion_tokens", 0)))
                         continue
                     ch = (obj.get("choices") or [{}])[0]
                     if req.prompt is not None:
