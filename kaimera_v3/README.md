@@ -216,3 +216,35 @@ load its own (small) copy per child.** i.e., the Vulkan import interception must
 CLIP/mmproj buffer allocations, and the exporter must not be expected to cover them. Also
 make the refused-import path fail gracefully instead of asserting on NULL. This is what
 unblocks the operator's real model (OmniClaw is multimodal).
+
+## MMPROJ FIX SHIPPED — crash gone, but OmniClaw now loads with GARBAGE output (2026-09-07)
+
+Implemented the scoping fix in `ggml_backend_vk_buffer_type_alloc_buffer` (ggml-vulkan.cpp):
+a buffer whose size != the next expected shared weight buffer is treated as NON-shared
+(mmproj/CLIP or a probe alloc) and gets its own device copy; the shared-weight sequence
+(`st.next`) is left untouched; no more NULL→assert. Rebuilt build-v3-vulkan; verified in
+libggml-vulkan.so.
+
+Result on OmniClaw (NEOCODE, multimodal) via kaimera:
+- LOADS now (crash fixed): HTTP 200, warmup ok. The 3 vision buffers (536/385/260 MB)
+  correctly fell through to own copies ("treating as non-shared").
+- **But inference returns GARBAGE** — 16× "?" tokens. The SAME model + prompt on the plain
+  `llamacpp_vulkan` engine returns COHERENT output. So the model/template are fine and
+  **v3 is misplacing OmniClaw's shared main-model weights.**
+- Text-only (Dolphin-3B, Llama arch) stays CORRECT on v3. So the corruption is specific to
+  the larger / different-arch (Qwen3.5-9B) model.
+
+**Most likely cause — size-coincidence misordering (this vindicates #2 after all):** the
+import matches buffers by (order, size). A 9B model has many layer buffers of IDENTICAL
+size, so a partition/order difference between the SYCL and Vulkan allocators can hand
+importer buffer k the exporter's fd for a DIFFERENT same-sized buffer → right sizes, wrong
+bytes → garbage. Dolphin is small/simple enough to avoid it; OmniClaw is not.
+
+**Verified state:** v3 is CORRECT only for small text-only models. It is NOT correct for
+OmniClaw (loads, wrong output). Do NOT trust HTTP 200 / warmup — verify actual generation.
+
+**Next (the real robustness fix = #2, now justified):** stop matching weight buffers by
+(order,size). Ship a per-tensor manifest from the exporter {tensor name → buffer index,
+offset, nbytes}; on the importer, bind each tensor into the shared buffers by NAME, so
+identical-size buffers can never be swapped. Belt: also verify a checksum/first-tensor-name
+per buffer at import to catch drift loudly.
