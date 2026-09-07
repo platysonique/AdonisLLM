@@ -306,3 +306,26 @@ DECISION PENDING (operator): pursue the deep server-reuse fix, or keep single-SY
 correct, cache-reuse works via slot_prompt_similarity within a backend) as the interactive
 driver and reserve kaimera for batch. Single-SYCL measured: 1556 t/s prefill; turn-2 of a
 growing chat reused the prefix (re-prefilled 24 tok of 4658).
+
+## FIGURED OUT: reuse works for TEXT; OmniClaw blocked by multimodal + 262k VRAM (2026-09-07)
+
+Ran it down using docs/KAIMERA_ENGINE.md (v2 verified prompt_n≈1). The decode child was
+double-prefilling because (a) it inherited --mmproj → multimodal context → reuse disabled,
+and (b) the server prompt cache (default ON) saves+CLEARS idle slots on each new task,
+wiping the just-restored KV. Fixed the decode child: drop --mmproj + --cache-ram 0.
+
+DEFINITIVE RESULT (decode child's own prompt cache OFF, so any skip = the handoff):
+- TEXT-only (Dolphin-3B) on kaimera → decode prompt_eval = **1 token**. THE HANDOFF REUSE
+  WORKS. Mechanism intact, matches v2.
+- MULTIMODAL (OmniClaw) → decode STILL re-prefills the full prompt even with decode text-only.
+  The multimodal PREFILL child's saved slot isn't reused by decode (image-token handling in
+  the saved state differs). Multimodal-specific, not a general regression.
+- At 262k context, kaimera's SYCL prefill child OOMs (UR_RESULT_ERROR_OUT_OF_HOST_MEMORY):
+  two KV caches at 262k exceed 16GB. Runs only at moderate ctx (≤~98k for this 9B).
+
+BOTTOM LINE: kaimera is fast for TEXT models at moderate context (fixes committed, proven).
+For OmniClaw (multimodal) at 262k it hits BOTH a multimodal-reuse wall and a VRAM wall →
+single-engine SYCL is the correct driver there (one KV fits 262k; 1556 t/s prefill;
+cache-reuse via slot_prompt_similarity). Remaining kaimera work to serve OmniClaw fast would
+be: make the multimodal prefill child's KV reusable by a text decode child (deep, model-
+specific) AND fit two KV caches at high ctx (needs KV quant/partial-offload tuning).
