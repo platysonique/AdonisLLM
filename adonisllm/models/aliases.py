@@ -59,6 +59,30 @@ def resolve_opts(name: str) -> dict:
     return {}
 
 
+def opts_for_model(model_id: str) -> dict:
+    """Load settings from the nickname(s) that target this model.
+
+    resolve_opts() only fires when the caller NAMES the nickname. The UI and
+    most clients load by the model's real id, so the settings the operator
+    chose were silently dropped and default_ctx took over -- the load looked
+    fine and the context was wrong.
+
+    Exactly one nickname carrying settings -> use them. Two disagreeing ->
+    none, because picking one would be guessing which role was meant. Same
+    honesty as the MAIN/auto ambiguity law.
+    """
+    with _LOCK:
+        raw = _raw()
+    hits = [v["opts"] for v in raw.values()
+            if isinstance(v, dict) and v.get("model") == model_id
+            and isinstance(v.get("opts"), dict) and v["opts"]]
+    if len(hits) == 1:
+        return dict(hits[0])
+    if len(hits) > 1 and all(h == hits[0] for h in hits[1:]):
+        return dict(hits[0])        # several nicknames, same settings: no conflict
+    return {}
+
+
 def set_opts(alias: str, opts: dict) -> dict:
     """Attach load settings to an existing nickname. {} strips them."""
     with _LOCK:

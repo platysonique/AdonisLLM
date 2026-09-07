@@ -445,7 +445,9 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
         # Settings stored on the nickname fill only the fields this request
         # left unset -- an explicit value in the body always wins.
-        _nick = aliases.resolve_opts(body.model_id)
+        # by nickname first, then by the model it resolved to -- the UI loads
+        # by real id, which used to lose the settings entirely.
+        _nick = aliases.resolve_opts(body.model_id) or aliases.opts_for_model(m.id)
         for _k, _v in _nick.items():
             if getattr(body, _k, None) is None:
                 setattr(body, _k, _v)
@@ -703,7 +705,9 @@ def create_app() -> FastAPI:
                     # at what context. Without this an autoload silently fell
                     # back to default_ctx and a client configured for the
                     # bigger window broke the moment anything reloaded.
-                    await engine.load(model_path, **aliases.resolve_opts(req.model))
+                    _o = (aliases.resolve_opts(req.model)
+                          or aliases.opts_for_model(minfo.id if minfo else req.model))
+                    await engine.load(model_path, **_o)
                 except EngineError as e:
                     raise HTTPException(status_code=503, detail=str(e)) from e
             else:

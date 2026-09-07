@@ -287,3 +287,47 @@ this section still read as untouched.)*
       VERIFIED: unload to empty, then a cold autoload through the nickname came
       up at -c 98304 and streamed. Partially delivers the Phase 5 item
       "per-model persistent configs".
+
+## Phase 7 — UI: make the machine's real state visible (operator, 2026-09-07)
+*(Ordered. Each item exists because a REAL failure hid behind the current UI.)*
+
+- [x] **Nickname load settings apply by MODEL, not just by name** (defect found
+      2026-09-07): `resolve_opts()` only fired when the caller NAMED the
+      nickname. The UI and most clients load by the model's real id, so the
+      operator's stored ctx was silently dropped and `default_ctx` (32768) took
+      over — a load that reported success with the wrong context. Found live:
+      NEOCODE carried ctx 131072 while the running child had `-c 32768` and a
+      client believing 98000 was about to 400 again. `opts_for_model()` now
+      resolves settings from the nickname(s) TARGETING a model; exactly one
+      match wins, disagreeing matches yield none rather than guessing (same
+      honesty as the MAIN/auto ambiguity law). VERIFIED: load by real model id
+      -> `-c 131072`.
+- [ ] **Registry: capture the KV-cache metadata.** `registry.py` reads
+      `block_count` only. The sizer below cannot exist without
+      `{arch}.attention.head_count_kv` and `{arch}.attention.key_length`
+      (or `embedding_length`/`head_count`). Typed GGUF fields, never filename
+      guesses — the no-regex law applies.
+- [ ] **CONTEXT SIZER with live VRAM math** (operator ask): adjustable context
+      that computes the space it will take as you move it —
+      `KV bytes = 2 x n_layers x n_ctx x n_head_kv x head_dim x bytes_per_elem`,
+      with bytes_per_elem from the chosen `-ctk/-ctv` (f16 2, q8_0 ~1.06,
+      q4_0 ~0.56). Shows weights + KV + overhead against real VRAM, clamps to
+      what fits, and greys out what does not. Kills the whole class where a
+      load fails, or silently under-sizes, for arithmetic the server already
+      had the numbers to do.
+- [ ] **Load dialog shows the settings it is ABOUT to use**, pre-filled from
+      what is stored for that model, so a chosen number is never silently
+      replaced by a default.
+- [ ] **Engine card tells the truth about GPU vs CPU.** 2026-09-06: a SYCL
+      child started, reported success, and served from the CPU because
+      ggml_sycl_init failed — nothing in the UI said so, and only the token
+      rate ever revealed it. A load that fell back to CPU is not a healthy
+      load; say so on the card.
+- [ ] **Client context-mismatch warning.** The server sees every request and
+      knows its own limit. One line — "a client sent 100,459 tokens; this model
+      holds 98,304" — replaces an entire evening of a client retrying on a
+      40-second timer with nothing on screen explaining it.
+- [ ] Live VRAM bar in the header (`vram_used_mb` already exists, just unshown)
+- [ ] Recent-errors panel (`last_error` is already tracked per engine, buried)
+- [ ] Nickname editor showing target AND load settings together (the project
+      tool-grants panel is the pattern to copy)
