@@ -240,6 +240,11 @@ class LlamaCppSyclEngine(Engine):
             "-c", ctx,
             "--embeddings",             # enable /v1/embeddings on the child
             "-np", str(opts.get("parallel", 1)),
+            # KV cache reuse: keep the already-computed conversation prefix across
+            # turns and reuse chunks >= N tokens even when the history shifts in the
+            # middle (a trimmed/edited earlier message), so a growing chat only pays
+            # for the NEW tokens instead of re-prefilling the whole thing each turn.
+            "--cache-reuse", str(opts.get("cache_reuse", 256)),
         ]
         if opts.get("reranker"):
             # Reranker: --reranking = embedding mode + RANK pooling (verified
