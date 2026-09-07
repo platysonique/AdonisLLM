@@ -39,7 +39,7 @@ class RingHandler(logging.Handler):
                     "t": record.created,
                     "level": record.levelname,
                     "name": record.name,
-                    "msg": msg[:4000],
+                    "msg": msg[:20000],
                 })
         except Exception:
             return
@@ -49,7 +49,10 @@ def install() -> None:
     """Attach to the loggers that actually carry server traffic."""
     h = RingHandler()
     h.setLevel(logging.INFO)
-    for name in ("", "uvicorn", "uvicorn.error", "uvicorn.access", "adonisllm"):
+    # ROOT plus only the loggers uvicorn marks propagate=False. Attaching to
+    # "adonisllm" as well stored every record TWICE -- once here and once via
+    # propagation to root -- and the model trace showed every thought doubled.
+    for name in ("", "uvicorn.error", "uvicorn.access"):
         lg = logging.getLogger(name)
         if not any(isinstance(x, RingHandler) for x in lg.handlers):
             lg.addHandler(h)
@@ -57,12 +60,22 @@ def install() -> None:
             lg.setLevel(logging.INFO)
 
 
-def tail(limit: int = 300, after: int = 0, level: str = "") -> dict:
-    """Newest `limit` lines, or everything after `after` when polling live."""
+MODEL_LOGGER = "adonisllm.model"     # the inference trace lives on this name
+
+
+def tail(limit: int = 300, after: int = 0, level: str = "",
+         name: str = "") -> dict:
+    """Newest `limit` lines, or everything after `after` when polling live.
+
+    `name` filters by logger — "adonisllm.model" is the inference trace
+    (what went in, what it thought, what it said).
+    """
     with _LOCK:
         rows = list(_RING)
     if after:
         rows = [r for r in rows if r["seq"] > after]
+    if name:
+        rows = [r for r in rows if r["name"] == name]
     if level:
         want = level.upper()
         rows = [r for r in rows if r["level"] == want]

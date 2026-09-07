@@ -402,3 +402,21 @@ this section still read as untouched.)*
       partial and starts a new one instead of resuming. Not yet root-caused
       (candidates: per-attempt token in the blob name, xet chunking). Until
       fixed, a restart during a large download costs the whole transfer.
+- [x] **Model trace in the live log** (operator ask, 2026-09-07): "show exactly
+      what the model is doing - verbatim. every thought, what it intakes, and
+      what its says in final." New log source **model**, colour-coded:
+        ▶ IN    model | N msgs, N chars | project | tools — plus the human's
+                actual last line (capped; a 100k editor prompt would bury the
+                rest, and he said a name is enough)
+        … THINK the reasoning channel, VERBATIM
+        ⚙ CALL  tool name + full arguments
+        ◀ SAY   the final answer, VERBATIM
+        · usage prompt/completion tokens
+      Three defects found and fixed while verifying, none of which the first
+      version showed: (1) EVERY line was duplicated, because the ring handler
+      sat on both "adonisllm" and root and the record propagated to both;
+      (2) streamed tool calls arrive as FRAGMENTS, so each delta logged its own
+      "None(" line — merged by index now; (3) req.model can be an absolute path
+      once MAIN/an alias resolves, so the label is shortened.
+      VERIFIED against the operator's own live session: thought, exact
+      execute_command with arguments, and final answer all captured.

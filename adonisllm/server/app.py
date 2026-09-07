@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import signal
 import time
@@ -849,6 +850,69 @@ def create_app() -> FastAPI:
                     "tell me plainly what you did and what the outcome was. "
                     "If something failed, say so and why."))
 
+    _MODEL_LOG = logging.getLogger(logbuf.MODEL_LOGGER)
+
+    def _trace_intake(req, project, tool_names) -> None:
+        """What went IN. Names and shapes, not the whole prompt -- dumping a
+        100k-token editor prompt would bury everything else."""
+        try:
+            msgs = req.messages or []
+            chars = sum(len(getattr(m, "content", "") or "") for m in msgs)
+            last = ""
+            for m in reversed(msgs):
+                if getattr(m, "role", "") == "user":
+                    last = (getattr(m, "content", "") or "").strip()
+                    break
+            if len(last) > 400:
+                last = last[:400] + f"… (+{len(last) - 400} chars)"
+            _MODEL_LOG.info(
+                "▶ IN  %s | %d msgs, %d chars%s%s\n    ask: %s",
+                _label(req.model), len(msgs), chars,
+                f" | project {project}" if project else "",
+                f" | tools {len(tool_names)}" if tool_names else "",
+                last or "(no user turn)")
+        except Exception:
+            pass
+
+    def _label(model: str) -> str:
+        """A name a human can scan. req.model may be a full path once MAIN or
+        an alias has been resolved."""
+        m = str(model or "?")
+        return m.split("/")[-1] if "/" in m else m
+
+    def _trace_out(model: str, reasoning: str, text: str,
+                   tool_calls=None, usage=None) -> None:
+        """What it THOUGHT and what it SAID — verbatim, both."""
+        try:
+            if reasoning and reasoning.strip():
+                _MODEL_LOG.info("… THINK %s\n%s", _label(model), reasoning.rstrip())
+            # Streamed tool calls arrive as FRAGMENTS -- a name in one delta,
+            # argument text split across many. Logging each delta produced a
+            # wall of "None(" lines. Merge by index first.
+            merged: dict = {}
+            for c in (tool_calls or []):
+                if not isinstance(c, dict):
+                    continue
+                idx = c.get("index", 0)
+                fn = c.get("function") or {}
+                cur = merged.setdefault(idx, {"name": None, "args": []})
+                if fn.get("name"):
+                    cur["name"] = fn["name"]
+                if fn.get("arguments"):
+                    cur["args"].append(fn["arguments"])
+            for idx in sorted(merged):
+                c = merged[idx]
+                _MODEL_LOG.info("⚙ CALL %s %s(%s)", _label(model),
+                                c["name"] or "?", "".join(c["args"])[:800])
+            if text and text.strip():
+                _MODEL_LOG.info("◀ SAY %s\n%s", _label(model), text.rstrip())
+            if usage:
+                _MODEL_LOG.info("· usage %s prompt=%s completion=%s", _label(model),
+                                getattr(usage, "prompt_tokens", "?"),
+                                getattr(usage, "completion_tokens", "?"))
+        except Exception:
+            pass
+
     @app.post("/v1/chat/completions")
     async def chat_completions(
         body: ChatCompletionRequest,
@@ -901,6 +965,8 @@ def create_app() -> FastAPI:
         await _resolve_server_tools(engine, req, _project, use_host_tools=want_tools)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
+        _trace_intake(req, _project,
+                      [((t.get("function") or {}).get("name")) for t in (req.tools or [])])
 
         if not body.stream:
             try:
@@ -912,6 +978,8 @@ def create_app() -> FastAPI:
                 if "exceeds the available context size" in msg:
                     _alert("context_mismatch", msg, model=req.model)
                 raise HTTPException(status_code=503, detail=msg) from e
+            _trace_out(req.model, res.reasoning or "", res.text or "",
+                       res.tool_calls, res.usage)
             return JSONResponse({
                 "id": cid, "object": "chat.completion", "created": created,
                 "model": req.model,
@@ -936,23 +1004,34 @@ def create_app() -> FastAPI:
                     "choices": [{"index": 0, "delta": {"role": "assistant"},
                                  "finish_reason": None}]}
             yield f"data: {json.dumps(head)}\n\n"
+            _think: list[str] = []          # accumulated so the trace is verbatim
+            _said: list[str] = []
+            _calls: list = []
             try:
                 async for d in engine.stream(req):
                     delta: dict = {}
                     if d.text and d.channel == "reasoning":
                         delta["reasoning_content"] = d.text
+                        _think.append(d.text)
                     elif d.text:
                         delta["content"] = d.text
+                        _said.append(d.text)
                     if d.tool_call:
                         delta["tool_calls"] = [d.tool_call]
+                        _calls.append(d.tool_call)
                     chunk = {"id": cid, "object": "chat.completion.chunk",
                              "created": created, "model": req.model,
                              "choices": [{"index": 0, "delta": delta,
                                           "finish_reason": d.finish_reason}]}
                     yield f"data: {json.dumps(chunk)}\n\n"
             except (EngineError, EngineCapabilityError) as e:
-                err = {"error": {"message": str(e), "type": "engine_error"}}
+                msg = str(e)
+                if "exceeds the available context size" in msg:
+                    _alert("context_mismatch", msg, model=req.model)
+                _MODEL_LOG.error("✗ %s %s", req.model, msg)
+                err = {"error": {"message": msg, "type": "engine_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
+            _trace_out(req.model, "".join(_think), "".join(_said), _calls)
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
@@ -1137,6 +1216,11 @@ def create_app() -> FastAPI:
         llama.cpp says things like "no usable GPU" that never reach us.
         Poll with `after` to stream only what is new.
         """
+        if source == "model":
+            # the inference trace: what went in, what it thought, what it said
+            return {"source": "model",
+                    **logbuf.tail(limit=limit, after=after, level=level,
+                                  name=logbuf.MODEL_LOGGER)}
         if source and source != "server":
             try:
                 eng = get_engine(source)

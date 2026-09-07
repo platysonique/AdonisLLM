@@ -195,6 +195,7 @@
     <div class="module" id="logcard" style="margin-top:12px">
       <h2><span style="cursor:pointer" onclick="logCollapse()" title="collapse / expand">▾</span> Live log
         <select id="logsrc" onchange="logSwitch()" style="font-size:11px;padding:2px 6px">
+          <option value="model">model (what it thinks &amp; says)</option>
           <option value="server">server</option>
           <option value="llamacpp_sycl">llamacpp_sycl child</option>
           <option value="llamacpp_vulkan">llamacpp_vulkan child</option>
@@ -414,8 +415,13 @@ let LOG_SRC="server", LOG_SEQ=0, LOG_PAUSED=false, LOG_ROWS=[], LOG_TIMER=null;
 const LOG_MAX=1500;
 function logLine(r){
   const t=r.t?new Date(r.t*1000).toLocaleTimeString():"";
-  const col=r.level==="ERROR"?"var(--bad)":r.level==="WARNING"?"var(--warn)"
-           :r.level==="CHILD"?"var(--dim)":"inherit";
+  let col=r.level==="ERROR"?"var(--bad)":r.level==="WARNING"?"var(--warn)"
+         :r.level==="CHILD"?"var(--dim)":"inherit";
+  const m=r.msg||"";
+  if(m.startsWith("▶ IN"))      col="var(--acc)";
+  else if(m.startsWith("… THINK")) col="var(--dim)";
+  else if(m.startsWith("◀ SAY"))   col="var(--good)";
+  else if(m.startsWith("⚙ CALL"))  col="var(--warn)";
   return `<div style="color:${col};white-space:pre-wrap;word-break:break-word">`
         +`<span style="opacity:.55">${t}</span> ${esc(r.msg)}</div>`;
 }
@@ -434,12 +440,13 @@ async function logPoll(){
     // fetch is in flight otherwise lands server lines in the child view.
     const want=LOG_SRC;
     try{
-      const q=want==="server"
-        ? `/admin/logs?source=server&after=${LOG_SEQ}&limit=400`
+      const incremental = (want==="server"||want==="model");
+      const q=incremental
+        ? `/admin/logs?source=${want}&after=${LOG_SEQ}&limit=400`
         : `/admin/logs?source=${encodeURIComponent(want)}&limit=400`;
       const d=await j(q);
       if(want===LOG_SRC){                       // still the view we asked for
-        if(want==="server"){
+        if(incremental){
           if(d.lines&&d.lines.length){LOG_ROWS=LOG_ROWS.concat(d.lines).slice(-LOG_MAX);
             LOG_SEQ=d.last_seq||LOG_SEQ; logRender();}
         }else{ // child logs are a whole-file tail, so replace rather than append
