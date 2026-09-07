@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 290fb4676..537fdfedd 100644
+index 290fb4676..54dff3e8b 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 @@ -92,6 +92,14 @@
@@ -27,7 +27,7 @@ index 290fb4676..537fdfedd 100644
          info.devices[i].smpbo = prop.get_local_mem_size();
          info.devices[i].warp_size = WARP_SIZE;
          info.devices[i].usm_system_support = device.has(sycl::aspect::usm_system_allocations);
-@@ -543,6 +552,68 @@ inline void free_aligned_mem_host(void * memblock) {
+@@ -543,6 +552,69 @@ inline void free_aligned_mem_host(void * memblock) {
  
  // sycl buffer
  
@@ -79,16 +79,17 @@ index 290fb4676..537fdfedd 100644
 +// the same layout rules, so buffer k there is buffer k here.
 +#include <mutex>
 +static std::mutex                                g_kaimera_w_mu;
-+static std::vector<std::pair<void *, size_t>>    g_kaimera_w_allocs;
++struct kaimera_w_alloc { void * ptr; size_t size; queue_ptr stream; };
++static std::vector<kaimera_w_alloc>              g_kaimera_w_allocs;
 +static bool                                       g_kaimera_w_exported = false;
-+static void kaimera_weights_register(void * p, size_t size) {
++static void kaimera_weights_register(void * p, size_t size, queue_ptr stream) {
 +    std::lock_guard<std::mutex> lk(g_kaimera_w_mu);
-+    if (!g_kaimera_w_exported) g_kaimera_w_allocs.emplace_back(p, size);
++    if (!g_kaimera_w_exported) g_kaimera_w_allocs.push_back({p, size, stream});
 +}
 +static void kaimera_weights_forget(void * p) {
 +    std::lock_guard<std::mutex> lk(g_kaimera_w_mu);
 +    for (auto it = g_kaimera_w_allocs.begin(); it != g_kaimera_w_allocs.end(); ++it)
-+        if (it->first == p) { g_kaimera_w_allocs.erase(it); return; }
++        if (it->ptr == p) { g_kaimera_w_allocs.erase(it); return; }
 +}
 +// ===== end KAIMERA v3 registry =====
 +// ===== end KAIMERA v2 helpers =====
@@ -96,7 +97,7 @@ index 290fb4676..537fdfedd 100644
  struct ggml_backend_sycl_buffer_context {
      int device;
      void * dev_ptr = nullptr;
-@@ -560,6 +631,7 @@ struct ggml_backend_sycl_buffer_context {
+@@ -560,6 +632,7 @@ struct ggml_backend_sycl_buffer_context {
          }
  
      ~ggml_backend_sycl_buffer_context() {
@@ -104,7 +105,7 @@ index 290fb4676..537fdfedd 100644
          if (dev_ptr != nullptr) {
              ggml_sycl_set_device(device);
              if (is_usm_system)
-@@ -955,6 +1027,15 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
+@@ -955,6 +1028,15 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
              GGML_LOG_ERROR("%s: can't allocate %zu Bytes of memory on host\n", __func__, size);
              return nullptr;
          }
@@ -116,11 +117,11 @@ index 290fb4676..537fdfedd 100644
 +            GGML_LOG_ERROR("%s: kaimera exportable alloc failed (%zu B)\n", __func__, size);
 +            return nullptr;
 +        }
-+        if (kaimera_weight_export_on()) kaimera_weights_register(dev_ptr, size);   // KAIMERA v3
++        if (kaimera_weight_export_on()) kaimera_weights_register(dev_ptr, size, stream);   // KAIMERA v3
      } else {
          SYCL_CHECK(CHECK_TRY_ERROR(dev_ptr = (void *)ggml_sycl_malloc_device(size, *stream)));
          if (!dev_ptr) {
-@@ -972,6 +1053,9 @@ catch (sycl::exception const &exc) {
+@@ -972,6 +1054,9 @@ catch (sycl::exception const &exc) {
  }
  
  static size_t ggml_backend_sycl_buffer_type_get_alignment(ggml_backend_buffer_type_t buft) {
@@ -130,7 +131,7 @@ index 290fb4676..537fdfedd 100644
      return SYCL_BUFFER_ALIGNMENT;
      GGML_UNUSED(buft);
  }
-@@ -6892,7 +6976,82 @@ bool ggml_backend_sycl_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tens
+@@ -6892,7 +6977,83 @@ bool ggml_backend_sycl_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tens
  catch (const sycl::exception &) { return false; }
  catch (...)                     { return false; }
  
@@ -175,7 +176,7 @@ index 290fb4676..537fdfedd 100644
 +// dma-buf fd per weight buffer and serves {layout rules + sizes + fds} on a
 +// persistent thread. Idempotent: a second loader (draft model) is a no-op.
 +extern "C" bool ggml_backend_sycl_kaimera_export_weights(const char * sock) {
-+    std::vector<std::pair<void *, size_t>> allocs;
++    std::vector<kaimera_w_alloc> allocs;
 +    {
 +        std::lock_guard<std::mutex> lk(g_kaimera_w_mu);
 +        if (g_kaimera_w_exported) return true;
@@ -183,15 +184,16 @@ index 290fb4676..537fdfedd 100644
 +        allocs = g_kaimera_w_allocs;
 +    }
 +    if (allocs.empty()) { GGML_LOG_ERROR("kaimera v3: no weight buffers to export\n"); return false; }
-+    // every upload must be complete before another API reads the bytes
-+    dpct::get_current_device().queues_wait();
-+    auto & q = *dpct::get_current_device().default_queue();
++    // every upload must be complete before another API reads the bytes:
++    // wait on each buffer's OWN queue — the one its writes were issued on
++    // (exactly how v2 publishes: bctx->stream->wait() then export on that queue)
 +    std::vector<int>      fds;
 +    std::vector<uint64_t> sizes;
 +    for (auto & a : allocs) {
-+        int fd = kaimera_export_fd(q, a.first);
-+        if (fd < 0) { GGML_LOG_ERROR("kaimera v3: export fd failed for %zu B\n", a.second); return false; }
-+        fds.push_back(fd); sizes.push_back((uint64_t) a.second);
++        a.stream->wait();
++        int fd = kaimera_export_fd(*a.stream, a.ptr);
++        if (fd < 0) { GGML_LOG_ERROR("kaimera v3: export fd failed for %zu B\n", a.size); return false; }
++        fds.push_back(fd); sizes.push_back((uint64_t) a.size);
 +    }
 +    const uint64_t align    = 4096;
 +    const uint64_t max_size = (uint64_t) dpct::get_current_device().get_max_mem_alloc_size();

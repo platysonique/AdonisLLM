@@ -1,10 +1,11 @@
 # Kaimera v3 — shared weights (one model load, two runtimes)
 
-**Status honesty (2026-09-07):** WRITTEN and COMMITTED (vendor commit `cbe849ccd` on top of
-v2 FINAL `6af85ce70`, upstream base `458681e1d`). Compiled into isolated build dirs
-(`vendor/llama.cpp/build-v3-sycl`, `build-v3-vulkan`) — see the build logs for the
-result at commit time. **NOT yet run. NOT verified.** Gated OFF by default. Nothing
-below is claimed working until the gates at the bottom pass.
+**Status honesty (2026-09-07):** WRITTEN and COMMITTED — vendor commits `cbe849ccd` + fix-up `970241d1f` on
+top of v2 FINAL `6af85ce70` (upstream base `458681e1d`). **Both backends COMPILE** into isolated dirs
+(`vendor/llama.cpp/build-v3-vulkan`, `build-v3-sycl`); the v3 paths are present in the built
+`libggml-vulkan.so`, `libggml-sycl.so` and `libllama.so`, and each v3 `llama-server` links its own
+libraries — the live `build/` and `build-vulkan/` binaries are untouched. **NOT yet run. NOT verified.**
+Gated OFF by default. Nothing below is claimed working until the gates at the bottom pass.
 
 ## What it is
 Kaimera v0–v2 ran two llama.cpp children (SYCL prefill, Vulkan decode) each holding a
