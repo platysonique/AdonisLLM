@@ -51,6 +51,33 @@ ones: `run/bin/adonisllm-kaimera_prefill_sycl -> build-v3-sycl/bin/llama-server`
 `run/bin/adonisllm-kaimera_decode_vulkan -> build-v3-vulkan/bin/llama-server`
 (the plain `adonisllm-llamacpp_*` links can stay on the v2 builds).
 
+## FIRST TEST (2026-09-07) — gate 1 FAILED SAFELY (layout drift)
+
+Enabled via `ADONIS_KAIMERA_SHARED_WEIGHTS=true`, loaded OmniClaw-Qwen3.5-9B
+(Q4_K_M) on `engine=kaimera`. The SYCL exporter and Vulkan importer computed
+**different buffer splits**, and the strict size-match refused (no corruption):
+
+    kaimera v3: weight buffer 0 size mismatch — exporter 4291686400 B (~3.997 GiB),
+    importer 922435584 B (~0.859 GiB): layout drift, refusing
+
+Root cause (open): the two backends do NOT pool weights into the same buffers.
+SYCL packs up to its Level-Zero max single alloc (~4 GiB on Arc) into one
+buffer; Vulkan split the first buffer at ~922 MB. My assumption that mirroring
+`get_max_size` (I returned the exporter's max) + alignment + padding would make
+`ggml_backend_alloc_ctx_tensors_from_buft` walk identically is WRONG — Vulkan's
+alloc walk still broke the run at a different point (suballocation_block_size,
+or the buffer-type max is consulted elsewhere / a per-tensor cap intervenes).
+The safety worked exactly as designed: refused, no misplacement, child exited.
+
+NEXT (to make gate 1 pass): make the two allocation walks provably identical —
+options: (a) force BOTH backends to one buffer-per-tensor (max_size = per-tensor
+size) so there is no pooling to disagree on; (b) drive the Vulkan split from the
+exporter's actual per-buffer `sizes[]` (I send them — consume them as the split
+plan instead of re-deriving); (c) trace WHY Vulkan split at 922 MB despite the
+4 GiB max_size override (suballocation_block_size vs max_buffer_size). (b) is the
+most robust: the exporter already dictates the sizes; the importer should obey
+them, not recompute.
+
 ## The gates — these decide when v3 is done
 1. **Loads:** Vulkan log shows `kaimera v3: imported weight buffer k/n` for every weight
    buffer; SYCL log shows `exported n weight buffer(s)`; no `size mismatch`.
