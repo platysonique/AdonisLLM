@@ -104,3 +104,23 @@ Rebuild both backends, then run the gates. The gates, not the apply, decide the 
   compile-verified only.
 - MoE/split-expert tensors take the loader's existing `weight == nullptr` path (unaffected);
   a vision `mmproj` loads after the main model (its buffers allocate normally).
+
+
+## SECOND TEST SESSION (2026-09-07, vendor bef0ebe10) — real blocker: the load path
+
+Fixed two real bugs: (1) the 4GiB-vs-880MiB cap → shared 512 MiB cap; (2) on a MULTIMODAL
+model the vision mmproj loads first and my global registry exported ITS 16 KB buffer as
+'buffer 0' → switched to exporting exactly the weight ctx's buffers in order.
+
+**Unresolved blocker:** on this build the SYCL child loads an 8B text model in ~3.7s with
+NO `load_tensors` buffer report and NO `load_all_data` DEBUG trace at all (traces are
+gated on KAIMERA_WEIGHT_EXPORT, which IS set on the child; the child IS the freshly-built
+binary). So the weight-load path never reaches the export hook, and v3 silently no-ops to
+TWO copies. Safe (strict size-match + graceful fallback both hold; no crash/corruption).
+
+**Next session (focused, not blind):** trace the ACTUAL weight path in this llama.cpp —
+does `load_all_data` run at all for a SYCL-offloaded model here? where are the device
+weight buffers created (alloc_buffer with kaimera_enabled)? Add a GGML_LOG at
+ggml_backend_sycl_buffer_type_alloc_buffer to confirm the exportable branch is taken and
+count/size the weight buffers. The export must hook wherever THOSE land, which may not be
+load_all_data's end in this build. Also handle multimodal (export main + mmproj, matched).
