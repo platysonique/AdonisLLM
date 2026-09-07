@@ -347,3 +347,19 @@ this section still read as untouched.)*
       selection, so seeding it before the render was silently wiped — sizerInit
       now runs after innerHTML. VERIFIED in-browser: box 98,304, slider 98,304,
       card "context 98,304", child `-c 98304`, zero console errors.
+- [x] **Left column split into module cards** (operator, 2026-09-07). One
+      scrolling column meant a long HuggingFace search pushed the on-disk list
+      off screen. Now four independent cards — HF access, Search (scrolls in
+      place), Downloading (own card, per-job progress bar, live count, honest
+      "nothing downloading" empty state), On disk (own card, count, scrolls in
+      place). Each body scrolls INSIDE itself with overscroll containment, so
+      no panel can shove another away.
+- [x] **The loaded model in Engines is clickable** — fills the information
+      card. `loaded_model` is a PATH, so it resolves through MODELS (id+path)
+      rather than guessing an id from the filename, and says so plainly when a
+      model was loaded from outside the models dir. VERIFIED: click populated
+      the card, state row "loaded on llamacpp_vulkan · context 262,144", and
+      the sizer seeded to 262,144.
+- NOTE for future UI work: `/ui` is a FileResponse re-read per request, so UI
+  edits need NO server restart. Restarting to see a CSS change unloads the
+  operator's model for nothing.

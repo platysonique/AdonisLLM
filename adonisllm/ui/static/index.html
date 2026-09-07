@@ -58,6 +58,18 @@
   summary{cursor:pointer;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:1px}
   #status{font:11px var(--mono);color:var(--dim);margin-top:6px;min-height:15px}
   .eng{font:12px var(--mono)} .eng b.on{color:var(--good)} .eng b.off{color:var(--bad)}
+  /* Left column = independent module cards. Each scrolls INSIDE itself so a
+     long HF search can never push the on-disk list off the screen. */
+  .module{background:var(--panel);border:1px solid var(--edge);border-radius:10px;
+          padding:10px 11px;margin:0 0 12px}
+  .module>h2{margin:0 0 7px}
+  .modbody{overflow-y:auto;overscroll-behavior:contain}
+  .modbody.tall{max-height:320px}
+  .modbody.mid{max-height:230px}
+  .modbody.short{max-height:170px}
+  .modempty{color:var(--dim);font-size:11px;padding:6px 2px}
+  .eng .clickable{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+  .eng .clickable:hover{color:var(--acc)}
   .tok{color:var(--good)}
   .filerow{display:flex;justify-content:space-between;align-items:center;gap:8px;
     font:12px var(--mono);padding:4px 0;border-bottom:1px solid var(--edge)}
@@ -113,22 +125,35 @@
 <main>
   <!-- ============ LEFT: models ============ -->
   <section>
-    <h2>HuggingFace access</h2>
-    <div class="row">
-      <input id="hftoken" type="password" placeholder="HF token (optional — for gated/private)">
-      <button class="ghost" onclick="saveToken()">Save</button>
+    <div class="module">
+      <h2>HuggingFace access</h2>
+      <div class="row">
+        <input id="hftoken" type="password" placeholder="HF token (optional — for gated/private)">
+        <button class="ghost" onclick="saveToken()">Save</button>
+      </div>
+      <div id="tokstate" class="tag"></div>
     </div>
-    <div id="tokstate" class="tag"></div>
-    <h2>Browse &amp; download</h2>
-    <div class="row">
-      <input id="hfq" placeholder="search HF… (e.g. Qwen3.6 GGUF)" onkeydown="if(event.key==='Enter')hfSearch()">
-      <button onclick="hfSearch()">Search</button>
+
+    <div class="module">
+      <h2>Search HuggingFace</h2>
+      <div class="row">
+        <input id="hfq" placeholder="search HF… (e.g. Qwen3.6 GGUF)" onkeydown="if(event.key==='Enter')hfSearch()">
+        <button onclick="hfSearch()">Search</button>
+      </div>
+      <div id="hfresults" class="modbody tall"></div>
+      <div id="hffiles" class="modbody mid"></div>
     </div>
-    <div id="hfresults"></div>
-    <div id="hffiles"></div>
-    <div id="dljobs"></div>
-    <h2>Local models <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="refreshModels(true)">↻ Refresh</button></h2>
-    <div id="models"></div>
+
+    <div class="module">
+      <h2>Downloading <span id="dlcount" class="tag"></span></h2>
+      <div id="dljobs" class="modbody short"></div>
+    </div>
+
+    <div class="module">
+      <h2>On disk <span id="diskcount" class="tag"></span>
+        <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="refreshModels(true)">↻ Refresh</button></h2>
+      <div id="models" class="modbody tall"></div>
+    </div>
   </section>
 
   <!-- ============ CENTER: card + playground ============ -->
@@ -266,6 +291,11 @@ async function shutdownServer(){
 
 /* ---------- engines ---------- */
 let ENGINES=[];
+function pickByPath(path){
+  const m=(MODELS||[]).find(x=>x.path===path);
+  if(m){pick(m.id);document.getElementById("modelcard")?.scrollIntoView({behavior:"smooth",block:"nearest"});}
+  else status("that model is not in the on-disk list (loaded from outside models dir?)");
+}
 async function refreshEngines(){try{const d=await j("/admin/engines");
   ENGINES=d.engines||[];
   $("engines").innerHTML=d.engines.map(e=>{
@@ -282,7 +312,10 @@ async function refreshEngines(){try{const d=await j("/admin/engines");
             : `<span class="tag" title="not determined">device ?</span>`);
       const rc = e.loaded_ctx
         ? ` <span class="tag" style="color:var(--ok)" title="context the running child was started with">ctx ${e.loaded_ctx.toLocaleString()}</span>` : "";
-      s+=` · <span class="tok">${e.loaded_model.split('/').pop()}</span> ${gpu}${rc}${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
+      // Clicking the loaded model fills the information card. loaded_model is
+      // a PATH; MODELS carries id+path, so resolve through that rather than
+      // guessing an id from the filename.
+      s+=` · <span class="tok clickable" title="show this model's card" onclick="pickByPath('${esc(e.loaded_model)}')">${e.loaded_model.split('/').pop()}</span> ${gpu}${rc}${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
     }
     if(e.last_error)s+=`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`;
     return s+"</div>"}).join("");paintRunningCtx()}catch(e){}}
@@ -349,7 +382,10 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
       ${m.is_embedder?`<span class="pill" style="background:#2c2440;color:#c4a8e8">embedder</span>`:""}
       ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}”</span>`).join("")}
       <span class="pill ${m.loaded_on?'loaded':'unloaded'}">${m.loaded_on?('loaded @ '+m.loaded_on):'not loaded'}</span>
-      <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("");MODELS=d.models||[];renderBindModels();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
+      <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")
+    || `<div class="modempty">no models in the models dir yet — search above and download one</div>`;
+  $("diskcount").textContent=(d.models||[]).length+" on disk";
+  MODELS=d.models||[];renderBindModels();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
 
 let BINDINGS={}, MODELS=[], BINDTARGET="";
 async function loadBindings(){
@@ -508,11 +544,26 @@ async function hfFiles(repo){$("hffiles").innerHTML="<div class='tag'>listing fi
         <button class="ghost" onclick="dl('${esc(repo)}','${esc(f.filename)}')">Get</button></span></div>`).join("")+
       `</div>`}
   catch(e){$("hffiles").innerHTML=`<div class='tag'>error: ${e.message}</div>`}}
+function seedEmptyPanels(){
+  if($("hfresults")&&!$("hfresults").innerHTML.trim())
+    $("hfresults").innerHTML=`<div class="modempty">search above to browse HuggingFace</div>`;
+  if($("dljobs")&&!$("dljobs").innerHTML.trim())
+    $("dljobs").innerHTML=`<div class="modempty">nothing downloading</div>`;
+}
 async function dl(repo,filename){await P("/admin/models/download",{repo_id:repo,filename});pollJobs()}
 async function pollJobs(){const d=await j("/admin/models/downloads");
-  $("dljobs").innerHTML=d.jobs.map(x=>`<div class="card" style="cursor:default"><div class="id">${x.repo_id}${x.filename?" / "+x.filename:""}</div>
-    <div class="meta">${x.status}${x.error?" — "+x.error:""}</div></div>`).join("");
-  if(d.jobs.some(x=>x.status==="queued"||x.status==="downloading"))setTimeout(pollJobs,2000);
+  const jobs=d.jobs||[];
+  const live=jobs.filter(x=>x.status==="queued"||x.status==="downloading");
+  $("dljobs").innerHTML=jobs.map(x=>{
+      const pct=(typeof x.percent==="number")?x.percent
+               :(x.total_bytes?Math.round((x.done_bytes||0)/x.total_bytes*100):null);
+      const bar=(pct!=null)?`<div style="height:6px;border-radius:3px;background:var(--edge);margin-top:5px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:var(--acc)"></div></div>`:"";
+      return `<div class="card" style="cursor:default"><div class="id">${x.repo_id}${x.filename?" / "+x.filename:""}</div>
+        <div class="meta">${x.status}${pct!=null?" · "+pct+"%":""}${x.error?" — "+x.error:""}</div>${bar}</div>`;
+    }).join("") || `<div class="modempty">nothing downloading</div>`;
+  $("dlcount").textContent=live.length?live.length+" active":"";
+  if(live.length)setTimeout(pollJobs,2000);
   else refreshModels(true)}
 
 /* ---------- chat ---------- */
@@ -804,7 +855,7 @@ function netInsert(){const name=$("netname").value.trim();
 
 refreshServer();refreshEngines();refreshModels();pollJobs();
 let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts()},8000);
-refreshAlerts();
+refreshAlerts(); seedEmptyPanels();
 </script>
 <div id="tip"></div>
 <div id="help"></div>
