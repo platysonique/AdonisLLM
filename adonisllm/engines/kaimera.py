@@ -110,6 +110,14 @@ class KaimeraEngine(Engine):
         return None
 
     @property
+    def loaded_ctx(self) -> int | None:
+        # Surface the running children's actual -c so the console (and any
+        # client reading /admin/engines) sees the true context, not its 32768
+        # default. Both children load the SAME ctx; report the decode child's
+        # (the generation lane), falling back to prefill.
+        return self._decode.loaded_ctx or self._prefill.loaded_ctx
+
+    @property
     def is_loading(self) -> bool:
         return self._prefill.is_loading or self._decode.is_loading
 
