@@ -176,7 +176,7 @@
 
     <div class="module">
       <h2>On disk <span id="diskcount" class="tag"></span>
-        <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="refreshModels(true)">↻ Refresh</button></h2>
+        <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="refreshModels(true)">↻ Refresh</button> <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="restoreLast()" title="reload the last model with the settings it had">↺ Restore last</button></h2>
       <div id="models" class="modbody tall"></div>
     </div>
   </section>
@@ -658,6 +658,12 @@ async function renameNick(a){const n=prompt("Rename nickname “"+a+"” to:",a)
     await refreshModels();pick(MODEL)}catch(e){$("loadstate").textContent="✗ "+e.message}}
 async function rmNick(a){await j("/admin/aliases/"+encodeURIComponent(a),{method:"DELETE"});
   await refreshModels();pick(MODEL)}
+async function restoreLast(){
+  status("restoring last session…");
+  try{const r=await P("/admin/models/load",{model_id:"last"});
+    status("restored "+(r.loaded||"").split("/").pop()+" on "+r.engine);
+    await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);if(r.loaded)pick(r.loaded);
+  }catch(e){status("✗ "+e.message)}}
 async function loadModel(){if(!MODEL)return;
   $("loadstate").innerHTML=`loading… (first load reads the whole file) <button class="ghost" onclick="cancelLoad(null)">Cancel</button>`;
   const _ctx=parseInt($("ctxnum")?.value||"0",10)||null;

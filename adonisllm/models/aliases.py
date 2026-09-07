@@ -142,20 +142,23 @@ def rename(old: str, new: str) -> bool:
     if "/" in new:
         raise ValueError("alias must not contain '/'")
     with _LOCK:
-        d = _load()
-        if old not in d:
+        # ROOT FIX: _load() is the FLATTENED alias->model view (opts dropped).
+        # Saving it wiped every nickname's settings store-wide on any rename.
+        # Operate on the raw store so the full entry (target + opts) moves.
+        raw = _raw()
+        if old not in raw:
             return False
-        d[new] = d.pop(old)
-        _save(d)
+        raw[new] = raw.pop(old)
+        _save(raw)
         return True
 
 
 def remove(alias: str) -> bool:
     with _LOCK:
-        d = _load()
-        if alias in d:
-            del d[alias]
-            _save(d)
+        raw = _raw()          # raw store, not the flattened view (see rename)
+        if alias in raw:
+            del raw[alias]
+            _save(raw)
             return True
         return False
 

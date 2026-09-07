@@ -76,6 +76,12 @@ class _SamplerSurface(BaseModel):
     x_adonis_tools: bool | None = None
 
     def _sampling(self, max_tokens: int | None) -> SamplingParams:
+        # Server-side ceiling: a request with no max_tokens (or an absurd one)
+        # is clamped so a runaway generation can't hang the single slot.
+        from ..config import get_settings
+        _cap = get_settings().max_output_tokens
+        if _cap and _cap > 0:
+            max_tokens = _cap if max_tokens is None else min(max_tokens, _cap)
         stop = ([self.stop] if isinstance(self.stop, str) else self.stop) or []
         # OpenAI logit_bias keys are token-id strings; ignore non-numeric keys
         # rather than 500 on a malformed client payload.

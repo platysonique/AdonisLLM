@@ -34,7 +34,7 @@ from ..models import vram_profile
 from . import logbuf
 from ..brain import prompt_tools
 from ..brain import host_tools
-from ..models import aliases, downloader, registry
+from ..models import aliases, downloader, last_load, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
     CompletionRequest,
@@ -436,7 +436,14 @@ def create_app() -> FastAPI:
                 eng = _engine_holding(old_m.path)
                 if eng is not None:
                     try:
-                        await eng.load(m.path)     # same engine, new occupant
+                        # keep the role's pin + the model's last-used settings —
+                        # a bare load here dropped ctx to default on every swap
+                        _o = {**last_load.for_model(m.id),
+                              **(aliases.resolve_opts(alias)
+                                 or aliases.opts_for_model(m.id) or {})}
+                        _o = {k: v for k, v in _o.items()
+                              if k != "engine" and v is not None}
+                        await eng.load(m.path, **_o)     # same engine, new occupant
                         out["hot_swapped_on"] = eng.name
                     except EngineError as e:
                         raise HTTPException(status_code=503,
@@ -507,6 +514,22 @@ def create_app() -> FastAPI:
         if body.engine not in _ENGINE_CHOICES:
             raise HTTPException(status_code=400,
                                 detail=f"engine must be one of {_ENGINE_CHOICES}")
+        # model_id="last": bring back the last-loaded model WITH the settings it
+        # had. One explicit call restores the session after a restart.
+        if body.model_id in ("last", "__last__"):
+            _prev = last_load.last()
+            if not _prev:
+                raise HTTPException(status_code=404,
+                                    detail="no previous load recorded yet")
+            body.model_id = _prev["model_id"]
+            for _k, _v in _prev.items():
+                if _k == "model_id":
+                    continue
+                if _k == "engine":
+                    if body.engine == "auto":
+                        body.engine = _v
+                elif getattr(body, _k, None) is None:
+                    setattr(body, _k, _v)
         m = await _get_model(body.model_id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
@@ -517,6 +540,14 @@ def create_app() -> FastAPI:
         _nick = aliases.resolve_opts(body.model_id) or aliases.opts_for_model(m.id)
         for _k, _v in _nick.items():
             if getattr(body, _k, None) is None:
+                setattr(body, _k, _v)
+        # Then what this model was LAST loaded with: a reload comes back the way
+        # it was, instead of silently falling to default_ctx.
+        for _k, _v in last_load.for_model(m.id).items():
+            if _k == "engine":
+                if body.engine == "auto":
+                    body.engine = _v
+            elif getattr(body, _k, None) is None:
                 setattr(body, _k, _v)
 
         # --- VRAM budget guard (skip with force=true) --------------------
@@ -595,6 +626,8 @@ def create_app() -> FastAPI:
                                     detail=f"{engine.name}: {e}") from e
             _wu = await _warmup(engine, m.id)
             _record_vram(engine, m.id, body.ctx, body.cache_type_k)
+            last_load.remember(m.id, engine.name, {**opts, "ctx": (
+                body.ctx if body.ctx is not None else get_settings().default_ctx)})
             return {"loaded": m.id, "engine": engine.name, "path": m.path,
                     "template_reason": getattr(engine, "template_reason", None),
                     "warmup": _wu}
@@ -618,6 +651,8 @@ def create_app() -> FastAPI:
                 await engine.load(m.path, **opts)
                 _wu2 = await _warmup(engine, m.id)
                 _record_vram(engine, m.id, body.ctx, body.cache_type_k)
+                last_load.remember(m.id, engine.name, {**opts, "ctx": (
+                    body.ctx if body.ctx is not None else get_settings().default_ctx)})
                 return {"loaded": m.id, "engine": engine.name, "path": m.path,
                         "routing_reason": (reason if engine.name == chosen
                                            else "fallback after: " + "; ".join(errors)),
@@ -1007,8 +1042,13 @@ def create_app() -> FastAPI:
             _think: list[str] = []          # accumulated so the trace is verbatim
             _said: list[str] = []
             _calls: list = []
+            _usage = None
             try:
                 async for d in engine.stream(req):
+                    if d.usage is not None:
+                        # Counts ride the ONE final chunk below, never a delta.
+                        _usage = d.usage
+                        continue
                     delta: dict = {}
                     if d.text and d.channel == "reasoning":
                         delta["reasoning_content"] = d.text
@@ -1031,7 +1071,24 @@ def create_app() -> FastAPI:
                 _MODEL_LOG.error("✗ %s %s", req.model, msg)
                 err = {"error": {"message": msg, "type": "engine_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
-            _trace_out(req.model, "".join(_think), "".join(_said), _calls)
+            _trace_out(req.model, "".join(_think), "".join(_said), _calls, _usage)
+            # OpenAI streaming contract: a caller that sets
+            # stream_options.include_usage gets ONE extra final chunk whose
+            # `choices` array is EMPTY and which carries the token counts.
+            # Editor clients read their token counter from exactly this chunk
+            # -- Cline hardcodes include_usage:true, and with no chunk to read
+            # its counter simply stays blank. Sent only when asked, so a client
+            # that never opted in still sees the stream shape it expects.
+            if _usage is not None and (body.stream_options or {}).get("include_usage"):
+                yield "data: " + json.dumps({
+                    "id": cid, "object": "chat.completion.chunk",
+                    "created": created, "model": req.model, "choices": [],
+                    "usage": {
+                        "prompt_tokens": _usage.prompt_tokens,
+                        "completion_tokens": _usage.completion_tokens,
+                        "total_tokens": _usage.total_tokens,
+                    },
+                }) + "\n\n"
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
@@ -1430,8 +1487,12 @@ def create_app() -> FastAPI:
             })
 
         async def sse():
+            _usage = None
             try:
                 async for d in engine.stream(req):
+                    if d.usage is not None:
+                        _usage = d.usage
+                        continue
                     chunk = {"id": cid, "object": "text_completion",
                              "created": created, "model": req.model,
                              "choices": [{"index": 0, "text": d.text,
@@ -1441,6 +1502,17 @@ def create_app() -> FastAPI:
             except (EngineError, EngineCapabilityError) as e:
                 err = {"error": {"message": str(e), "type": "engine_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
+            # Same contract as /v1/chat/completions: counts only when asked.
+            if _usage is not None and (body.stream_options or {}).get("include_usage"):
+                yield "data: " + json.dumps({
+                    "id": cid, "object": "text_completion",
+                    "created": created, "model": req.model, "choices": [],
+                    "usage": {
+                        "prompt_tokens": _usage.prompt_tokens,
+                        "completion_tokens": _usage.completion_tokens,
+                        "total_tokens": _usage.total_tokens,
+                    },
+                }) + "\n\n"
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")

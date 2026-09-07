@@ -74,6 +74,7 @@ HF token once in the UI; it lives server-side in `.env`.
 | `pooling` | embeddings pooling override |
 | `reasoning_format` | `<think>` handling (default auto) |
 | `reasoning` | `on`/`off`/`auto` — flips the template's thinking switch (Qwen/DeepSeek) |
+| `model_id` = `"last"` | restore the last-loaded model **with the settings it had** (engine, ctx, KV…) — one explicit call brings the session back after a restart |
 | `chat_template` / `chat_template_file` | template override (bare names resolve against the 70-template library) |
 | `force` | bypass the VRAM guard |
 
@@ -236,6 +237,26 @@ the UI, any client — and an explicit value in a load request still wins.
 Repointing the nickname keeps its settings, because they define the role.
 Without this, autoload fell back to `default_ctx` (32768), so a client
 configured for the larger window failed the moment anything reloaded.
+
+**Last-used settings are remembered.** Every successful load is recorded in
+`run/last_load.json` — per model (what it was last brought up with) and the
+last model overall. On the next load, unset fields fill in this order:
+explicit request → nickname settings → **the model's last-used settings** →
+defaults. A reload therefore comes back the way it was instead of silently
+falling to `default_ctx`. `model_id: "last"` (or the console's **↺ Restore
+last** button) reloads the previous session in one explicit call — the
+explicit-load law is untouched; nothing loads by itself.
+
+Renaming or removing a nickname keeps every other nickname's settings intact
+(an earlier `rename()` saved the *flattened* alias→model view and wiped all
+pins store-wide — fixed). `hot_swap` now carries the new occupant's settings
+too, instead of loading it bare at defaults.
+
+**Runaway guard.** `max_output_tokens` (env `ADONIS_MAX_OUTPUT_TOKENS`,
+default 4096; 0 disables) is a hard server-side ceiling on generated tokens.
+A request that sends no `max_tokens` — or an absurd one — is clamped, so a
+thinking model that never stops cannot monopolise the single `-np 1` slot
+and hang the server. Raise it if you genuinely need longer outputs.
 
 **Context sizer — measured, not derived.** `GET /admin/models/vram?model_id=&ctx=&cache_type=`
 returns the VRAM a context will cost and, critically, `basis`: `measured`
