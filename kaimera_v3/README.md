@@ -112,15 +112,39 @@ Fixed two real bugs: (1) the 4GiB-vs-880MiB cap → shared 512 MiB cap; (2) on a
 model the vision mmproj loads first and my global registry exported ITS 16 KB buffer as
 'buffer 0' → switched to exporting exactly the weight ctx's buffers in order.
 
-**Unresolved blocker:** on this build the SYCL child loads an 8B text model in ~3.7s with
-NO `load_tensors` buffer report and NO `load_all_data` DEBUG trace at all (traces are
-gated on KAIMERA_WEIGHT_EXPORT, which IS set on the child; the child IS the freshly-built
-binary). So the weight-load path never reaches the export hook, and v3 silently no-ops to
-TWO copies. Safe (strict size-match + graceful fallback both hold; no crash/corruption).
+**What I THOUGHT was the blocker (WRONG — see correction below):** the SYCL child loaded
+an 8B in ~3.7s with NO `load_tensors` buffer report and NO `load_all_data` trace, so I
+concluded the weight-load path never reaches the export hook and needs re-architecting.
 
-**Next session (focused, not blind):** trace the ACTUAL weight path in this llama.cpp —
-does `load_all_data` run at all for a SYCL-offloaded model here? where are the device
-weight buffers created (alloc_buffer with kaimera_enabled)? Add a GGML_LOG at
-ggml_backend_sycl_buffer_type_alloc_buffer to confirm the exportable branch is taken and
-count/size the weight buffers. The export must hook wherever THOSE land, which may not be
-load_all_data's end in this build. Also handle multimodal (export main + mmproj, matched).
+## CORRECTION (2026-09-07, later same day) — it was a STALE BUILD, not the load path
+
+The "no trace" symptom was a **stale-build trap**, not an architecture problem. Verified by
+grepping the artifacts, not the source:
+
+- The interrupted-at-link SYCL build (the pgrep self-match `exit 144` that kept firing) had
+  compiled the new `.o` files but **never relinked the shared libraries**. `llama-server`
+  loads `libllama.so` + `libggml-sycl.so` at runtime — and those stale `.so`s contained NO
+  v3 code. So every "gate 1 test" ran a binary with the feature absent: no trace, two-copy
+  fallback, exactly as if the hook were never reached — because the hook wasn't *in the
+  running library*.
+- Method error to remember: I first grepped `bin/llama-server` (the executable) for the
+  trace/export strings and got 0 — but the loader and backend compile into the **shared
+  libraries**, not the executable. Grep the `.so` the code actually lands in.
+
+**After a clean incremental relink of `build-v3-sycl`, both sides now genuinely carry v3:**
+- `libggml-sycl.so`: `ggml_backend_sycl_kaimera_export_weights` ×3, `KAIMERA_WEIGHT_EXPORT` ref ✓
+- `libllama.so`: `kaimera_v3_export_weights` + `load_all_data` trace ✓
+- `libggml-vulkan.so` (import side, build-v3-vulkan, was never interrupted): `KAIMERA_WEIGHT_IMPORT` + `ggml_vk_import_buffer_dmabuf` ×2 ✓
+
+**Status: v3 has still NEVER been run with real v3 code loaded.** The two "real bugs" fixed
+in the prior note (512 MiB cap, mmproj ordering) are legitimate and stay. But the load-path
+re-architecture was chasing a ghost — do NOT start there.
+
+**Actual next step (needs the A770 free — operator was on Vulkan, so not done here):**
+just run gate 1 with these freshly-linked binaries. Set `ADONIS_KAIMERA_SHARED_WEIGHTS=1`,
+load a model on the kaimera engine, and watch for the `kaimera v3 DEBUG: load_all_data ENTER`
+trace in the SYCL child's stderr — if it fires (it should now), the export path is live and
+gate 1 is a real test for the first time. Only if the trace still does not fire after
+confirming the child process is `build-v3-sycl/bin/llama-server` does the load-path
+investigation become warranted. Build hygiene: always `strings libggml-sycl.so | grep
+KAIMERA_WEIGHT_EXPORT` after building before trusting a v3 run.
