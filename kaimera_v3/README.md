@@ -282,3 +282,27 @@ carries the weights.
 shared weight copy, real inference correct. The mmproj still loads its own small copy per
 child (by design). This is the durable fix — placement is name-driven, so backend allocator
 divergences can no longer misplace a tensor.
+
+## PERF CEILING: the decode side won't reuse a restored slot (2026-09-07)
+
+Investigated why kaimera is SLOW on long prompts despite the SYCL fast lane. Findings:
+- The handoff DOES engage: SYCL prefills the big prompt fast (~770 t/s), saves the KV slot,
+  Vulkan restores it (`n_restored`=N, tens of MB read — the transfer works).
+- BUT the Vulkan decode child RE-PREFILLS the whole prompt anyway (`prompt_n` = full prompt,
+  ~160-240 t/s). Confirmed at the raw child API: SYCL prefill+save → Vulkan restore (28 tok,
+  53 MB) → Vulkan /completion with the SAME prompt still reports `prompt_n=28` (re-evaluated
+  all). Output is CORRECT — because Vulkan recomputes from scratch, ignoring the restored KV.
+- Root: llama.cpp's server does not reuse a freshly-restored slot — get_available_slot's
+  prompt-cache update (prompt_save/prompt_load/prompt_clear in server-context.cpp ~1636) and
+  the LCP-reuse path do not honor the restored KV as already-computed, so n_past resets and
+  it re-evals. Also `--cache-reuse` (n_cache_reuse) is force-DISABLED for multimodal models
+  (server-context.cpp ~1180), so that lever is off for OmniClaw anyway.
+- NET: kaimera double-prefills (SYCL then Vulkan) → slower than single-engine SYCL for
+  interactive use. The one-copy weight VRAM saving is real; the speed win is not realizable
+  until the decode side can TRUST a restored slot (skip re-eval), which is a real llama.cpp
+  server-internals change AND would still need cross-backend KV-validity verification after.
+
+DECISION PENDING (operator): pursue the deep server-reuse fix, or keep single-SYCL (fast,
+correct, cache-reuse works via slot_prompt_similarity within a backend) as the interactive
+driver and reserve kaimera for batch. Single-SYCL measured: 1556 t/s prefill; turn-2 of a
+growing chat reused the prefix (re-prefilled 24 tok of 4658).
