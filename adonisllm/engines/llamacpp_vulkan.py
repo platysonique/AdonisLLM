@@ -25,4 +25,7 @@ class LlamaCppVulkanEngine(LlamaCppSyclEngine):
             env["ZES_ENABLE_SYSMAN"] = "1"
         if getattr(self, "_kaimera_sock", None):
             env["KAIMERA_KV_SOCK"] = self._kaimera_sock   # v2 zero-copy handoff
+        role = getattr(self, "_kaimera_weight_role", None)   # v3 shared weights
+        if role and role[0] == "import":
+            env["KAIMERA_WEIGHT_IMPORT"] = role[1]
         return env

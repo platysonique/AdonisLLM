@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     # the prefill child uses this. Default 999 = full (2 copies). Lower it (e.g. 0)
     # to shrink/eliminate the 2nd copy so a big model fits under Kaimera.
     kaimera_prefill_gpu_layers: int = 999
+    # KAIMERA v3 — shared weights: the SYCL prefill child exports its weight
+    # VRAM (dma-buf) and the Vulkan decode child imports it as its OWN weight
+    # storage — one resident copy instead of two, so Kaimera fits at a model's
+    # full context on a 16GB card. Gated OFF until the v3 gates pass (also
+    # switchable per run with KAIMERA_V3=1 in the server environment).
+    kaimera_shared_weights: bool = False
 
     # --- Arc tuning defaults (overridden by dispatch profile at runtime) ---
     oneapi_setvars: str = "/opt/intel/oneapi/setvars.sh"

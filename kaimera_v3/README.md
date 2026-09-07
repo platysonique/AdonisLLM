@@ -1,0 +1,79 @@
+# Kaimera v3 — shared weights (one model load, two runtimes)
+
+**Status honesty (2026-09-07):** WRITTEN and COMMITTED (vendor commit `cbe849ccd` on top of
+v2 FINAL `6af85ce70`, upstream base `458681e1d`). Compiled into isolated build dirs
+(`vendor/llama.cpp/build-v3-sycl`, `build-v3-vulkan`) — see the build logs for the
+result at commit time. **NOT yet run. NOT verified.** Gated OFF by default. Nothing
+below is claimed working until the gates at the bottom pass.
+
+## What it is
+Kaimera v0–v2 ran two llama.cpp children (SYCL prefill, Vulkan decode) each holding a
+full weight copy — two copies of a 5.4 GB model plus two KV caches cannot fit next to
+a 262k context on a 16 GB card. v3 makes the two children share **one** weight copy:
+
+- **Exporter (SYCL child, `KAIMERA_WEIGHT_EXPORT=<sock>`):** every device buffer is
+  allocated dma-buf-exportable (v2's allocator) and recorded in allocation order.
+  When the model loader's last call completes, `ggml_backend_sycl_kaimera_export_weights`
+  exports one fd per weight buffer and serves `{align, max_size, sizes[], fds[]}`
+  forever on a unix socket (`kaimera_weights_serve_forever`).
+- **Importer (Vulkan child, `KAIMERA_WEIGHT_IMPORT=<sock>`):** at its first buffer-type
+  query it receives that message once (`kaimera_weights_recv`). While exported buffers
+  are pending, the Vulkan buffer type answers with the **exporter's layout rules**
+  (4096-byte alignment, the exporter's max alloc size, the same quantized-row padding),
+  so `ggml_backend_alloc_ctx_tensors_from_buft` walks identically on both sides and
+  buffer k here is buffer k there. Each `alloc_buffer` then imports fd k as a full-usage
+  `VkBuffer` bound to the peer's VRAM (`ggml_vk_import_buffer_dmabuf`) — **strict
+  size-matched; a mismatch refuses loudly** (importing anyway would silently misplace
+  every tensor). The loader skips read+upload for imported tensors; every write path
+  into an imported buffer returns early.
+- **Reorder gate:** ggml-sycl rewrites Q4_K/Q4_0/… blocks in place at first matmul for a
+  fused kernel. Shared bytes must stay canonical, so the device `opt_feature.reorder`
+  flag is forced off when exporting (belt: `GGML_SYCL_ENABLE_OPT=0` in the child env).
+- **Lifetime:** the engine unloads the decode (importer) child first so it releases the
+  shared VRAM before the prefill (exporter) child frees it.
+
+## Files
+Vendor (`vendor/llama.cpp`, all marked `KAIMERA v3`, © Adonis Carcamo):
+`ggml/src/ggml-sycl/ggml-sycl.cpp` (gate, registry, alignment, export proc) ·
+`ggml/src/ggml-sycl/kaimera_arena.h` (multi-fd server) ·
+`ggml/src/ggml-vulkan/ggml-vulkan.cpp` (import, layout rules, strict alloc, write guards,
+is-imported proc) · `ggml/src/ggml-vulkan/kaimera_arena.h` (multi-fd receive) ·
+`src/llama-model-loader.cpp` (importer skip, exporter trigger).
+App: `adonisllm/engines/kaimera.py` (roles, full offload, unload order),
+`llamacpp_sycl.py` / `llamacpp_vulkan.py` (child env), `config.py`
+(`kaimera_shared_weights`), `server/app.py` (VRAM guard counts one copy).
+
+## Enable (for testing only)
+`KAIMERA_V3=1` in the server environment (or `ADONIS_KAIMERA_SHARED_WEIGHTS=true`), then
+load with `engine=kaimera`. Point the engine at the v3 binaries WITHOUT touching the live
+ones: `run/bin/adonisllm-kaimera_prefill_sycl -> build-v3-sycl/bin/llama-server` and
+`run/bin/adonisllm-kaimera_decode_vulkan -> build-v3-vulkan/bin/llama-server`
+(the plain `adonisllm-llamacpp_*` links can stay on the v2 builds).
+
+## The gates — these decide when v3 is done
+1. **Loads:** Vulkan log shows `kaimera v3: imported weight buffer k/n` for every weight
+   buffer; SYCL log shows `exported n weight buffer(s)`; no `size mismatch`.
+2. **One copy:** kaimera `vram_used_mb` ≈ one weight copy + two KV/overheads, measured
+   against the two-copy baseline on the same model/ctx.
+3. **Correctness:** greedy output (temp 0, fixed seed) on kaimera-v3 is byte-identical to
+   the plain Vulkan child on the same prompt — proves the imported weights are read
+   correctly and reorder-off did not corrupt them.
+4. **Prefill speed:** SYCL-child pp512 vs its baseline (the reorder-off cost, measured).
+5. **v2 still holds:** the v2 KV gates (5-request byte-identity, f_sim=1.000) pass on top.
+6. **Stability:** a 50k-token prefill completes with no `GPU HANG` in `dmesg`.
+
+## Resurrection
+Onto upstream `458681e1d`: `git apply kaimera_v3/integration/kaimera_v2v3_vs_upstream.diff`.
+Onto v2 FINAL `6af85ce70`: `git apply kaimera_v3/integration/kaimera_v3_vs_v2.diff`.
+Rebuild both backends, then run the gates. The gates, not the apply, decide the port.
+
+## Known risks (to retire at test time)
+- Vulkan memory type for the import is chosen from the buffer's requirement bits (as v2
+  proved on ANV) without `getMemoryFdPropertiesKHR`, to avoid a KHR entry point.
+- `vkAllocateMemory` requests `mr.size` for a dma-buf of `size` bytes (v2 did the same).
+- The exporter's max alloc (Level-Zero, 4 GiB on Arc) splits weights into ≤4 GiB buffers;
+  the Vulkan device must accept a 4 GiB `VkBuffer` (`max_buffer_size`).
+- `dpct::get_current_device().queues_wait()` / `default_queue()` in the export proc are
+  compile-verified only.
+- MoE/split-expert tensors take the loader's existing `weight == nullptr` path (unaffected);
+  a vision `mmproj` loads after the main model (its buffers allocate normally).

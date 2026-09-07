@@ -210,6 +210,12 @@ class LlamaCppSyclEngine(Engine):
         env["SYCL_CACHE_PERSISTENT"] = "0"
         if getattr(self, "_kaimera_sock", None):
             env["KAIMERA_KV_SOCK"] = self._kaimera_sock   # v2 zero-copy handoff
+        role = getattr(self, "_kaimera_weight_role", None)   # v3 shared weights
+        if role and role[0] == "export":
+            env["KAIMERA_WEIGHT_EXPORT"] = role[1]
+            # belt to the code gate: never reorder weights in place that another
+            # backend will read (GGML_SYCL_ENABLE_OPT=0 disables the optimisation)
+            env["GGML_SYCL_ENABLE_OPT"] = "0"
         return env
 
     def _launch_flags(self, model_path: str, **opts) -> list[str]:

@@ -187,6 +187,10 @@ def _engine_vram_need(size_bytes: int, n_layers: int, engine: str,
     many layers THAT child actually offloads, so a partial prefill costs less."""
     if engine == "kaimera":
         decode = _gpu_weight_bytes(size_bytes, main_ngl, n_layers)
+        if get_settings().kaimera_shared_weights:
+            # v3: ONE shared weight copy serves both children; each child still
+            # carries its own ctx/kv/activation overhead.
+            return decode + 2 * overhead
         prefill = _gpu_weight_bytes(size_bytes, prefill_ngl, n_layers)
         copies = (1 if decode else 0) + (1 if prefill else 0)
         return decode + prefill + max(1, copies) * overhead

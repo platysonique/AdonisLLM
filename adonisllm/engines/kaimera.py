@@ -11,6 +11,14 @@ Flow per request:
   3) POST vulkan:/slots/0?action=restore
   4) stream from vulkan:/v1/chat/completions (prefix found in restored KV ->
      prompt phase is nearly free; Vulkan only decodes)
+
+v3 (shared weights, gated by kaimera_shared_weights / KAIMERA_V3=1): the two
+children hold ONE weight copy. The SYCL child uploads the weights into
+dma-buf-exportable VRAM and publishes them when the last one lands; the
+Vulkan child imports those buffers as its own weight storage (same layout
+rules, so ggml places every tensor at the same offset) and skips the file
+read/upload entirely. Kaimera then costs one weight copy + two KV caches, so
+it fits at the model's full context on a 16GB card. Off until its gates pass.
 """
 from __future__ import annotations
 
@@ -43,7 +51,8 @@ class _PrefillChild(LlamaCppSyclEngine):
         # Prefill child can hold fewer GPU layers than decode: decode keeps the
         # full model, prefill offloads only kaimera_prefill_gpu_layers. At the 999
         # default this is a full 2nd copy (unchanged); lower it to fit big models.
-        opts = {**opts, "gpu_layers": s.kaimera_prefill_gpu_layers}
+        opts = {**opts, "gpu_layers": (999 if getattr(self, "_kaimera_full_offload", False)
+                                        else s.kaimera_prefill_gpu_layers)}
         flags = super()._launch_flags(model_path, **opts)
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
@@ -122,6 +131,21 @@ class KaimeraEngine(Engine):
         else:
             self._prefill._kaimera_sock = None
             self._decode._kaimera_sock = None
+        s = get_settings()
+        if s.kaimera_shared_weights or _os.environ.get("KAIMERA_V3") == "1":
+            # v3 SHARED WEIGHTS: SYCL child exports its weight VRAM, Vulkan
+            # child imports it as its own weight storage — one copy on the card.
+            wsock = str(s.run_dir / "kaimera_weights.sock")
+            self._prefill._kaimera_weight_role = ("export", wsock)
+            self._decode._kaimera_weight_role = ("import", wsock)
+            self._prefill._kaimera_full_offload = True   # a shared layer must live in VRAM
+            opts = {**opts, "gpu_layers": 999}
+        else:
+            self._prefill._kaimera_weight_role = None
+            self._decode._kaimera_weight_role = None
+            self._prefill._kaimera_full_offload = False
+        # Order matters for v3: the exporter must be fully resident and serving
+        # before the importer starts (awaited here), so the handshake never waits.
         await self._prefill.load(model_ref, **opts)
         try:
             await self._decode.load(model_ref, **opts)
@@ -135,8 +159,10 @@ class KaimeraEngine(Engine):
         return self._prefill.vram_used_mb() + self._decode.vram_used_mb()
 
     async def unload(self) -> None:
-        await self._prefill.unload()
+        # decode (importer) first: it must release the shared VRAM before the
+        # prefill child (exporter) frees the allocation underneath it.
         await self._decode.unload()
+        await self._prefill.unload()
         self._model = None
 
     # ---- the handoff -----------------------------------------------------
