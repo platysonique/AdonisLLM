@@ -65,10 +65,30 @@ class _DecodeChild(LlamaCppVulkanEngine):
 
     def _launch_flags(self, model_path: str, **opts):
         flags = super()._launch_flags(model_path, **opts)
+        # The decode child only GENERATES from the KV it is handed; the vision
+        # tower (mmproj) is used during PREFILL (image encoding), which runs on
+        # the SYCL child. Loading mmproj here makes llama.cpp treat this server
+        # as MULTIMODAL, which DISABLES prompt-KV reuse — so a restored slot is
+        # re-prefilled in full (measured: prompt_n = whole prompt instead of the
+        # ~1 token v2 verified on a text model). Drop it: text-only decode child
+        # honors the restored KV and skips the re-prefill. Any image is already
+        # baked into the KV by the prefill child, so decode needs no projector.
+        if "--mmproj" in flags:
+            i = flags.index("--mmproj")
+            del flags[i:i + 2]              # remove the flag and its path arg
         s = get_settings()
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
-        return flags + ["--slot-save-path", str(slot_dir)]
+        # Disable the server prompt cache on the DECODE child. It is on by
+        # default and, on every new task, saves the idle slot and then CLEARS it
+        # (server-context.cpp get_available_slot) — which wipes the KV we just
+        # restored from the SYCL child, forcing a full re-prefill (measured:
+        # prompt_n = whole prompt). With --cache-ram 0 the prompt_cache is never
+        # created, the clobber path (gated on `&& prompt_cache`) never runs, and
+        # the restored slot survives so decode reuses it (v2's verified prompt_n
+        # ≈ 1). Only the decode child: the single-engine daily driver relies on
+        # this cache for its own cross-turn reuse.
+        return flags + ["--slot-save-path", str(slot_dir), "--cache-ram", "0"]
 
 
 # Measured break-even (docs/KAIMERA_ENGINE.md): at 4B the handoff pays for
