@@ -140,11 +140,49 @@ grepping the artifacts, not the source:
 in the prior note (512 MiB cap, mmproj ordering) are legitimate and stay. But the load-path
 re-architecture was chasing a ghost — do NOT start there.
 
-**Actual next step (needs the A770 free — operator was on Vulkan, so not done here):**
-just run gate 1 with these freshly-linked binaries. Set `ADONIS_KAIMERA_SHARED_WEIGHTS=1`,
-load a model on the kaimera engine, and watch for the `kaimera v3 DEBUG: load_all_data ENTER`
-trace in the SYCL child's stderr — if it fires (it should now), the export path is live and
-gate 1 is a real test for the first time. Only if the trace still does not fire after
-confirming the child process is `build-v3-sycl/bin/llama-server` does the load-path
-investigation become warranted. Build hygiene: always `strings libggml-sycl.so | grep
-KAIMERA_WEIGHT_EXPORT` after building before trusting a v3 run.
+Build hygiene going forward: always `strings libggml-sycl.so | grep KAIMERA_WEIGHT_EXPORT`
+after building before trusting a v3 run.
+
+## GATE 1, FIRST REAL RUN (2026-09-07) — v3 executes; fails on buffer-partition disagreement
+
+With the relinked binaries + `ADONIS_KAIMERA_SHARED_WEIGHTS=1`, v3 ran for the first time.
+Both children launched (SYCL exporter served on its port; Vulkan importer started). The
+exporter loads and serves fine. The importer aborts during weight import:
+
+```
+run/kaimera_decode_vulkan.log:
+  kaimera v3: weight buffer 0 size mismatch — exporter 16384 B, importer 536825856 B: layout drift, refusing
+  alloc_tensor_range: failed to allocate Vulkan0 buffer of size 536825856
+  ggml-backend.cpp:188: GGML_ASSERT(buffer) failed   (in clip/model load_tensors, on the NULL returned by the refused import)
+```
+
+**Reproduces on a TEXT-ONLY model (Qwen3.5-9B, no mmproj)** — so the earlier "mmproj
+confounder" theory is WRONG. Root cause is fundamental:
+
+- The exporter ([llama-model-loader.cpp:1507](../vendor/llama.cpp/src/llama-model-loader.cpp)) walks ONE weight ctx's device
+  buffers in first-seen order and ASSUMES the Vulkan importer allocates the same ctx's
+  buffers in the same order/sizes under the same 512 MiB cap.
+- **That assumption is false.** SYCL and Vulkan are different ggml allocators; they
+  partition the weight tensors into backend buffers DIFFERENTLY (different first buffer,
+  different chunk boundaries). Exporter buffer 0 = 16 KB (a small tensor/ctx that landed
+  first on SYCL); importer buffer 0 = ~512 MiB (first big chunk on Vulkan). `buffer k` is
+  not the same bytes on both sides.
+- The strict size-match guard correctly REFUSED (no corruption); the abort is just the
+  ungraceful landing when the refused import returns NULL and the caller asserts on it.
+
+**Fix fork (needs a design decision, do NOT blind-iterate):**
+1. **Importer-driven-by-exporter sizes** — the exporter already serves `sizes[]`. Make the
+   Vulkan importer allocate buffers of EXACTLY the exporter's sizes/order instead of
+   computing its own partition. Requires intercepting the Vulkan weight-buffer allocation to
+   consume the exporter's layout rather than ggml's own chunking. Keeps ggml's per-backend
+   upload but forces one canonical partition.
+2. **Per-TENSOR sharing** — match tensors by name/offset and share at tensor granularity
+   instead of per-buffer. Most robust (partition-independent) but many more fds / a
+   sub-buffer offset scheme.
+3. **Force identical partition** — make BOTH backends use the same deterministic chunker for
+   weight buffers (same cap, same order, same alignment). Fragile: any per-backend alignment
+   difference reopens the drift.
+
+Recommendation: (1) — the exporter is already the source of truth for the layout; the
+importer should obey it. And make the refused-import path fail GRACEFULLY (return a clear
+load error) instead of handing NULL to a caller that asserts.
