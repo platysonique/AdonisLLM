@@ -29,3 +29,5 @@ llama-mmap.{cpp,h} (write-ordering flush).
 
 `archive/` holds superseded mid-development snapshots, kept for provenance
 only — the diff above and the vendor commits are the truth.
+
+> **Later rung:** Kaimera **v3 (shared weights)** builds on this v2 FINAL — see `kaimera_v3/README.md` (written, unverified as of 2026-09-07).

@@ -106,3 +106,24 @@ concurrent Vulkan decode; the loss shrinks as the model grows because decode
 spends more time dispatch-idle (the 41W wall). Trend says parity at 8B and
 possible real gains ≥20B — unmeasured, so unclaimed. v1's delivered value is
 correctness: before the locks, two concurrent requests raced slot 0.
+
+## v3 — shared weights (written + compiled 2026-09-07; NOT run, NOT verified)
+
+The next rung above v2. v2 shared the **KV** across the SYCL and Vulkan children
+zero-copy; v3 shares the **weights**: one model load, two runtimes, routed by
+phase. The SYCL child uploads the weights into dma-buf-exportable VRAM and, when
+the loader's last weight lands, exports one fd per weight buffer; the Vulkan
+child imports each buffer as its own weight storage and never reads the file or
+uploads for those tensors. Layout parity is by construction (the importer adopts
+the exporter's alignment / max-alloc / padding rules, so ggml-alloc places every
+tensor at the same offset), every import is strict size-matched, and SYCL's
+in-place quant reorder is gated off at the source so the shared bytes stay
+canonical. Result on paper: Kaimera costs one weight copy + two KV caches, so it
+fits at a model's full context on a 16 GB card — the case a 60k-token Cline turn
+at 262k context put in front of us.
+
+Status honesty: vendor commits `cbe849ccd` + `970241d1f` (on v2 FINAL
+`6af85ce70`); both backends compile into isolated `build-v3-*` dirs; **gated
+OFF** (`kaimera_shared_weights` / `KAIMERA_V3=1`) and **not yet run**. The
+record, the preserved deltas, and the six gates that decide whether it is done
+live in `kaimera_v3/README.md`. Nothing here is claimed working until they pass.
