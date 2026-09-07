@@ -186,3 +186,33 @@ confounder" theory is WRONG. Root cause is fundamental:
 Recommendation: (1) — the exporter is already the source of truth for the layout; the
 importer should obey it. And make the refused-import path fail GRACEFULLY (return a clear
 load error) instead of handing NULL to a caller that asserts.
+
+## GATE 1 PASSES for TEXT-ONLY (2026-09-07) — v3 lives; the ONLY bug is mmproj
+
+Correction to the section above: the "buffer-partition disagreement" was tested on models I
+mis-identified as text-only — BOTH `OmniClaw-KL-Q4_K_M` AND `Qwen3.5-9B-Q4_K_M` ship an
+mmproj sidecar and loaded as MULTIMODAL. When tested on a GENUINELY text-only model
+(`Dolphin3.0-Llama3.2-3B.Q8_0`, no mmproj), **v3 works end to end:**
+
+- load HTTP 200, warmup ok 0.27s; both children live (SYCL exporter :11512, Vulkan importer
+  :11513, both "model loaded"); real inference correct ("kaimera v3 lives", 0.74s).
+- Verified zero-copy (not a two-copy fallback): the importer child runs with
+  `KAIMERA_WEIGHT_IMPORT=.../run/kaimera_weights.sock`, the handshake succeeded (no failure
+  line), and it did NOT hit the size-mismatch refusal — the only non-crashing path past the
+  import interception is a successful zero-copy import of every weight buffer.
+
+So the core mechanism (byte-identical alloc walk on both backends: align 4096 + 512 MiB cap
++ mirrored quant padding) is SOUND. The #1/#2 per-tensor overhaul is NOT needed for the main
+model, and would not fix the actual failure anyway.
+
+**The real and only remaining bug: multimodal (mmproj / CLIP).** The crash is in
+`clip_model_loader::load_tensors` (a SEPARATE loader from `llama_model_loader`, NOT covered
+by the v3 export). On the importer the CLIP buffer allocations get intercepted by
+`kaimera_weights_pending()` and checked against the main model's weight-buffer sizes → size
+mismatch (`st.next == 0`: CLIP allocates before/instead of the main weights) → NULL → assert.
+
+**Correct fix (supersedes the #1/#2 plan): scope v3 to the MAIN model only; let the mmproj
+load its own (small) copy per child.** i.e., the Vulkan import interception must NOT capture
+CLIP/mmproj buffer allocations, and the exporter must not be expected to cover them. Also
+make the refused-import path fail gracefully instead of asserting on NULL. This is what
+unblocks the operator's real model (OmniClaw is multimodal).
