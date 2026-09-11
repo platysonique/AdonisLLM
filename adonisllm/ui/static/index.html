@@ -244,7 +244,7 @@
     <select id="netprojsel" onchange="setBinding()"><option value="">— none (no project) —</option></select>
     <button class="ghost" onclick="netNewProject()">+ New</button>
     <span class="tag" id="netproj"></span>
-    <span class="tag">drag nodes · click to edit · red = missing (click to create it)</span>
+    <span class="tag">drag nodes · click to edit · right-click to delete · red = missing (click to create it)</span>
     <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
     <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
   <div id="netwrap" style="position:absolute;inset:58px 460px 0 0;overflow:auto">
@@ -685,6 +685,27 @@ async function pick(id){MODEL=id;refreshModels();
         <option value="llamacpp_vulkan">llamacpp_vulkan</option>
         <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option></select>
     </div>
+      <div class="row" style="margin-top:6px;align-items:center;gap:6px;flex-wrap:wrap">
+        <span class="tag" title="whether this model thinks before it answers">thinking</span>
+        <select id="reasel" style="width:auto">
+          <option value="auto">auto — the template decides</option>
+          <option value="on">on</option>
+          <option value="off">off</option></select>
+        <span class="tag" title="how hard it thinks — the template's own effort level">effort</span>
+        <select id="reaeffort" style="width:auto">
+          <option value="">default</option>
+          <option value="minimal">minimal</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
+          <option value="max">max</option></select>
+        <span class="tag" title="thinking token budget: empty = unrestricted, 0 = end thinking immediately">budget</span>
+        <input id="reabudget" type="number" min="-1" step="64" placeholder="—" style="width:88px">
+      </div>
+      <div class="tag" style="margin-top:3px;line-height:1.4">These take effect on <b>Load</b> —
+        they are the child's own flags, not per-request. A model that thinks past its
+        output budget answers with nothing at all.</div>
     <div id="sizer" style="margin-top:8px;border:1px solid var(--edge);border-radius:8px;padding:8px">
       <div class="row" style="align-items:center;gap:8px">
         <span class="tag">context</span>
@@ -708,6 +729,16 @@ async function pick(id){MODEL=id;refreshModels();
       <button class="ghost" onclick="addNick()">Set nickname</button><span class="qm" data-tip="nickname">?</span>
       ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8"><b style="cursor:pointer" title="click to rename" onclick="renameNick('${esc(a)}')">“${a}”</b> <b style="cursor:pointer" onclick="rmNick('${esc(a)}')">✕</b></span>`).join("")}
     </div>`;
+    // Seed the thinking controls from the flags the RUNNING CHILD actually got,
+    // never from whatever was last clicked. A console that shows the box you
+    // ticked rather than the flag in force is a console that lies.
+    (()=>{
+      const e=(ENGINES||[]).find(x=>x.name===m.loaded_on);
+      if(!e)return;
+      if($("reasel"))    $("reasel").value    = e.loaded_reasoning || "auto";
+      if($("reaeffort")) $("reaeffort").value = e.loaded_reasoning_effort || "";
+      if($("reabudget")) $("reabudget").value = (e.loaded_reasoning_budget ?? "");
+    })();
     sizerInit(m);      // the sizer lives INSIDE this card, so seed it after render
   }catch(e){$("modelcard").style.display="none"}}
 
@@ -746,7 +777,13 @@ async function restoreLast(){
 async function loadModel(){if(!MODEL)return;
   $("loadstate").innerHTML=`loading… (first load reads the whole file) <button class="ghost" onclick="cancelLoad(null)">Cancel</button>`;
   const _ctx=parseInt($("ctxnum")?.value||"0",10)||null;
-  try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value,ctx:_ctx});
+  const _rea=($("reasel")||{}).value||"auto";
+  const _eff=($("reaeffort")||{}).value||"";
+  const _budRaw=(($("reabudget")||{}).value||"").trim();
+  const _bud=_budRaw===""?null:parseInt(_budRaw,10);
+  try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value,ctx:_ctx,
+      reasoning:_rea, reasoning_effort:_eff||null,
+      reasoning_budget:(_bud===null||isNaN(_bud))?null:_bud});
     $("loadstate").textContent="loaded on "+r.engine;
     await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);pick(MODEL);
   }catch(e){$("loadstate").textContent="✗ "+e.message}}
@@ -1161,6 +1198,15 @@ function netRender(){
     el.innerHTML=`<b>${n.system?"⌂ SYSTEM":esc(k)}</b><br>
       <span style="color:var(--dim);font-size:10px">${n.ghost?"missing — click to create":esc((n.content||"").slice(0,42))}</span>`;
     el.onpointerdown=ev=>netDrag(ev,k,el);
+    // Right-click a reference to delete it, straight off the map. SYSTEM is not
+    // a reference and a ghost has nothing to delete yet, so both decline rather
+    // than offering an action that cannot happen.
+    el.oncontextmenu=ev=>{
+      ev.preventDefault();
+      if(n.system){netStatus("SYSTEM is the project's own prompt — it cannot be deleted");return}
+      if(n.ghost){netStatus(`[[${k}]] does not exist yet — click it to create it`);return}
+      netDelRef(k);
+    };
     f.appendChild(el);
   }
 }
@@ -1193,6 +1239,20 @@ function netSelect(k){
   $("netbody").value=n.content||"";
   $("netstatus").textContent=n.ghost?"this reference doesn't exist yet — Save creates it":"";
   netRender();
+}
+async function netDelRef(name){
+  // Deletes through the same route the panel uses, so it lands in .trash and
+  // stays recoverable, then repaints the map so the node is really gone.
+  if(!PROJ)return;
+  if(!confirm(`Delete reference [[${name}]] from “${PROJ}”?  (moved to .trash — recoverable)`))return;
+  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs/"+encodeURIComponent(name),{method:"DELETE"});
+  if(!r.ok){const e=await r.json().catch(()=>({}));netStatus("✗ "+(e.detail||"delete failed"));return}
+  if(NET.sel===name){NET.sel=null;$("netname").value="";$("netbody").value="";$("netname").disabled=false}
+  delete NET.pos[name];
+  const keep={...NET.pos};
+  await netPaint(); NET.pos={...keep,...NET.pos}; netRender();
+  await renderRefList().catch(()=>{});
+  netStatus(`[[${name}]] deleted (trashed, recoverable)`);
 }
 function netNew(){
   if(!PROJ){alert("This name has no project yet — pick one in the header, or + New.");return}

@@ -60,6 +60,12 @@ def available_engines() -> list[dict]:
             # only meaningful while a model is actually up
             "loaded_ctx": (getattr(eng, "loaded_ctx", None)
                            if eng.loaded_model else None),
+            "loaded_reasoning": (getattr(eng, "loaded_reasoning", None)
+                                 if eng.loaded_model else None),
+            "loaded_reasoning_effort": (getattr(eng, "loaded_reasoning_effort", None)
+                                        if eng.loaded_model else None),
+            "loaded_reasoning_budget": (getattr(eng, "loaded_reasoning_budget", None)
+                                        if eng.loaded_model else None),
             "last_error": eng.last_error,
             "last_decision": getattr(eng, "last_decision", None),
         })

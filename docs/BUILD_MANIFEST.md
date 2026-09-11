@@ -518,3 +518,27 @@ this section still read as untouched.)*
       the apply site. VERIFIED: General Use max_tokens=80, an lmv-shaped request
       that sends no max_tokens stops at 80 (finish_reason length); an explicit
       max_tokens=200 still gets 200.
+- [x] **THINKING CONTROLS IN THE CONSOLE** (operator call, 2026-09-10): "make
+      the checkbox available as i different models that reason or think and i'd
+      like to make sure that i can turn them on/off/or change the value in
+      effort". Model card now carries three controls that ride the Load:
+      thinking auto|on|off (`--reasoning`), effort default..max
+      (`--reasoning-effort`), and a thinking token budget
+      (`--reasoning-budget`; empty = unrestricted, 0 = end thinking at once).
+      Plumbed through LoadRequest, the per-alias remembered opts, the engine
+      flags, and back out again: the engine reads the values off the child's OWN
+      argv the same way loaded_ctx does, /admin/engines reports them, and the
+      console seeds its controls from what is RUNNING rather than from whatever
+      was last clicked -- a panel that shows the box you ticked instead of the
+      flag in force is a panel that lies. Vulkan and kaimera inherit.
+      VERIFIED: load with off/low/256 puts `--reasoning off --reasoning-effort
+      low --reasoning-budget 256` on the child and reports all three back; a
+      load with only `reasoning: off` reports off with effort and budget clear.
+- [x] **RIGHT-CLICK DELETE A REFERENCE** (operator call, 2026-09-10): on the
+      project map, right-click a reference node to delete it. Goes through the
+      same DELETE route the panel uses, so it lands in .trash and stays
+      recoverable. SYSTEM declines (it is the project's own prompt, not a
+      reference) and a ghost declines (nothing to delete yet). VERIFIED on a
+      throwaway project: the ref is gone from the server, and the node comes
+      back RED because the system prompt still cites it -- the broken wire is
+      the point, not a bug.

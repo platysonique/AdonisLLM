@@ -134,6 +134,9 @@ class LlamaCppSyclEngine(Engine):
     needs_oneapi_runtime = True
     gpu_active: bool | None = None      # set at load; None until we have looked
     loaded_ctx: int | None = None       # the -c the RUNNING child actually got
+    loaded_reasoning: str | None = None            # --reasoning the child got
+    loaded_reasoning_effort: str | None = None     # --reasoning-effort, if any
+    loaded_reasoning_budget: str | None = None     # --reasoning-budget, if any
     default_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
     child_port = _INTERNAL_PORT
 
@@ -315,6 +318,16 @@ class LlamaCppSyclEngine(Engine):
                 flags += ["--chat-template-kwargs", ctk]
             elif rea in ("on", "off"):
                 flags += ["--reasoning", rea]
+            # How HARD it thinks, and for how long. Both are the template's /
+            # sampler's own knobs, separate from whether thinking happens at all,
+            # so a model can be left on `auto` and still be told to keep it short.
+            eff = str(opts.get("reasoning_effort") or "").strip().lower()
+            if eff and eff != "default":
+                flags += ["--reasoning-effort", eff]
+            budget = opts.get("reasoning_budget")
+            if budget is not None and str(budget).strip() != "":
+                # -1 unrestricted, 0 ends thinking immediately, N>0 = token budget
+                flags += ["--reasoning-budget", str(int(budget))]
         if opts.get("continuous_batching", True):
             flags.append("-cb")
         # vision projector if present alongside the model
@@ -361,6 +374,17 @@ class LlamaCppSyclEngine(Engine):
             self.loaded_ctx = int(flags[flags.index("-c") + 1])
         except (ValueError, IndexError):
             self.loaded_ctx = None
+        # Same rule as the context: report what the CHILD actually got, read
+        # back out of its own argv. A console that shows the box you last
+        # ticked rather than the flag that is running is a console that lies.
+        def _after(flag):
+            try:
+                return flags[flags.index(flag) + 1]
+            except (ValueError, IndexError):
+                return None
+        self.loaded_reasoning = _after("--reasoning") or "auto"
+        self.loaded_reasoning_effort = _after("--reasoning-effort")
+        self.loaded_reasoning_budget = _after("--reasoning-budget")
         s = get_settings()
         s.run_dir.mkdir(parents=True, exist_ok=True)
         self._log_path = s.run_dir / f"{self.name}.log"

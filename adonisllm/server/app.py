@@ -73,6 +73,8 @@ class LoadRequest(BaseModel):
     pooling: str | None = None      # embeddings pooling (last|mean|cls|none)
     reasoning_format: str | None = None   # auto|deepseek|none — <think> handling
     reasoning: str | None = None          # on|off|auto — flips the template switch
+    reasoning_effort: str | None = None   # minimal|low|medium|high|xhigh|max
+    reasoning_budget: int | None = None   # thinking tokens: -1 none, 0 immediate
     chat_template: str | None = None      # named built-in template override
     chat_template_file: str | None = None # custom Jinja template path
     chat_template_kwargs: str | None = None
@@ -461,6 +463,7 @@ def create_app() -> FastAPI:
         """
         allowed = {"ctx", "gpu_layers", "cache_type_k", "cache_type_v",
                    "draft_model", "pooling", "reasoning_format", "reasoning",
+                   "reasoning_effort", "reasoning_budget",
                    "chat_template", "chat_template_file", "chat_template_kwargs"}
         bad = set(body) - allowed
         if bad:
@@ -656,7 +659,10 @@ def create_app() -> FastAPI:
             "cache_type_k": body.cache_type_k, "cache_type_v": body.cache_type_v,
             "draft_model": body.draft_model, "pooling": body.pooling,
             "reasoning_format": body.reasoning_format,
-            "reasoning": body.reasoning, "family": m.family,
+            "reasoning": body.reasoning,
+            "reasoning_effort": body.reasoning_effort,
+            "reasoning_budget": body.reasoning_budget,
+            "family": m.family,
             "model_id": m.id, "architecture": m.architecture,
             "has_chat_template": m.has_chat_template,
             "chat_template": body.chat_template,
