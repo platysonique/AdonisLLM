@@ -28,7 +28,12 @@
   #srv{display:flex;gap:18px;flex-wrap:wrap;margin-top:7px;font:12.5px/1.5 var(--ui)}
   #srv .kv{color:var(--dim)} #srv .kv b{color:var(--fg);font-weight:600}
   #srv .kv b.on{color:var(--good)} #srv .kv b.warn{color:var(--warn)}
-  main{display:grid;grid-template-columns:360px 1fr 300px;height:calc(100vh - 84px)}
+  main{display:grid;grid-template-columns:360px 1fr 6px var(--rightw,300px);height:calc(100vh - 84px)}
+  /* Drag handle for the right column. It is its own grid column rather than an
+     absolutely-positioned strip, because the sections scroll and an absolute
+     child would scroll away with the content. */
+  #rgrip{cursor:col-resize;background:var(--edge);opacity:.55;touch-action:none}
+  #rgrip:hover,#rgrip.dragging{background:var(--acc);opacity:1}
   section{border-right:1px solid var(--edge);overflow-y:auto;padding:14px}
   section:last-child{border-right:none}
   h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:12px 0 8px}
@@ -213,8 +218,10 @@
     </div>
   </section>
 
+  <div id="rgrip" title="drag to resize · double-click to reset"></div>
+
   <!-- ============ RIGHT: engines + system prompt + params ============ -->
-  <section>
+  <section id="rightcol">
     <div id="alerts" style="display:none;border:1px solid var(--bad);border-radius:8px;padding:8px;margin-bottom:8px">
       <div class="row" style="justify-content:space-between">
         <b style="color:var(--bad)">Needs your attention</b>
@@ -1202,6 +1209,47 @@ async function netSave(){
 function netInsert(){const name=$("netname").value.trim();
   if(name&&name!=="SYSTEM")insertRef(name);
   $("netstatus").textContent=`[[${name}]] inserted into the prompt`}
+
+/* ---- right column: draggable, and it remembers where you left it ---- */
+(function(){
+  const KEY="adonis.rightw", main=document.querySelector("main"), grip=$("rgrip");
+  // Measure the available width from <main>'s own layout box. window.innerWidth
+  // is NOT reliable everywhere -- it reported 0 in an embedded browser view,
+  // which collapsed the max to 200px and then SAVED that, shrinking the column
+  // for good. When no width can be trusted, apply no maximum at all rather than
+  // invent one: a column too wide is a drag away from fixed, a silently shrunk
+  // one looks like the app losing the setting.
+  const avail=()=>main.getBoundingClientRect().width
+                 || document.documentElement.clientWidth || window.innerWidth || 0;
+  const bounds=w=>{
+    const a=avail();
+    return Math.min(Math.max(w,160), a>420 ? a-320 : Infinity);
+  };
+  const apply=w=>main.style.setProperty("--rightw",bounds(w)+"px");
+  // Restore first, so the column never flashes at the default width.
+  try{const v=parseInt(localStorage.getItem(KEY),10); if(v>0)apply(v);}catch(e){}
+  let x0=0,w0=0,on=false;
+  grip.addEventListener("pointerdown",e=>{
+    on=true; x0=e.clientX; w0=$("rightcol").getBoundingClientRect().width;
+    grip.setPointerCapture(e.pointerId); grip.classList.add("dragging");
+    document.body.style.userSelect="none";
+  });
+  grip.addEventListener("pointermove",e=>{ if(on)apply(Math.round(w0-(e.clientX-x0))); });
+  const stop=()=>{
+    if(!on)return; on=false; grip.classList.remove("dragging");
+    document.body.style.userSelect="";
+    // Store what the column ACTUALLY ended up at, not the requested number --
+    // the bounds may have clamped it, and next session must restore what the
+    // eye last saw.
+    try{localStorage.setItem(KEY,Math.round($("rightcol").getBoundingClientRect().width));}catch(e){}
+  };
+  grip.addEventListener("pointerup",stop);
+  grip.addEventListener("pointercancel",stop);
+  grip.addEventListener("dblclick",()=>{
+    main.style.removeProperty("--rightw");
+    try{localStorage.removeItem(KEY);}catch(e){}
+  });
+})();
 
 refreshServer();refreshEngines();refreshModels();pollJobs();
 let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts()},8000);
