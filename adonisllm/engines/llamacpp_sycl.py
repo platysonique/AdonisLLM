@@ -208,6 +208,20 @@ class LlamaCppSyclEngine(Engine):
         # model load when an entry corrupts. Upstream: persistent cache is
         # not recommended. Force it off for our children.
         env["SYCL_CACHE_PERSISTENT"] = "0"
+        # Level-Zero immediate command lists are ON by default in this oneAPI
+        # runtime, and they COST us badly on the A770: decode is dispatch-bound
+        # here (the 41W wall), and the immediate path submits work per-command
+        # instead of batching it. Turning it OFF is the single biggest win we
+        # have measured on this box.
+        #   MEASURED (llama-bench, DeepSeek-R1-0528-Qwen3-8B Q4_K_M, -ngl 999
+        #   -sm none -fa 1 -ctk/-ctv q8_0, r=3, cold, order-reversed to rule out
+        #   thermal/ordering bias):
+        #       default (immediate ON):  pp512 1192   tg128 28.3
+        #       UR_L0_USE_IMMEDIATE_COMMANDLISTS=0:  pp512 1248   tg128 41.1
+        #   => +45% decode, +4.7% prefill. For reference, Vulkan the same day on
+        #   the same model: pp512 276, tg128 33.8 — so with this set, SYCL now
+        #   beats Vulkan at BOTH phases (see docs/RESEARCH_FINDINGS.md).
+        env["UR_L0_USE_IMMEDIATE_COMMANDLISTS"] = "0"
         if getattr(self, "_kaimera_sock", None):
             env["KAIMERA_KV_SOCK"] = self._kaimera_sock   # v2 zero-copy handoff
         role = getattr(self, "_kaimera_weight_role", None)   # v3 shared weights
