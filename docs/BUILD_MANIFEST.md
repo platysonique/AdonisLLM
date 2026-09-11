@@ -583,3 +583,45 @@ this section still read as untouched.)*
       and stops nothing. They had to be stopped by globbing
       `seismec-*.service`. Worth fixing before anyone reaches for that target
       in an emergency. Stopping them took load 14-28 -> 7.8, RAM 44G -> 21G.
+- [x] **A 27B TERNARY RUNS ON THE PROCESSOR** (operator: "lets try this").
+      Downloaded, loaded and answering on the i9-12900K with the Arc untouched.
+      Four things had to be true and only one of them was obvious:
+      (1) WHICH FILE. `Ternary-Bonsai-27B-Q2_0.gguf` will NOT load in stock
+      llama.cpp: `output.weight` is 1,271,398,400 weights in 337,715,200 bytes
+      = 2.125 bpw = 34 bytes per block of 128. llama.cpp's Q2_0 is 18 bytes per
+      block of 64 = 2.25 bpw, and asks for 357,580,800. Same type id (42),
+      different block size — that is what "Q2_0_g128" means. The repo also
+      ships `Q2_g64`, whose header carries exactly 357,580,800. That one loads.
+      (2) THE STOP TOKENS. Straight off mentria.ai/assets/learn/engine-facts
+      (station 64) and confirmed in the GGUF: eos_token_id 248046 <|im_end|>,
+      bos 248044 <|endoftext|>. The 4B's fallback ids 151643/151645 are, in
+      this vocabulary, ' 내용' and 'หนัง' — a model that never stops.
+      (3) THINKING. The first replies were empty: 100 tokens, all of it THINK,
+      no content. Thinking off is not a flag but a forged empty <think></think>
+      (station 44) — our --reasoning off sets exactly that, and it fixed it.
+      (4) THE KERNEL, which was the whole performance story. Q2_0 has NO
+      x86-specialised vec_dot in this tree — 0 files under ggml-cpu/arch/x86,
+      only the scalar generic. Q4_K and TQ2_0 both have AVX2 ones. So:
+      requantized Q2_g64 -> TQ2_0 (llama.cpp's own ternary type, 496 weight
+      tensors converted, 29 seconds, --allow-requantize).
+      MEASURED, same prompt, same box, thinking off, 16 threads:
+          Q2_0  (scalar kernel)   1.00 tok/s
+          TQ2_0 (AVX2 kernel)     5.27 / 5.32 / 5.25 tok/s    5.3x
+      The answer also improved — TQ2_0 correctly separates P-waves from S-waves
+      where the Q2_0 run gave a vaguer answer. 7.6 GB resident in system RAM,
+      vram_used_mb 0.0, Arc free the whole time.
+- [x] **A RELOAD SILENTLY IGNORED EVERY OPTION** (found while doing the above):
+      `load()` returned early on `self._model == model_ref` alone, so changing
+      ctx, threads or the thinking switch on an already-loaded model returned
+      200 and changed nothing — the first `reasoning: off` reload did exactly
+      that and cost an hour of chasing a flag that was never applied. Now the
+      argv the child WOULD get is compared against the argv it was started with
+      (`_launch_argv`): identical means a genuine no-op, different means
+      relaunch. VERIFIED: identical opts reuse the child, a changed ctx or
+      thinking switch relaunches it.
+- [x] **`template_reason` WAS STICKY ACROSS LOADS**: only ever set, never
+      cleared, so a stale "GGUF carries no embedded chat template" from an
+      earlier load was reported for a model that has one — while no
+      --chat-template-file was actually being passed. Reset per load. NOTE: the
+      registry itself was never wrong; only the message was. Recorded because
+      the wrong diagnosis was two steps long.

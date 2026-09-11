@@ -283,6 +283,12 @@ class LlamaCppSyclEngine(Engine):
             flags += ["--reasoning-format", opts.get("reasoning_format", "auto")]
             if opts.get("chat_template"):
                 flags += ["--chat-template", opts["chat_template"]]
+            # Whatever the last load concluded about templates is not true of
+            # this one. It is only ever set below, so without this it survives
+            # into every later load and reports an override that is not being
+            # applied -- which is exactly how a stale "GGUF carries no embedded
+            # chat template" was read as a live fact about a model that has one.
+            self.template_reason = None
             ctf = opts.get("chat_template_file")
             if not ctf and not opts.get("has_chat_template", True):
                 from ..brain.templates import match_validated as _tmatch
@@ -349,11 +355,21 @@ class LlamaCppSyclEngine(Engine):
             raise EngineError(
                 "llama-server binary not found. Build it: scripts/build_llama_sycl.sh"
             )
-        # Already serving this model on a live child? Done. (A dead child —
-        # returncode set — must NOT count as loaded.)
+        # Already serving this model on a live child? Only if it is serving it
+        # the SAME WAY. Comparing the model path alone silently discarded every
+        # option on a reload -- change the context, the thinking switch or the
+        # thread count on a model already up and the call returned 200 with
+        # nothing changed. Compare the argv the child would be given instead:
+        # identical means a genuine no-op, different means the operator asked
+        # for something this child is not doing.
         if (self._proc and self._proc.returncode is None
                 and self._model == model_ref):
-            return
+            try:
+                wanted = self._launch_flags(model_ref, **opts)
+            except Exception:
+                wanted = None           # cannot compare -> relaunch, never lie
+            if wanted is not None and wanted == getattr(self, "_launch_argv", None):
+                return
         await self.unload()
         self._cancel_requested = False
         # A foreign process on our port would answer /health and make a failed
@@ -367,6 +383,9 @@ class LlamaCppSyclEngine(Engine):
                 "we do not own would report a load that never happened. Stop "
                 f"that process first (kill {squatter}).")
         flags = self._launch_flags(model_ref, **opts)
+        # Remember exactly what this child was started with, so the next load can
+        # tell a real no-op from a request to change something.
+        self._launch_argv = list(flags)
         # Read it back out of the flags rather than recomputing: this is the
         # number the child is actually running with, which is the only one
         # worth showing anyone.
