@@ -197,8 +197,16 @@ class PromptSave(BaseModel):
 
 
 class BindingSet(BaseModel):
-    model_id: str
+    # The project belongs to the NICKNAME (operator law 2026-09-10), so one
+    # model can hold several roles at once. `model_id` is kept only so clients
+    # written before that change keep working — it is read as the nickname.
+    nickname: str | None = None
+    model_id: str | None = None   # legacy spelling of `nickname`
     project: str | None = None    # None/absent = unbind (the none law)
+
+    @property
+    def target(self) -> str:
+        return (self.nickname or self.model_id or "").strip()
 
 
 class ProjectCreate(BaseModel):

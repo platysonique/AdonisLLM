@@ -232,22 +232,11 @@
       <option value="">— no project —</option></select>
       <button class="ghost" onclick="newProject()">+ New</button>
       <button class="ghost" onclick="toggleRefPanel()">+ Ref</button>
-      <button class="ghost" onclick="toggleToolPanel()" title="which host tools this project's models may use">🔧 Tools</button>
       <button class="ghost" onclick="openNetwork()" title="visual map of the reference network">🕸</button></div>
-    <div id="toolpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
-      <div class="tag" style="line-height:1.45;margin-bottom:6px">
-        Host tools run on THIS box. A model gets a tool only if the project it is
-        bound to grants it — so a coding model never receives the image tools, and
-        a model bound to nothing receives none. Default for a new project: none.</div>
-      <div id="toollist">…</div>
-      <div class="row" style="margin-top:6px"><button onclick="saveProjTools()">Save grants</button>
-        <button class="ghost" onclick="toggleToolPanel()">close</button>
-        <span id="tooleff" class="tag"></span></div>
-    </div>
-    <div class="tag" style="margin:8px 0 2px;color:var(--fg);opacity:.8">— assign a project to a model —</div>
-    <div class="row"><span class="tag">model:</span>
-      <select id="bindmodel" onchange="pickBindModel()" style="flex:1">
-        <option value="">— choose a model —</option></select></div>
+    <div class="tag" style="margin:8px 0 2px;color:var(--fg);opacity:.8" title="A model can carry several nicknames; each nickname gets its own project, so one loaded model serves several roles.">— assign a project to a nickname —</div>
+    <div class="row"><span class="tag">nickname:</span>
+      <select id="bindnick" onchange="pickBindNick()" style="flex:1">
+        <option value="">— choose a nickname —</option></select></div>
     <div class="row" style="margin-top:4px"><span class="tag">uses project:</span>
       <select id="bindsel" onchange="setBinding()" style="flex:1">
         <option value="">— none (no project) —</option></select></div>
@@ -544,27 +533,37 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
       <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")
     || `<div class="modempty">no models in the models dir yet — search above and download one</div>`;
   $("diskcount").textContent=(d.models||[]).length+" on disk";
-  MODELS=d.models||[];renderBindModels();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
+  MODELS=d.models||[];renderBindNicks();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
 
 let BINDINGS={}, MODELS=[], BINDTARGET="";
 async function loadBindings(){
   BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
-  renderBindSel(); renderBindModels();
+  renderBindSel(); renderBindNicks();
 }
-function renderBindModels(){
-  const sel=$("bindmodel"); if(!sel)return;
+function renderBindNicks(){
+  // The project belongs to the NICKNAME, not the model: one loaded model may
+  // wear several nicknames and answer as a different project for each. So list
+  // every nickname whose model is loaded -- not the models themselves.
+  const sel=$("bindnick"); if(!sel)return;
   const cur=BINDTARGET;
-  const loaded=MODELS.filter(m=>m.loaded_on);       // a project binds to LOADED models only
-  if(!loaded.length){sel.innerHTML='<option value="">— no models loaded —</option>';sel.value="";return}
-  sel.innerHTML='<option value="">— choose a loaded model —</option>'+loaded.map(m=>{
-    const nick=(m.aliases&&m.aliases.length)?` “${m.aliases[0]}”`:"";
-    const bound=BINDINGS[m.id]?` → ${BINDINGS[m.id]}`:"";
-    return `<option value="${esc(m.id)}">${esc(m.id)}${nick} ● @ ${esc(m.loaded_on)}${bound}</option>`;
+  const rows=[];
+  MODELS.filter(m=>m.loaded_on).forEach(m=>{
+    (m.aliases||[]).forEach(a=>rows.push({nick:a,model:m.id,eng:m.loaded_on}));
+  });
+  if(!rows.length){
+    sel.innerHTML='<option value="">'+(MODELS.some(m=>m.loaded_on)
+      ? "— loaded model has no nickname — give it one above —"
+      : "— no models loaded —")+'</option>';
+    sel.value="";return;
+  }
+  sel.innerHTML='<option value="">— choose a nickname —</option>'+rows.map(r=>{
+    const bound=BINDINGS[r.nick]?` → ${esc(BINDINGS[r.nick])}`:"";
+    return `<option value="${esc(r.nick)}">${esc(r.nick)} ● ${esc(r.model)} @ ${esc(r.eng)}${bound}</option>`;
   }).join("");
   sel.value=cur;
 }
-function pickBindModel(){
-  BINDTARGET=$("bindmodel").value;
+function pickBindNick(){
+  BINDTARGET=$("bindnick").value;
   $("bindsel").value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
 }
 function renderBindSel(){
@@ -576,14 +575,14 @@ function renderBindSel(){
   sel.value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
 }
 async function setBinding(){
-  if(!BINDTARGET){alert("Choose a loaded model first — a project can only be assigned to a loaded model.");return}
+  if(!BINDTARGET){alert("Choose a nickname first — a project is assigned to a nickname, and its model must be loaded.");return}
   const project=$("bindsel").value||null;
   const r=await fetch("/admin/projects/bindings",{method:"POST",
     headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({model_id:BINDTARGET,project})});
+    body:JSON.stringify({nickname:BINDTARGET,project})});
   if(!r.ok){const e=await r.json().catch(()=>({}));status("✗ "+(e.detail||("assign failed ("+r.status+")")));return}
   await loadBindings();
-  status(project?`project “${project}” assigned to ${BINDTARGET}`:`no project for ${BINDTARGET} (none law)`);
+  status(project?`nickname “${BINDTARGET}” now uses project “${project}”`:`nickname “${BINDTARGET}” uses no project (none law)`);
 }
 async function autoParams(id){
   try{
@@ -599,7 +598,7 @@ async function autoParams(id){
 async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).loaded_on?id:"";refreshModels();
   autoParams(id);
   if(BINDINGS[id]){$("proj").value=BINDINGS[id];await pickProject();}
-  renderBindModels();renderBindSel();
+  renderBindNicks();renderBindSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
@@ -848,32 +847,6 @@ function renderRefPills(){
     `<span class="pill" style="cursor:pointer;background:#233047;color:#8fb4e8"
        title="click to insert [[${esc(r)}]] at the cursor"
        onclick="insertRef('${esc(r)}')">[[${esc(r)}]]</span>`).join(" ");
-}
-async function toggleToolPanel(){
-  const el=$("toolpanel");
-  if(el.style.display==="none"){
-    if(!PROJ){alert("Pick a project first — tool grants live on a project.");return}
-    el.style.display="block"; await paintProjTools();
-  } else el.style.display="none";
-}
-async function paintProjTools(){
-  if(!PROJ) return;
-  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/tools")).json();
-  $("toollist").innerHTML=(d.catalogue||[]).map(c=>
-    `<label style="display:block;margin:2px 0"><input type="checkbox" class="tgrant" value="${esc(c.pattern)}"`
-    +`${c.granted?" checked":""}> <code>${esc(c.pattern)}</code> `
-    +`<span class="tag">${c.covers.length} tool${c.covers.length>1?"s":""}</span></label>`).join("");
-  $("tooleff").textContent=`${(d.effective||[]).length} tool(s) granted`;
-}
-async function saveProjTools(){
-  if(!PROJ) return;
-  const tools=[...document.querySelectorAll(".tgrant")].filter(c=>c.checked).map(c=>c.value);
-  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/tools",
-    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tools})});
-  const d=await r.json();
-  if(!r.ok){alert(d.detail||"save failed");return}
-  $("tooleff").textContent=`${(d.effective||[]).length} tool(s) granted`;
-  status(`tool grants saved for “${PROJ}” — ${(d.effective||[]).length} tool(s)`);
 }
 function toggleRefPanel(){
   if(!PROJ){alert("Pick or create a Project first — references live inside a project.");return}

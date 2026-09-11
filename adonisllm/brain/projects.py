@@ -159,8 +159,16 @@ def expand(project: str, text: str) -> Expansion:
 
 
 # ---------------------------------------------------------------------------
-# MODEL BINDINGS — assign a project to a model, persistently.
-# LAW (operator, 2026-09-01): none is always a first-class option. A model
+# NICKNAME BINDINGS — assign a project to a NICKNAME, persistently.
+# LAW (operator, 2026-09-10): the PROJECT BELONGS TO THE NICKNAME, not to the
+# model. A model may carry many nicknames, each bound to its own project, so
+# ONE loaded model serves many purposes: ask for "coder" and you get the coder
+# project; ask the same model for "editor" and you get the editor project. The
+# nickname IS the role.
+#   * Requests resolve by the NAME AS ASKED (req.model), which is the nickname.
+#   * A bare model id carries no role, so it gets no project. That is correct:
+#     the role lives in the nickname you chose to call it by.
+# LAW (operator, 2026-09-01): none is always a first-class option. A nickname
 # with no binding gets NO project; a request may force none with the
 # sentinel "none" even when a binding exists. Nothing is ever forced.
 # ---------------------------------------------------------------------------
@@ -179,30 +187,40 @@ def get_bindings() -> dict[str, str]:
         return {}
 
 
-def set_binding(model_id: str, project: str | None) -> dict[str, str]:
-    """project=None removes the binding (the none law)."""
+def set_binding(nickname: str, project: str | None) -> dict[str, str]:
+    """Bind a project to a NICKNAME. project=None removes it (the none law).
+
+    Keyed by nickname so one model can hold several roles at once — the caller
+    picks the role by which name it asks for.
+    """
     import json
     b = get_bindings()
     if project:
         if get_project(project) is None:
             raise FileNotFoundError(f"project {project!r} does not exist")
-        b[model_id] = _safe(project)
+        b[nickname] = _safe(project)
     else:
-        b.pop(model_id, None)
+        b.pop(nickname, None)
     tmp = _bindings_path().with_suffix(".json.tmp")
     tmp.write_text(json.dumps(b, indent=1))
     tmp.replace(_bindings_path())
     return b
 
 
-def resolve_project(explicit: str | None, model_id: str) -> str | None:
-    """The precedence law: explicit request > binding > none.
-    The sentinel "none" (or "") explicitly disables even a binding."""
+def resolve_project(explicit: str | None, requested_name: str) -> str | None:
+    """The precedence law: explicit request > nickname binding > none.
+
+    `requested_name` is the name the CALLER asked for (req.model) — normally a
+    nickname. That is deliberate: the nickname carries the role, so the same
+    loaded model answers as a different project depending on which name was
+    used. A bare model id simply has no binding, and gets no project.
+    The sentinel "none" (or "") explicitly disables even a binding.
+    """
     if explicit is not None:
         if explicit.strip().lower() in (NONE_SENTINEL, ""):
             return None
         return explicit
-    return get_bindings().get(model_id)
+    return get_bindings().get(requested_name)
 
 
 # --- per-project host tool grants -------------------------------------------
@@ -241,6 +259,60 @@ def get_project_tools(project: str | None) -> set[str] | None:
     if not isinstance(pats, list):
         return None
     return {str(x).strip() for x in pats if str(x).strip()} or None
+
+
+# --- per-project sampler params ---------------------------------------------
+# A role's sampler settings belong WITH the role, next to its system prompt and
+# its tool grants, for the same reason: a project is the unit you switch between.
+# Before this, temperature and max_tokens lived in whichever client happened to
+# be talking, so every UI had to be re-tuned by hand each time the role changed.
+# Grammar of projects/<project>/params.json:
+#     {"temperature": 0.3, "max_tokens": 1024, "top_p": 0.95}
+# Any sampler field the request schema accepts may appear. Absent file = no
+# opinion; the server defaults stand.
+#
+# PRECEDENCE, matching resolve_project's law: an EXPLICIT request value always
+# wins. That distinction is not free -- temperature and friends carry concrete
+# schema defaults (temperature=0.8), so "absent" is indistinguishable from
+# "sent 0.8" by value alone. The caller must therefore consult pydantic's
+# model_fields_set, which lists only what the payload actually contained.
+
+PARAM_KEYS = {
+    "temperature", "top_p", "top_k", "min_p", "typical_p", "max_tokens",
+    "repeat_penalty", "repeat_last_n", "presence_penalty", "frequency_penalty",
+    "dynatemp_range", "dynatemp_exponent", "top_n_sigma", "seed",
+}
+
+
+def _params_path(project: str) -> Path:
+    return _root() / _safe(project) / "params.json"
+
+
+def get_project_params(project: str | None) -> dict:
+    """Sampler defaults this project asks for, or {} when it has no opinion."""
+    if not project:
+        return {}
+    p = _params_path(project)
+    if not p.exists():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # A malformed params file must not silently change how a model samples.
+        # Fall back to the server defaults and leave the broken file visible.
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if k in PARAM_KEYS and v is not None}
+
+
+def save_project_params(project: str, params: dict) -> dict:
+    """Write the sampler defaults for a project. Unknown keys are dropped."""
+    d = _root() / _safe(project)
+    d.mkdir(parents=True, exist_ok=True)
+    clean = {k: v for k, v in (params or {}).items() if k in PARAM_KEYS and v is not None}
+    _params_path(project).write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
 
 
 def grants_tool(patterns: set[str] | None, name: str) -> bool:

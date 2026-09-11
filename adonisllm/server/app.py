@@ -17,7 +17,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
                                StreamingResponse)
@@ -1171,20 +1171,31 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/projects/bindings")
     async def bindings_set(body: BindingSet):
-        # A project may be assigned ONLY to a currently loaded model (operator
-        # rule). Unbinding (project=None) is always allowed, so a stale binding
-        # can be cleared even after its model has been unloaded.
+        # The project belongs to the NICKNAME (operator law 2026-09-10): a model
+        # may carry many nicknames, each with its own project, so ONE loaded
+        # model serves many purposes — the caller picks the role by the name it
+        # asks for. A project may still be assigned ONLY when the nickname's
+        # model is currently loaded (operator rule). Unbinding (project=None) is
+        # always allowed, so a stale binding can be cleared after an unload.
+        nick = body.target
+        if not nick:
+            raise HTTPException(status_code=400, detail="nickname is required")
         if body.project:
-            m = await _get_model(body.model_id)
+            target = aliases.resolve(nick)
+            if target is None:
+                raise HTTPException(status_code=404, detail=(
+                    f"{nick!r} is not a nickname — create it first "
+                    f"(POST /admin/aliases), then assign its project"))
+            m = await _get_model(target)
             if not m:
-                raise HTTPException(status_code=404,
-                                    detail=f"model {body.model_id!r} not found")
+                raise HTTPException(status_code=404, detail=(
+                    f"nickname {nick!r} points at {target!r}, which no longer exists"))
             if m.path not in _loaded_map().values():
                 raise HTTPException(status_code=409, detail=(
-                    f"model {body.model_id!r} is not loaded — load it first, "
-                    f"then assign a project"))
+                    f"nickname {nick!r} points at {target!r}, which is not loaded "
+                    f"— load it first, then assign a project"))
         try:
-            return {"bindings": prompt_projects.set_binding(body.model_id, body.project)}
+            return {"bindings": prompt_projects.set_binding(nick, body.project)}
         except FileNotFoundError as ex:
             raise HTTPException(status_code=404, detail=str(ex)) from ex
 
@@ -1218,6 +1229,22 @@ def create_app() -> FastAPI:
         if not prompt_projects.delete_ref(name, ref):
             raise HTTPException(status_code=404, detail=f"ref {ref!r} not found")
         return {"trashed": ref}   # data-preservation law: moved to .trash/
+
+    @app.get("/admin/projects/{name}/params")
+    async def projects_params_get(name: str):
+        """Sampler defaults this project applies when a request omits them."""
+        return {"project": name,
+                "params": prompt_projects.get_project_params(name),
+                "keys": sorted(prompt_projects.PARAM_KEYS)}
+
+    @app.post("/admin/projects/{name}/params")
+    async def projects_params_save(name: str, body: dict = Body(...)):
+        params = body.get("params", body) if isinstance(body, dict) else {}
+        try:
+            saved = prompt_projects.save_project_params(name, params)
+        except OSError as ex:
+            raise HTTPException(status_code=500, detail=str(ex)) from ex
+        return {"saved": "params", "params": saved}
 
     @app.get("/admin/projects/{name}/tools")
     async def projects_tools_get(name: str):
@@ -1432,6 +1459,16 @@ def create_app() -> FastAPI:
         EVERY caller gets the network — not just the UI."""
         if not project:
             return
+        # Sampler defaults travel WITH the role. An explicit request value always wins,
+        # but temperature and friends carry concrete schema defaults (temperature=0.8),
+        # so "absent" cannot be told from "sent 0.8" by value -- model_fields_set lists
+        # only what the payload actually contained.
+        params = prompt_projects.get_project_params(project)
+        if params:
+            explicit = getattr(req, "model_fields_set", set()) or set()
+            for key, value in params.items():
+                if key not in explicit and hasattr(req, key):
+                    setattr(req, key, value)
         for m in req.messages:
             if isinstance(m.content, str) and "[[" in m.content:
                 m.content = prompt_projects.expand(project, m.content).text
