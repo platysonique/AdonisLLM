@@ -300,14 +300,21 @@ class LlamaCppSyclEngine(Engine):
                         "chat_templates" / f"{ctf}.jinja")
                 flags += ["--chat-template-file",
                           str(cand) if cand.exists() else ctf]
+            # THINKING ON/OFF. llama-server has its own switch for this now:
+            #     --reasoning on | off | auto     (auto = the template decides)
+            # It sets enable_thinking in the template kwargs itself, for whatever
+            # key that template uses. We used to derive those kwargs from our own
+            # family table, which only knew "qwen" and "deepseek" -- every other
+            # reasoning family asked for thinking off and silently got nothing.
+            # That form is also deprecated in this build and logs a warning.
+            # An explicit chat_template_kwargs on the load still wins: it is the
+            # escape hatch for a template with a switch nobody has named yet.
+            rea = str(opts.get("reasoning") or "auto").strip().lower()
             ctk = opts.get("chat_template_kwargs")
-            if not ctk and opts.get("reasoning") and opts.get("family"):
-                # earlier-project could only suggest /no_think in the prompt; raw
-                # llama-server lets us flip the template's own switch.
-                from ..brain.families import reasoning_template_kwargs
-                ctk = reasoning_template_kwargs(opts["family"], opts["reasoning"])
             if ctk:
                 flags += ["--chat-template-kwargs", ctk]
+            elif rea in ("on", "off"):
+                flags += ["--reasoning", rea]
         if opts.get("continuous_batching", True):
             flags.append("-cb")
         # vision projector if present alongside the model

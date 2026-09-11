@@ -491,3 +491,14 @@ this section still read as untouched.)*
       a hard 400 from the child -- loud in the log, deliberately not silently
       downgraded, because a silent fallback would hide which prompt the model
       actually got.
+- [x] **THINKING ON/OFF AT LOAD** (operator call, 2026-09-10): a Qwen3.5-4B
+      answered lmv with 8192 tokens of `<think>` and no answer at all --
+      completion=8192, no SAY line, a blank chat window on a 200 OK. The loader
+      now passes llama-server's own `--reasoning on|off|auto`. The old path
+      derived `--chat-template-kwargs {"enable_thinking":...}` from our family
+      table, which knew only "qwen" and "deepseek": every other reasoning
+      family asked for thinking off and silently got nothing. That form is also
+      deprecated in this llama.cpp and logs a warning. An explicit
+      `chat_template_kwargs` on the load still wins. VERIFIED: child argv
+      carries `--reasoning off`, and the same prompt that produced 8192 thinking
+      tokens and no words now answers in content with reasoning_content empty.
