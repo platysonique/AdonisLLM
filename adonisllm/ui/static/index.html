@@ -228,19 +228,48 @@
       Click a loaded model in Engines above, then click one of its names here to open
       that name's project editor — one model, several purposes.</div>
     <div id="namelist"></div>
-    <h2>Project</h2>
-    <div class="tag" style="margin:-4px 0 6px;line-height:1.45">
-      A <b>project</b> = one system prompt + reusable <b>[[references]]</b>.
-      The <b>edit</b> row below picks which project you're editing (its system prompt
-      + pills). To bind a project to a <i>name</i>, click that name in <b>Names</b> above —
-      the editor window that opens is where the binding, the prompt, the parameters and
-      the tool grants all live.</div>
-    <div class="row"><span class="tag">edit project:</span><select id="proj" onchange="pickProject()">
+  </section>
+</main>
+<div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
+  <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
+    <h1 style="font-size:16px">🕸 <span id="netfor"></span></h1>
+    <span class="tag">uses project</span>
+    <select id="netprojsel" onchange="setBinding()"><option value="">— none (no project) —</option></select>
+    <button class="ghost" onclick="netNewProject()">+ New</button>
+    <span class="tag" id="netproj"></span>
+    <span class="tag">drag nodes · click to edit · red = missing (click to create it)</span>
+    <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
+    <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
+  <div id="netwrap" style="position:absolute;inset:58px 460px 0 0;overflow:auto">
+    <div id="netfield" style="position:relative;width:1600px;height:1200px">
+      <svg id="netsvg" width="1600" height="1200" style="position:absolute;inset:0;pointer-events:none"></svg>
+    </div></div>
+  <div id="netedit" style="position:absolute;top:58px;right:0;bottom:0;width:460px;border-left:1px solid var(--edge);padding:10px;display:flex;flex-direction:column;gap:6px;overflow:auto">
+    <input id="netname" placeholder="reference name">
+    <textarea id="netbody" style="flex:1;resize:none" placeholder="content — [[other-refs]] become lines on the map"></textarea>
+    <div class="row"><button onclick="netSave()">Save</button>
+      <button class="ghost" onclick="netInsert()">⇤ insert into prompt</button></div>
+    <div id="netstatus" class="tag"></div>
+    <details id="netparamswrap">
+      <summary style="cursor:pointer;font-size:12px">Parameters <span class="tag">this project's sampler defaults</span></summary>
+      <div class="tag" style="margin:4px 0;line-height:1.4">Blank = no opinion, the server's own default stands.
+        An explicit value in a request always wins over these.</div>
+      <div id="netparams" style="display:grid;grid-template-columns:1fr 1fr;gap:3px"></div>
+      <div class="row" style="margin-top:5px"><button class="ghost" onclick="netSaveParams()">Save parameters</button>
+        <span id="netparamstate" class="tag"></span></div></details>
+    <div style="border-top:1px solid var(--edge);margin:4px 0"></div>
+    <!-- Everything that used to sit in the right column lives here now: the
+         operator's call -- the editor window is where a project is edited, so
+         the prompt, its references and the knobs belong in it, not beside it.
+         Element ids are unchanged, so every handler that already worked still
+         works; only the place they are rendered moved. -->
+    <select id="proj" onchange="pickProject()" style="display:none">
       <option value="">— no project —</option></select>
-      <button class="ghost" onclick="newProject()">+ New</button>
-      <button class="ghost" onclick="toggleRefPanel()">+ Ref</button>
-      <button class="ghost" onclick="openNetwork()" title="open the project editor window">🕸 Editor</button></div>
+    <div class="tag" style="margin:2px 0">system prompt</div>
+    <textarea id="sys" rows="4" placeholder="You are AdonisLLM… (use [[ref-name]] anywhere)"
+      onblur="saveProjSystem()" onfocus="LAST_TA=this" style="width:100%"></textarea>
     <div id="refpills"></div>
+    <div class="row"><button class="ghost" onclick="toggleRefPanel()">+ Ref</button></div>
     <div id="refpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
       <div id="reflist" style="margin-bottom:6px"></div>
       <input id="refname" placeholder="new reference name…" style="width:100%;margin-bottom:4px">
@@ -248,17 +277,15 @@
       <div class="row"><button onclick="saveRef()">Save &amp; insert</button>
         <button class="ghost" onclick="toggleRefPanel()">close</button></div>
     </div>
-    <h2>System prompt</h2>
-    <textarea id="sys" rows="4" placeholder="You are AdonisLLM… (use [[ref-name]] anywhere)" onblur="saveProjSystem()" onfocus="LAST_TA=this"></textarea>
-    <h2>Sampling</h2>
-    <div id="knobs"></div>
-    <details><summary>Advanced (DRY · XTC · Mirostat)</summary><div id="knobs2"></div></details>
-    <details><summary>Structured output</summary>
-      <div class="knob"><label>GBNF grammar</label></div><textarea id="grammar" rows="3"></textarea>
-      <div class="knob"><label>JSON schema</label></div><textarea id="jschema" rows="3"></textarea>
-    </details>
-  </section>
-</main>
+    <details id="netsampwrap"><summary style="cursor:pointer;font-size:12px">Sampling <span class="tag">this request</span></summary>
+      <div id="knobs"></div>
+      <details><summary>Advanced (DRY · XTC · Mirostat)</summary><div id="knobs2"></div></details>
+      <details><summary>Structured output</summary>
+        <div class="knob"><label>GBNF grammar</label></div><textarea id="grammar" rows="3" style="width:100%"></textarea>
+        <div class="knob"><label>JSON schema</label></div><textarea id="jschema" rows="3" style="width:100%"></textarea>
+      </details></details>
+  </div>
+</div>
 <script>
 const $=id=>document.getElementById(id);
 let MODEL=null, LOADED_ON=null, MSGS=[];
@@ -1185,35 +1212,6 @@ refreshAlerts(); seedEmptyPanels(); logPoll(); refreshKeys();
   <div id="hfcardbody" style="flex:1;overflow:auto;padding:14px 22px;
        word-break:break-word;font:14px/1.75 var(--ui);max-width:900px;margin:0 auto"></div>
 </div>
-<div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
-  <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
-    <h1 style="font-size:16px">🕸 <span id="netfor"></span></h1>
-    <span class="tag">uses project</span>
-    <select id="netprojsel" onchange="setBinding()"><option value="">— none (no project) —</option></select>
-    <button class="ghost" onclick="netNewProject()">+ New</button>
-    <span class="tag" id="netproj"></span>
-    <span class="tag">drag nodes · click to edit · red = missing (click to create it)</span>
-    <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
-    <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
-  <div id="netwrap" style="position:absolute;inset:58px 380px 0 0;overflow:auto">
-    <div id="netfield" style="position:relative;width:1600px;height:1200px">
-      <svg id="netsvg" width="1600" height="1200" style="position:absolute;inset:0;pointer-events:none"></svg>
-    </div></div>
-  <div id="netedit" style="position:absolute;top:58px;right:0;bottom:0;width:380px;border-left:1px solid var(--edge);padding:10px;display:flex;flex-direction:column;gap:6px;overflow:auto">
-    <input id="netname" placeholder="reference name">
-    <textarea id="netbody" style="flex:1;resize:none" placeholder="content — [[other-refs]] become lines on the map"></textarea>
-    <div class="row"><button onclick="netSave()">Save</button>
-      <button class="ghost" onclick="netInsert()">⇤ insert into prompt</button></div>
-    <div id="netstatus" class="tag"></div>
-    <details id="netparamswrap">
-      <summary style="cursor:pointer;font-size:12px">Parameters <span class="tag">this project's sampler defaults</span></summary>
-      <div class="tag" style="margin:4px 0;line-height:1.4">Blank = no opinion, the server's own default stands.
-        An explicit value in a request always wins over these.</div>
-      <div id="netparams" style="display:grid;grid-template-columns:1fr 1fr;gap:3px"></div>
-      <div class="row" style="margin-top:5px"><button class="ghost" onclick="netSaveParams()">Save parameters</button>
-        <span id="netparamstate" class="tag"></span></div></details>
-  </div>
-</div>
 <div id="endpoints"></div>
 <script>
 /* ================= EDUCATION LAYER =================
@@ -1363,10 +1361,6 @@ const HELP=[
   "A binding assigns a project to a model server-side; requests for that model inherit the network with no client change. Precedence: explicit x_adonis_project > binding > none, and the sentinel 'none' force-disables a binding per request. Suggested sampling comes from typed sources in tiers: the GGUF's own general.sampling.* keys, generation_config.json, TRAINER LINEAGE (the model's own general.name — a DeepSeek distill on a Qwen arch gets DeepSeek's card, not Qwen's), then vendor family defaults — provenance always cited.",
   "Click the loaded model at the top right, then click one of its NAMES in the Names module — its model id, or any nickname on it. That opens the project editor window: the header binds the name to a project (or to none), and the prompt, the references and the sampler parameters all live in that one window. One loaded model, several names, a different purpose on each. Or leave a name at none: systems that arrive already designed are never forced into a network. When you pick a model, the knobs auto-set from the model's own declared settings and the status line tells you exactly where the numbers came from.",
   "The 27B Fable-Fusion carries its author's settings INSIDE the file (T=1.0, top_k=20, top_p=0.95) — we read them instead of guessing. The 🕸 button shows the whole project (its starter system prompt + refs) as a draggable map; red dashed = referenced but missing, click to create."],
- ["Tool grants: what a project's models may touch",
-  "Host tools run on THIS box, so they cannot be dispatched by a client. Which ones a request receives is decided by the PROJECT the model is bound to: projects/&lt;project&gt;/tools.json lists names and namespace patterns (a trailing * grants the namespace, matched by prefix — no regex, per the engine law). Precedence is unchanged (explicit x_adonis_project &gt; binding &gt; none), the grant is applied both when the schemas are attached and when a call is dispatched, and the default everywhere is NOTHING: no grant file, or no binding at all, means no host tools.",
-  "Your image tools stop following your coding model around. Before this, every model on the box was handed all 50 tools whatever it was bound to — so a coding assistant burned ~2,900 tokens of image-generation schemas on every message and would answer with a tool call instead of an answer. Now a project grants what it needs, and a model bound to nothing gets a clean prompt.",
-  "🔧 Tools on the project row → tick sdnext_* and studio_* for your image project, leave a coding project empty. Editors (Zoo Code, Cline, Continue) can also opt a single turn out with the header X-Adonis-Tools: false, or opt into loading with X-Adonis-Autoload: true."],
  ["Context sizer: what a context really costs",
   "Move the context slider and the bar shows predicted VRAM against the card's real capacity, sourced from MEASUREMENT rather than arithmetic. Every successful load records what it actually cost (/proc fdinfo drm-total-local0); two loads at different context give a real per-token slope, one gives a rough figure, none says so honestly instead of inventing a number. The textbook KV formula is shown only as an upper bound because it runs high on this fleet: on a qwen35 9B it demands 17.4 GB at 262k, where the measured cost is 12.3 GB — a formula-driven sizer would refuse a context that fits.",
   "Stop guessing whether a context will fit. Drag it, read the number, load it. Green means it fits on the card; red means it will not. The first load of a new model says 'no measurement yet' — load it once and the number becomes exact.",
