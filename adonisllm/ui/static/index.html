@@ -222,24 +222,24 @@
       <div id="alertlist"></div>
     </div>
     <h2>Engines</h2><div id="engines" class="eng">…</div>
+    <h2>Names <span id="namesfor" class="tag"></span></h2>
+    <div class="tag" style="margin:-4px 0 6px;line-height:1.45">
+      A loaded model answers to its own <b>model id</b> AND to every <b>nickname</b> on it.
+      Click a loaded model in Engines above, then click one of its names here to open
+      that name's project editor — one model, several purposes.</div>
+    <div id="namelist"></div>
     <h2>Project</h2>
     <div class="tag" style="margin:-4px 0 6px;line-height:1.45">
       A <b>project</b> = one system prompt + reusable <b>[[references]]</b>.
       The <b>edit</b> row below picks which project you're editing (its system prompt
-      + pills). The <b>assign</b> rows bind a project to a loaded model so that model's
-      requests use it.</div>
+      + pills). To bind a project to a <i>name</i>, click that name in <b>Names</b> above —
+      the editor window that opens is where the binding, the prompt, the parameters and
+      the tool grants all live.</div>
     <div class="row"><span class="tag">edit project:</span><select id="proj" onchange="pickProject()">
       <option value="">— no project —</option></select>
       <button class="ghost" onclick="newProject()">+ New</button>
       <button class="ghost" onclick="toggleRefPanel()">+ Ref</button>
-      <button class="ghost" onclick="openNetwork()" title="visual map of the reference network">🕸</button></div>
-    <div class="tag" style="margin:8px 0 2px;color:var(--fg);opacity:.8" title="A model answers to its own id AND to every nickname on it. Each of those names can carry its own project, so one loaded model serves several purposes.">— assign a project to a model id or nickname —</div>
-    <div class="row"><span class="tag">name:</span>
-      <select id="bindname" onchange="pickBindName()" style="flex:1">
-        <option value="">— choose a model id or nickname —</option></select></div>
-    <div class="row" style="margin-top:4px"><span class="tag">uses project:</span>
-      <select id="bindsel" onchange="setBinding()" style="flex:1">
-        <option value="">— none (no project) —</option></select></div>
+      <button class="ghost" onclick="openNetwork()" title="open the project editor window">🕸 Editor</button></div>
     <div id="refpills"></div>
     <div id="refpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
       <div id="reflist" style="margin-bottom:6px"></div>
@@ -533,53 +533,73 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
       <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")
     || `<div class="modempty">no models in the models dir yet — search above and download one</div>`;
   $("diskcount").textContent=(d.models||[]).length+" on disk";
-  MODELS=d.models||[];renderBindNames();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
+  MODELS=d.models||[];renderNames();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
 
-let BINDINGS={}, MODELS=[], BINDTARGET="";
+let BINDINGS={}, MODELS=[], EDITNAME="", NETPARAMKEYS=[];
 async function loadBindings(){
   BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
-  renderBindSel(); renderBindNames();
+  renderProjSel(); renderNames();
 }
-function renderBindNames(){
-  // A model answers to SEVERAL names: its own model id AND every nickname on
-  // it. Each name can carry its own project, so one loaded model serves many
-  // purposes. List them all -- the bare id is the model's default role.
-  const sel=$("bindname"); if(!sel)return;
-  const cur=BINDTARGET;
-  const rows=[];
-  MODELS.filter(m=>m.loaded_on).forEach(m=>{
-    rows.push({name:m.id, kind:"model id", model:m.id, eng:m.loaded_on});
-    (m.aliases||[]).forEach(a=>rows.push({name:a, kind:"nickname", model:m.id, eng:m.loaded_on}));
-  });
-  if(!rows.length){sel.innerHTML='<option value="">— no models loaded —</option>';sel.value="";return}
-  sel.innerHTML='<option value="">— choose a model id or nickname —</option>'+rows.map(r=>{
-    const bound=BINDINGS[r.name]?` → ${esc(BINDINGS[r.name])}`:"";
-    const of=(r.kind==="nickname")?` (nickname of ${esc(r.model)})`:"";
-    return `<option value="${esc(r.name)}">${esc(r.name)}${of} ● @ ${esc(r.eng)}${bound}</option>`;
+function renderNames(){
+  // HIS DESIGN (2026-09-10): click the loaded model at the top right, and the
+  // module underneath lists its NAMES -- the model id plus every nickname on
+  // it. Click a name and the project editor window opens on THAT name. The
+  // name is the unit a project binds to, which is what lets one loaded model
+  // serve several purposes at once.
+  const host = $("namelist"); if(!host) return;
+  const m = MODELS.find(x => x.id === MODEL && x.loaded_on) || MODELS.find(x => x.loaded_on);
+  if(!m){
+    $("namesfor").textContent = "";
+    host.innerHTML = '<span class="tag">no model loaded — load one, then click it in Engines above</span>';
+    return;
+  }
+  $("namesfor").textContent = "· " + m.id.split("/").pop() + " @ " + m.loaded_on;
+  const names = [{name:m.id, kind:"model id"}]
+    .concat((m.aliases||[]).map(a => ({name:a, kind:"nickname"})));
+  host.innerHTML = names.map(n => {
+    const proj = BINDINGS[n.name];
+    return `<div class="row" style="align-items:center;gap:8px;padding:5px 8px;margin:3px 0;cursor:pointer;
+        border:1px solid ${EDITNAME===n.name?"var(--acc)":"var(--edge)"};border-radius:8px"
+        title="open the project editor for this name" onclick="openProjectEditor('${esc(n.name)}')">
+      <b class="tok">${esc(n.name)}</b><span class="tag">${n.kind}</span>
+      <span class="tag" style="margin-left:auto;color:${proj?"var(--ok)":"var(--dim)"}">${
+        proj ? "project: " + esc(proj) : "no project"}</span></div>`;
   }).join("");
-  sel.value=cur;
 }
-function pickBindName(){
-  BINDTARGET=$("bindname").value;
-  $("bindsel").value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
-}
-function renderBindSel(){
-  const sel=$("bindsel"); if(!sel)return;
-  const opts=['<option value="">— none (no project) —</option>']
+function renderProjSel(){
+  // the project picker INSIDE the editor window mirrors the project library
+  const sel = $("netprojsel"); if(!sel) return;
+  sel.innerHTML = ['<option value="">— none (no project) —</option>']
     .concat([...document.querySelectorAll("#proj option")].slice(1)
-      .map(o=>`<option value="${o.value}">${o.textContent}</option>`));
-  sel.innerHTML=opts.join("");
-  sel.value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
+      .map(o => `<option value="${o.value}">${o.textContent}</option>`)).join("");
+  sel.value = (EDITNAME && BINDINGS[EDITNAME]) || PROJ || "";
 }
+function netStatus(t){ const e = $("netstatus"); if(e) e.textContent = t; status(t); }
 async function setBinding(){
-  if(!BINDTARGET){alert("Choose a model id or nickname first — its model must be loaded.");return}
-  const project=$("bindsel").value||null;
-  const r=await fetch("/admin/projects/bindings",{method:"POST",
+  // Assignment happens inside the editor window now: the name was already
+  // chosen by clicking it, so the only question left is which project it
+  // answers with. With no name (the 🕸 button) this just switches which
+  // project the window is editing, binding nothing.
+  const project = $("netprojsel").value || null;
+  if(!EDITNAME){
+    PROJ = project || ""; $("proj").value = PROJ;
+    if(PROJ) await pickProject();
+    await netPaint(); return;
+  }
+  const r = await fetch("/admin/projects/bindings", {method:"POST",
     headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({nickname:BINDTARGET,project})});
-  if(!r.ok){const e=await r.json().catch(()=>({}));status("✗ "+(e.detail||("assign failed ("+r.status+")")));return}
-  await loadBindings();
-  status(project?`“${BINDTARGET}” now uses project “${project}”`:`“${BINDTARGET}” uses no project (none law)`);
+    body: JSON.stringify({nickname: EDITNAME, project})});
+  if(!r.ok){
+    const e = await r.json().catch(()=>({}));
+    netStatus("✗ " + (e.detail || ("assign failed (" + r.status + ")")));
+    return;
+  }
+  BINDINGS = (await (await fetch("/admin/projects/bindings")).json()).bindings || {};
+  PROJ = project || ""; $("proj").value = PROJ;
+  if(PROJ) await pickProject();
+  renderNames(); await netPaint();
+  netStatus(project ? `“${EDITNAME}” now uses project “${project}”`
+                    : `“${EDITNAME}” uses no project (none law)`);
 }
 async function autoParams(id){
   try{
@@ -592,10 +612,10 @@ async function autoParams(id){
     }else status(d.source);
   }catch(e){}
 }
-async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).loaded_on?id:"";refreshModels();
+async function pick(id){MODEL=id;refreshModels();
   autoParams(id);
   if(BINDINGS[id]){$("proj").value=BINDINGS[id];await pickProject();}
-  renderBindNames();renderBindSel();
+  renderNames();renderProjSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
@@ -969,18 +989,80 @@ function closeHfCard(){$("hfcard").style.display="none"}
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"&&$("hfcard")&&$("hfcard").style.display==="flex")closeHfCard();
 });
-async function openNetwork(){
-  if(!PROJ){alert("Pick or create a Project first.");return}
-  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
-  NET.nodes={"SYSTEM":{content:d.system||"",system:true}};
-  for(const [k,v] of Object.entries(d.refs))NET.nodes[k]={content:v};
-  // ghosts: referenced but missing — the visible broken wires
-  for(const n of Object.values(NET.nodes))
-    for(const e of netEdges(n.content))
-      if(!NET.nodes[e])NET.nodes[e]={content:"",ghost:true};
-  netLayout();netRender();
-  $("netproj").textContent=PROJ;
+async function openProjectEditor(name){
+  // The one window everything lives in. It opens ON A NAME: whatever project
+  // that name is bound to (possibly none) is what you are editing, and the
+  // picker in its header is what binds it.
+  EDITNAME=name||"";
+  PROJ=(EDITNAME&&BINDINGS[EDITNAME])||"";
+  $("proj").value=PROJ;
+  if(PROJ)await pickProject();
   $("netmap").style.display="block";
+  renderNames();
+  await netPaint();
+}
+async function openNetwork(){
+  // the 🕸 button: edit a project directly, bound to no name
+  if(!PROJ){alert("Pick or create a Project first.");return}
+  EDITNAME="";
+  $("netmap").style.display="block";
+  await netPaint();
+}
+async function netNewProject(){
+  const name=prompt("Project name:"); if(!name||!name.trim())return;
+  await fetch("/admin/projects",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({name})});
+  await loadProjects(); renderProjSel();
+  $("netprojsel").value=name.trim();
+  await setBinding();
+}
+async function netPaint(){
+  $("netfor").textContent=EDITNAME?("“"+EDITNAME+"”"):"project editor";
+  $("netproj").textContent=PROJ?("editing "+PROJ):"";
+  renderProjSel();
+  NET.nodes={};
+  if(PROJ){
+    const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
+    NET.nodes={"SYSTEM":{content:d.system||"",system:true}};
+    for(const [k,v] of Object.entries(d.refs))NET.nodes[k]={content:v};
+    // ghosts: referenced but missing — the visible broken wires
+    for(const n of Object.values(NET.nodes))
+      for(const e of netEdges(n.content))
+        if(!NET.nodes[e])NET.nodes[e]={content:"",ghost:true};
+    netLayout();
+  }
+  netRender();
+  await netLoadParams();
+  $("netstatus").textContent=PROJ?"":(EDITNAME
+    ?"this name has no project — pick one above, or + New (none is a valid answer)"
+    :"pick a project above");
+}
+async function netLoadParams(){
+  // Per-project sampler defaults. The server has held these since the params
+  // route went in; nothing in the UI ever showed them until now.
+  const host=$("netparams"); if(!host)return;
+  if(!PROJ){host.innerHTML='<span class="tag">no project — nothing to set</span>';NETPARAMKEYS=[];return}
+  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/params")).json();
+  NETPARAMKEYS=d.keys||[]; const cur=d.params||{};
+  host.innerHTML=NETPARAMKEYS.map(k=>
+    `<div style="display:flex;align-items:center;gap:4px">
+       <label style="flex:1;font-size:11px" title="${k}">${k}</label>
+       <input id="pp_${k}" value="${cur[k]!==undefined?cur[k]:""}" placeholder="—" style="width:70px"></div>`).join("");
+  $("netparamstate").textContent=Object.keys(cur).length+" set";
+}
+async function netSaveParams(){
+  if(!PROJ){alert("This name has no project yet — pick or create one first.");return}
+  const params={};
+  for(const k of NETPARAMKEYS){
+    const el=$("pp_"+k); if(!el)continue;
+    const v=el.value.trim(); if(v!=="")params[k]=isNaN(+v)?v:+v;
+  }
+  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/params",
+    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({params})});
+  const d=await r.json().catch(()=>({}));
+  $("netparamstate").textContent=r.ok
+    ?(Object.keys(d.params||{}).length+" set ✓")
+    :("✗ "+fmtDetail(d));
 }
 function netLayout(){
   // BFS depth from SYSTEM; orphans get the deepest layer
@@ -1056,11 +1138,14 @@ function netSelect(k){
   $("netstatus").textContent=n.ghost?"this reference doesn't exist yet — Save creates it":"";
   netRender();
 }
-function netNew(){NET.sel=null;$("netname").disabled=false;
+function netNew(){
+  if(!PROJ){alert("This name has no project yet — pick one in the header, or + New.");return}
+  NET.sel=null;$("netname").disabled=false;
   $("netname").value="";$("netbody").value="";$("netname").focus();
   $("netstatus").textContent="name it, write it, Save — it joins the map"}
 async function netSave(){
   const name=$("netname").value.trim(),content=$("netbody").value;
+  if(!PROJ){alert("This name has no project yet — pick one in the header, or + New.");return}
   if(!name){alert("name the reference");return}
   if(name==="SYSTEM"||(NET.sel&&NET.nodes[NET.sel]?.system)){
     await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/system",
@@ -1071,7 +1156,7 @@ async function netSave(){
       {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,content})});
   }
   const keep={...NET.pos};
-  await openNetwork();NET.pos={...keep,...NET.pos};netRender();
+  await netPaint();NET.pos={...keep,...NET.pos};netRender();
   await renderRefList().catch(()=>{});
   $("netstatus").textContent="saved ✓";
 }
@@ -1102,20 +1187,32 @@ refreshAlerts(); seedEmptyPanels(); logPoll(); refreshKeys();
 </div>
 <div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
   <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
-    <h1 style="font-size:16px">🕸 <span id="netproj"></span> — project map</h1>
-    <span class="tag">drag nodes · click to edit · red = referenced but missing (click to create it)</span>
+    <h1 style="font-size:16px">🕸 <span id="netfor"></span></h1>
+    <span class="tag">uses project</span>
+    <select id="netprojsel" onchange="setBinding()"><option value="">— none (no project) —</option></select>
+    <button class="ghost" onclick="netNewProject()">+ New</button>
+    <span class="tag" id="netproj"></span>
+    <span class="tag">drag nodes · click to edit · red = missing (click to create it)</span>
     <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
     <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
-  <div id="netwrap" style="position:absolute;inset:46px 320px 0 0;overflow:auto">
+  <div id="netwrap" style="position:absolute;inset:58px 380px 0 0;overflow:auto">
     <div id="netfield" style="position:relative;width:1600px;height:1200px">
       <svg id="netsvg" width="1600" height="1200" style="position:absolute;inset:0;pointer-events:none"></svg>
     </div></div>
-  <div id="netedit" style="position:absolute;top:46px;right:0;bottom:0;width:320px;border-left:1px solid var(--edge);padding:10px;display:flex;flex-direction:column;gap:6px">
+  <div id="netedit" style="position:absolute;top:58px;right:0;bottom:0;width:380px;border-left:1px solid var(--edge);padding:10px;display:flex;flex-direction:column;gap:6px;overflow:auto">
     <input id="netname" placeholder="reference name">
     <textarea id="netbody" style="flex:1;resize:none" placeholder="content — [[other-refs]] become lines on the map"></textarea>
     <div class="row"><button onclick="netSave()">Save</button>
       <button class="ghost" onclick="netInsert()">⇤ insert into prompt</button></div>
-    <div id="netstatus" class="tag"></div></div>
+    <div id="netstatus" class="tag"></div>
+    <details id="netparamswrap">
+      <summary style="cursor:pointer;font-size:12px">Parameters <span class="tag">this project's sampler defaults</span></summary>
+      <div class="tag" style="margin:4px 0;line-height:1.4">Blank = no opinion, the server's own default stands.
+        An explicit value in a request always wins over these.</div>
+      <div id="netparams" style="display:grid;grid-template-columns:1fr 1fr;gap:3px"></div>
+      <div class="row" style="margin-top:5px"><button class="ghost" onclick="netSaveParams()">Save parameters</button>
+        <span id="netparamstate" class="tag"></span></div></details>
+  </div>
 </div>
 <div id="endpoints"></div>
 <script>
@@ -1264,7 +1361,7 @@ const HELP=[
   "1) + New → name your project · 2) + Ref → write 'risk-rules' once · 3) type [[risk-rules]] anywhere — or click the pill · 4) refs inside refs build your network: [[identity]] inside [[risk-rules]] inside the system prompt."],
  ["Bindings, the none law & auto-params",
   "A binding assigns a project to a model server-side; requests for that model inherit the network with no client change. Precedence: explicit x_adonis_project > binding > none, and the sentinel 'none' force-disables a binding per request. Suggested sampling comes from typed sources in tiers: the GGUF's own general.sampling.* keys, generation_config.json, TRAINER LINEAGE (the model's own general.name — a DeepSeek distill on a Qwen arch gets DeepSeek's card, not Qwen's), then vendor family defaults — provenance always cited.",
-  "Pick a model, choose its project in 'assign to model' — or leave it at none: systems that arrive already designed are never forced into a network. When you pick a model, the knobs auto-set from the model's own declared settings and the status line tells you exactly where the numbers came from.",
+  "Click the loaded model at the top right, then click one of its NAMES in the Names module — its model id, or any nickname on it. That opens the project editor window: the header binds the name to a project (or to none), and the prompt, the references and the sampler parameters all live in that one window. One loaded model, several names, a different purpose on each. Or leave a name at none: systems that arrive already designed are never forced into a network. When you pick a model, the knobs auto-set from the model's own declared settings and the status line tells you exactly where the numbers came from.",
   "The 27B Fable-Fusion carries its author's settings INSIDE the file (T=1.0, top_k=20, top_p=0.95) — we read them instead of guessing. The 🕸 button shows the whole project (its starter system prompt + refs) as a draggable map; red dashed = referenced but missing, click to create."],
  ["Tool grants: what a project's models may touch",
   "Host tools run on THIS box, so they cannot be dispatched by a client. Which ones a request receives is decided by the PROJECT the model is bound to: projects/&lt;project&gt;/tools.json lists names and namespace patterns (a trailing * grants the namespace, matched by prefix — no regex, per the engine law). Precedence is unchanged (explicit x_adonis_project &gt; binding &gt; none), the grant is applied both when the schemas are attached and when a call is dispatched, and the default everywhere is NOTHING: no grant file, or no binding at all, means no host tools.",
