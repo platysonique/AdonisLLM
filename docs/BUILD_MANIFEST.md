@@ -502,3 +502,19 @@ this section still read as untouched.)*
       `chat_template_kwargs` on the load still wins. VERIFIED: child argv
       carries `--reasoning off`, and the same prompt that produced 8192 thinking
       tokens and no words now answers in content with reasoning_content empty.
+- [x] **PROJECT PARAMETERS NEVER APPLIED** (found 2026-09-10 from the
+      operator's "I made the max output down to 80 and its still put out like
+      600 toks"): they never reached a single generation. `_apply_project`
+      tested `hasattr(req, key)` against the GenerationRequest, whose fields are
+      model/messages/prompt/sampling/tools/... -- the sampler lives on
+      `req.sampling`. Every sampler key failed the test and was dropped in
+      silence, so a project could hold parameters, the route stored and returned
+      them, the UI showed them, and nothing ever used them. My own earlier
+      "verified" on this feature checked the SAVE round-trip only -- storage
+      round-tripping is not delivery. Now applied to req.sampling, with the
+      caller's real payload keys (body.model_fields_set) deciding precedence,
+      because by that point the sampler already carries schema defaults and the
+      runaway cap, so "absent" and "sent the default" are indistinguishable at
+      the apply site. VERIFIED: General Use max_tokens=80, an lmv-shaped request
+      that sends no max_tokens stops at 80 (finish_reason length); an explicit
+      max_tokens=200 still gets 200.

@@ -1030,7 +1030,7 @@ def create_app() -> FastAPI:
             body.x_adonis_project = x_adonis_project
         req = body.to_generation_request()
         _project = prompt_projects.resolve_project(body.x_adonis_project, req.model)
-        _apply_project(req, _project)
+        _apply_project(req, _project, set(body.model_fields_set))
         # This server serves models; it does not act on the box for them.
         # The only server-side tools left are the two that let a model walk its
         # own prompt web (list_prompt_refs / read_prompt_ref), and those are
@@ -1406,7 +1406,8 @@ def create_app() -> FastAPI:
         model_id = aliases.resolve(requested) or requested
         return [model_id] + list(aliases.aliases_for(model_id))
 
-    def _apply_project(req, project: str | None) -> None:
+    def _apply_project(req, project: str | None,
+                       sent: set[str] | None = None) -> None:
         """Expand [[refs]] in every message + inject the project system
         prompt (expanded) when the request carries none. Server-side, so
         EVERY caller gets the network — not just the UI."""
@@ -1418,9 +1419,26 @@ def create_app() -> FastAPI:
         # only what the payload actually contained.
         params = prompt_projects.get_project_params(project)
         if params:
-            explicit = getattr(req, "model_fields_set", set()) or set()
+            # THE SAMPLER LIVES ON req.sampling, NOT ON req.
+            # This used to read `hasattr(req, key)` against the GenerationRequest,
+            # whose fields are model/messages/prompt/sampling/tools/... -- never
+            # max_tokens or temperature. Every sampler key therefore failed the
+            # test and was dropped in silence: a project could carry parameters,
+            # the route would store and return them, and not one of them ever
+            # reached a generation. Storage round-tripping is not delivery.
+            #
+            # `sent` is what the CALLER actually put in the payload. It has to
+            # come from the request body, because by this point the sampler has
+            # already been filled in with schema defaults (and max_tokens with
+            # the runaway cap), so "absent" and "sent the default" look the same
+            # here. An explicit request value still always wins.
+            sent = sent or set()
             for key, value in params.items():
-                if key not in explicit and hasattr(req, key):
+                if key in sent:
+                    continue
+                if hasattr(req.sampling, key):
+                    setattr(req.sampling, key, value)
+                elif hasattr(req, key):
                     setattr(req, key, value)
         for m in req.messages:
             if isinstance(m.content, str) and "[[" in m.content:
@@ -1541,7 +1559,7 @@ def create_app() -> FastAPI:
                         "parameter it would have to ignore."))
         req = body.to_generation_request()
         _apply_project(req, prompt_projects.resolve_project(
-            body.x_adonis_project, req.model))
+            body.x_adonis_project, req.model), set(body.model_fields_set))
         engine = await _resolve_engine(req, body.x_adonis_autoload)
         cid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
