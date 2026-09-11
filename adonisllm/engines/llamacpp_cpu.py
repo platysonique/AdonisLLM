@@ -6,22 +6,35 @@ decode is bound by how fast those bytes arrive rather than by arithmetic. Runnin
 one here leaves the Arc free for the voice or for SD.Next instead of queueing
 behind them.
 
-WHICH BINARY, AND WHY NOT THE SYCL ONE (measured 2026-09-11, i9-12900K, the same
-Qwen3.5-4B Q4_K_M, -dev none, 12 threads, interleaved under one load):
+WHICH BINARY: the gcc one, and the reason is robustness, not peak.
 
-    SYCL build, Intel OMP defaults          0.76 tok/s
-    SYCL build, KMP_BLOCKTIME=0             3.87
-    SYCL build, + OMP_WAIT_POLICY=passive   4.29      4.58 / 4.18 / 5.48
-    Vulkan build (gcc, libgomp)             5.39      5.73 / 7.04 / 5.70
+MEASURED TWICE, and the second measurement overturned the first. Same model
+(Qwen3.5-4B Q4_K_M, 2.51 GiB), same flags, interleaved:
 
-The SYCL build is compiled with icpx and links Intel's libiomp5, which spin-waits
-by default; on a box already at load average 24 that alone cost 6x. Two env vars
-recover most of it and a ~25% gap remains, so this engine runs the GCC-built
-binary. It is NOT a SIMD difference -- the Intel build actually carries more AVX2
-(37,908 ymm references against 16,292) and neither build has AVX-512.
+                              box QUIET      box under SeisMEC (load ~24)
+    SYCL build (icpx/libiomp5)   16.04 tok/s          0.76 tok/s
+    SYCL + OMP_WAIT_POLICY=passive 12.7              4.29
+    Vulkan build (gcc/libgomp)   14.14              5.39
 
-Thread count is 12 by default, not 24: the 12900K's 8 E-cores drag the shared
-decode step, and the sweep read 6.30 at 8 threads, 6.69 at 12, 6.02 at 20.
+The first pass was taken with the operator's 81-service seismic fleet on the
+box, and it said the SYCL build was "7x down" and broken. It is not. Intel's
+libiomp5 spin-waits by default: when cores are free that is the FASTEST thing
+here, and when they are not it collapses. The gcc build gives up ~12% at peak
+and loses only a third under load instead of twenty-one twentieths.
+
+This box runs a life-safety fleet that is normally up, so the engine takes the
+robust side of that trade. OMP_WAIT_POLICY=passive is set and measured to cost
+nothing on libgomp (14.14 against 14.12) -- it is insurance, not a tuning.
+
+It is NOT a SIMD difference either way: the icpx build carries more AVX2 than
+the gcc one (37,908 ymm references against 16,292) and neither has AVX-512.
+
+THREADS: 16. Measured quiet, 6/8/10/12/16/24 threads -> 14.71 / 14.84 / 15.35 /
+14.94 / 16.04 / 6.91. Twenty-four is every hyperthread and it collapses.
+
+WHAT THIS BUYS. 16.04 tok/s on 2.51 GiB is ~40 GiB/s of effective bandwidth. A
+ternary 27B is 7.17 GB -> roughly 5-6 tok/s; a 1-bit 27B is 3.79 GB -> roughly
+10-11. Both conservative: ternary unpacking is cheaper than Q4_K_M's superblocks.
 
 This engine is never chosen by `auto`. The router plans across the GPU engines;
 the processor is a lane you ask for on purpose.
@@ -40,8 +53,8 @@ class LlamaCppCpuEngine(LlamaCppSyclEngine):
     default_bin = ROOT / "vendor" / "llama.cpp" / "build-vulkan" / "bin" / "llama-server"
     child_port = 11512          # its own child, so CPU can sit beside SYCL+Vulkan
 
-    #: measured peak on this box; override per-load with {"threads": N}
-    default_threads = 12
+    #: measured peak on a QUIET box; override per-load with {"threads": N}
+    default_threads = 16
 
     def _arc_env(self) -> dict[str, str]:
         """No device selector, no oneAPI, and OpenMP told not to spin.

@@ -548,16 +548,22 @@ this section still read as untouched.)*
       that we could be using cpu?!" — he was right, and it was a real blind
       spot: a whole session of "it will not run on the Arc" while a 27B ternary
       is ~7 GB against 94 GB of system RAM). Two findings and one engine:
-      (1) THE SYCL BUILD'S CPU PATH WAS 7x DOWN. Measured, same model, same
-      threads, interleaved under one load: SYCL 0.76 tok/s against Vulkan 5.39.
-      NOT a SIMD difference — the icpx build carries MORE AVX2 (37,908 ymm
-      references against 16,292) and neither has AVX-512. It is OpenMP: the
-      SYCL build links Intel's libiomp5, which spin-waits by default, and on a
-      box at load average 24 that alone cost 6x. KMP_BLOCKTIME=0 takes 0.76 to
-      3.87; + OMP_WAIT_POLICY=passive to 4.29. A ~25% gap still favours the gcc
-      build, so the CPU engine uses that binary.
-      (2) THREADS: 12, not 24. The 12900K's E-cores drag the shared decode step
-      — 6.30 at 8 threads, 6.69 at 12, 6.02 at 20.
+      (1) THE "7x" WAS THE SEISMIC FLEET, NOT THE BUILD. First measured with
+      the operator's 81 SeisMEC services on the box (load ~24). Re-measured
+      after he ordered them down, same model, same flags, interleaved:
+                                        QUIET      under SeisMEC
+          SYCL (icpx/libiomp5)          16.04          0.76
+          SYCL + OMP_WAIT_POLICY=passive 12.7          4.29
+          Vulkan (gcc/libgomp)          14.14          5.39
+      Intel's libiomp5 spin-waits: FASTEST of the three when cores are free,
+      catastrophic when they are not. The engine still ships the gcc binary,
+      but for the real reason — it gives up ~12% at peak to lose a third under
+      load instead of twenty-one twentieths, on a box whose life-safety fleet
+      is normally up. Not SIMD either way: icpx carries MORE AVX2 (37,908 ymm
+      references against 16,292); neither build has AVX-512.
+      (2) THREADS: 16, not 12 and not 24. Measured quiet at 6/8/10/12/16/24 ->
+      14.71 / 14.84 / 15.35 / 14.94 / 16.04 / 6.91. Every hyperthread collapses
+      it. The earlier "12" was a load artifact too.
       (3) `llamacpp_cpu` ENGINE: gcc-built llama-server, its own child port
       (11512), GPU flags subtracted from the parent's set rather than a fresh
       list (so ctx, KV quant, template, reasoning and cache-reuse cannot drift
@@ -569,3 +575,11 @@ this section still read as untouched.)*
       VERIFIED in the app: child argv carries `-ngl 0 --device none -t 12` and
       zero `-sm`/`-mg`, vram_used_mb 0.0, and 78 tokens decoded at 18.7 tok/s
       on a box already at load 24 with the Arc loaded beside it.
+- [x] **SEISMEC'S TARGET STOPS NOTHING** (found 2026-09-11 while shutting the
+      fleet down on the operator's order): `systemctl --user stop
+      seismec.target` left all 81 services running. The units sit in
+      seismec.slice but are not `PartOf=` the target, so the unit generated
+      "from the unit census" to represent "the whole detection fleet" starts
+      and stops nothing. They had to be stopped by globbing
+      `seismec-*.service`. Worth fixing before anyone reaches for that target
+      in an emergency. Stopping them took load 14-28 -> 7.8, RAM 44G -> 21G.
