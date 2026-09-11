@@ -625,3 +625,14 @@ this section still read as untouched.)*
       --chat-template-file was actually being passed. Reset per load. NOTE: the
       registry itself was never wrong; only the message was. Recorded because
       the wrong diagnosis was two steps long.
+- [x] **THE CONSOLE WAS BLIND TO DOWNLOADS IT DID NOT START** (operator: "why
+      is the 1b not on my adonisllm list"). It was on disk and in
+      /admin/models; only the open page had not heard. `pollJobs` refreshes the
+      on-disk list when the last job lands, but it only ran while already
+      watching a job THIS page had begun — it is kicked off by page load and by
+      the download button, and stops as soon as nothing is live. A model pulled
+      from a terminal, or from a second tab, therefore stayed invisible until
+      someone pressed ↻ Refresh. The 8-second heartbeat now polls downloads too,
+      guarded by a JOBCHAIN flag so it cannot start a second chain racing the
+      first. VERIFIED: both Bonsai models listed on a fresh load, no console
+      errors.

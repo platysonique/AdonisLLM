@@ -827,6 +827,9 @@ async function dlForget(repo,filename,busy){
   pollJobs();
 }
 async function dl(repo,filename){await P("/admin/models/download",{repo_id:repo,filename});pollJobs()}
+// True while a poll chain is already running, so the heartbeat below does not
+// start a second one racing the first.
+let JOBCHAIN=false;
 async function pollJobs(){const d=await j("/admin/models/downloads");
   const jobs=d.jobs||[];
   const live=jobs.filter(x=>x.status==="queued"||x.status==="downloading");
@@ -851,8 +854,8 @@ async function pollJobs(){const d=await j("/admin/models/downloads");
         <div class="meta">${x.status}${pct!=null?" · <b>"+pct+"%</b>":""}${size?" · "+size:""}${x.error?" — "+x.error:""}</div>${bar}</div>`;
     }).join("") || `<div class="modempty">nothing downloading</div>`;
   $("dlcount").textContent=live.length?live.length+" active":"";
-  if(live.length)setTimeout(pollJobs,1000);
-  else refreshModels(true)}
+  if(live.length){JOBCHAIN=true;setTimeout(pollJobs,1000);}
+  else {const was=JOBCHAIN;JOBCHAIN=false;if(was)refreshModels(true);}}
 
 /* ---------- chat ---------- */
 function addMsg(role,text){const el=document.createElement("div");el.className="msg "+role;
@@ -1323,7 +1326,13 @@ function netInsert(){const name=$("netname").value.trim();
 })();
 
 refreshServer();refreshEngines();refreshModels();pollJobs();
-let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts()},8000);
+// The download poll used to run ONLY while this page was already watching a job
+// it had started itself. A model pulled from a terminal, or from a second tab,
+// therefore never appeared here until someone pressed Refresh -- the console was
+// blind to work it did not personally begin. The heartbeat looks for jobs too
+// now, and pollJobs refreshes the on-disk list when the last one lands.
+let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts();
+                          if(!JOBCHAIN)pollJobs();},8000);
 refreshAlerts(); seedEmptyPanels(); logPoll(); refreshKeys();
 </script>
 <div id="tip"></div>
