@@ -420,3 +420,41 @@ this section still read as untouched.)*
       once MAIN/an alias resolves, so the label is shortened.
       VERIFIED against the operator's own live session: thought, exact
       execute_command with arguments, and final answer all captured.
+
+## Phase 8 — The console is the project editor (operator, 2026-09-10)
+- [x] **NAMES → PROJECT EDITOR** (operator design, verbatim): "So at the top
+      right you can click the loaded model. There should be a module underneath
+      that loads its names. You can click one and it brings up the already
+      existing project editor window. that's where everything else lives."
+      Built exactly that. The loaded model in Engines was already clickable;
+      underneath it a NAMES module lists that model's model id plus every
+      nickname on it, each showing the project it carries. Click a name and the
+      existing 🕸 window opens ON that name — its header binds the name to a
+      project (or none, + New), and the prompt, the reference map and the
+      per-project sampler parameters live in that one window. The two "assign a
+      project to a model id or nickname" dropdowns are gone: they are exactly
+      what clicking a name replaces. Per-project params (`/admin/projects/
+      {name}/params`) had existed since the params work and NOTHING in the UI
+      ever showed them — declared, never delivered, now delivered.
+      VERIFIED in the app on :11500: two temporary nicknames on the loaded
+      TinyLlama, three names listed, two bound to DIFFERENT projects at once,
+      temperature 0.25 / max_tokens 2048 written and read back off the server;
+      test nicknames, bindings and the throwaway project removed after.
+- [x] **HOST TOOL LOADER REMOVED** (operator call, 2026-09-10): "I already
+      decided that the tool loader has no business being in this server." It is
+      out. Deleted `brain/host_tools.py` and every caller: the schema-attach
+      block in `/v1/chat/completions`, the host branch of the server-side
+      dispatcher, the `X-Adonis-Tools` header and `x_adonis_tools` field, the
+      `host_tools` setting, and the whole per-project grant machinery that
+      existed only to gate it (`tools.json`, `get_project_tools`,
+      `save_project_tools`, `grants_tool`, `filter_tools`, `ToolGrantSave`, and
+      both `/admin/projects/{name}/tools` routes). This SUPERSEDES the
+      2026-09-05 "PER-PROJECT HOST TOOL GRANTS" entry above — the grants were
+      the right fix for a tool set that should not have been here at all.
+      KEPT, deliberately: client-supplied OpenAI `tools:[...]` round-trip
+      untouched (that is the caller's job), and the two prompt-web tools
+      `list_prompt_refs` / `read_prompt_ref`, which read this project's own
+      refs and are governed by `lazy_refs`. `brain/sd_lore.py` and
+      `data/sd_lore.json` were left in place — a learned-lore store is not a
+      tool loader — but nothing imports sd_lore now. Existing
+      `projects/*/tools.json` files are inert and were not deleted.

@@ -73,7 +73,6 @@ class _SamplerSurface(BaseModel):
     # message. It exists because attaching ~44 tool schemas costs a slow model a
     # long silent think on turns that plainly need no tools -- a client that
     # knows this turn is just prose can say so and get answered immediately.
-    x_adonis_tools: bool | None = None
 
     def _sampling(self, max_tokens: int | None) -> SamplingParams:
         # Runaway guard: applies ONLY when the request omits max_tokens (the
@@ -215,10 +214,6 @@ class ProjectCreate(BaseModel):
 
 class SystemSave(BaseModel):
     text: str
-
-
-class ToolGrantSave(BaseModel):
-    tools: list[str] = []      # names and/or "namespace_*" patterns; [] = none
 
 
 class RefSave(BaseModel):

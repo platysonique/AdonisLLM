@@ -34,7 +34,6 @@ from ..brain import projects as prompt_projects
 from ..models import vram_profile
 from . import logbuf
 from ..brain import prompt_tools
-from ..brain import host_tools
 from ..models import aliases, downloader, last_load, registry
 from ..models.hardware import detect as detect_hw
 from .schemas import (
@@ -44,7 +43,6 @@ from .schemas import (
     BindingSet,
     ProjectCreate,
     RefSave,
-    ToolGrantSave,
     SystemSave,
     RerankRequest,
     TokenizeRequest,
@@ -887,8 +885,7 @@ def create_app() -> FastAPI:
                 )
         return engine
 
-    async def _resolve_server_tools(engine, req, project: str | None,
-                                    use_host_tools: bool = True) -> None:
+    async def _resolve_server_tools(engine, req, project: str | None) -> None:
         """Answer the model's own prompt-navigation calls before it replies.
 
         list_prompt_refs / read_prompt_ref read files on THIS box, so a client
@@ -901,13 +898,6 @@ def create_app() -> FastAPI:
         names = set()
         if project and st.lazy_refs:
             names |= set(prompt_tools.TOOL_NAMES)
-        if st.host_tools and use_host_tools:
-            # Dispatch only what the BOUND project granted. Without this the
-            # name set was global, so a model could have a call it was never
-            # given a schema for run anyway.
-            granted = prompt_projects.get_project_tools(project)
-            names |= {n for n in host_tools.TOOL_NAMES
-                      if prompt_projects.grants_tool(granted, n)}
         if not names:
             return
         from ..engines.base import ChatMessage
@@ -928,10 +918,7 @@ def create_app() -> FastAPI:
                 except Exception:
                     args = {}
                 nm = fn.get("name")
-                if nm in host_tools.TOOL_NAMES:
-                    out = await host_tools.run(nm, args)
-                else:
-                    out = prompt_tools.run(project, nm, args)
+                out = prompt_tools.run(project, nm, args)
                 req.messages.append(ChatMessage(
                     role="tool", name=nm, tool_call_id=c.get("id", nm),
                     content=json.dumps(out)))
@@ -1014,7 +1001,6 @@ def create_app() -> FastAPI:
     @app.post("/v1/chat/completions")
     async def chat_completions(
         body: ChatCompletionRequest,
-        x_adonis_tools: str | None = Header(default=None),
         x_adonis_autoload: str | None = Header(default=None),
         x_adonis_project: str | None = Header(default=None),
     ):
@@ -1025,9 +1011,6 @@ def create_app() -> FastAPI:
         # attached plus up to lazy_ref_max_rounds speculative generations, and
         # an unloaded slot is a hard 409 with no way to opt in. Same knobs,
         # second door. The BODY still wins -- a header is only the fallback.
-        _h_tools = _header_bool(x_adonis_tools)
-        if body.x_adonis_tools is None and _h_tools is not None:
-            body.x_adonis_tools = _h_tools
         # autoload defaults to False, so "unset" and "explicitly false" are
         # indistinguishable; a header can only ever turn it ON.
         if not body.x_adonis_autoload and _header_bool(x_adonis_autoload):
@@ -1037,30 +1020,13 @@ def create_app() -> FastAPI:
         req = body.to_generation_request()
         _project = prompt_projects.resolve_project(body.x_adonis_project, req.model)
         _apply_project(req, _project)
-        # A caller may opt this ONE turn out of the host tools. The tool set is
-        # untouched -- same 44, same capability, available on the very next
-        # message. This only spares a turn the cost of carrying schemas it does
-        # not need and the speculative rounds that come with them.
-        want_tools = True if body.x_adonis_tools is None else bool(body.x_adonis_tools)
-        if get_settings().host_tools and want_tools:
-            # Referenced and lazy loaded, the same way the prompt refs are: a
-            # normal turn carries the CORE set plus tools_search, not all 45
-            # schemas. Nothing is lost -- _resolve_server_tools dispatches by
-            # NAME against TOOL_NAMES, so any tool found through tools_search
-            # can be called immediately even though its schema never rode along.
-            # x_adonis_tools=true still asks for the whole set up front.
-            attach = (host_tools.TOOLS if body.x_adonis_tools is True
-                      else host_tools.CORE_TOOLS)
-            # Scope to the project this model is BOUND to. The binding is the
-            # single source of truth: the refs already honoured it, the tools
-            # did not. A model bound to "General Use" -- or bound to nothing
-            # at all, like an editor's coding model -- stops inheriting the
-            # sdnext toolkit it was never granted.
-            attach = prompt_projects.filter_tools(_project, attach)
-            if attach:
-                req.tools = list(req.tools or []) + attach
+        # This server serves models; it does not act on the box for them.
+        # The only server-side tools left are the two that let a model walk its
+        # own prompt web (list_prompt_refs / read_prompt_ref), and those are
+        # attached by the project layer, not here. Tools the CLIENT supplies
+        # round-trip untouched, the way they always did.
         engine = await _resolve_engine(req, body.x_adonis_autoload)
-        await _resolve_server_tools(engine, req, _project, use_host_tools=want_tools)
+        await _resolve_server_tools(engine, req, _project)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
         _trace_intake(req, _project,
@@ -1252,47 +1218,6 @@ def create_app() -> FastAPI:
         except OSError as ex:
             raise HTTPException(status_code=500, detail=str(ex)) from ex
         return {"saved": "params", "params": saved}
-
-    @app.get("/admin/projects/{name}/tools")
-    async def projects_tools_get(name: str):
-        """This project's host-tool grants, plus the catalogue to pick from.
-
-        The catalogue is grouped by namespace so the UI offers ~8 choices
-        instead of 50 checkboxes: granting "sdnext_*" is one decision a person
-        can actually hold in their head.
-        """
-        if prompt_projects.get_project(name) is None:
-            raise HTTPException(status_code=404, detail=f"project {name!r} not found")
-        granted = prompt_projects.get_project_tools(name) or set()
-        groups: dict[str, list[str]] = {}
-        for n in sorted(host_tools.TOOL_NAMES):
-            head, sep, _ = n.partition("_")
-            key = f"{head}_*" if sep and head in (
-                "sdnext", "studio", "fs", "note", "recipe", "lore") else n
-            groups.setdefault(key, []).append(n)
-        return {
-            "project": name,
-            "tools": sorted(granted),
-            "catalogue": [
-                {"pattern": k, "covers": v,
-                 "granted": prompt_projects.grants_tool(granted, v[0])}
-                for k, v in sorted(groups.items())
-            ],
-            "effective": sorted(
-                n for n in host_tools.TOOL_NAMES
-                if prompt_projects.grants_tool(granted, n)),
-        }
-
-    @app.post("/admin/projects/{name}/tools")
-    async def projects_tools_save(name: str, body: ToolGrantSave):
-        try:
-            saved = prompt_projects.save_project_tools(name, body.tools)
-        except FileNotFoundError as ex:
-            raise HTTPException(status_code=404, detail=str(ex)) from ex
-        return {"saved": saved,
-                "effective": sorted(
-                    n for n in host_tools.TOOL_NAMES
-                    if prompt_projects.grants_tool(set(saved), n))}
 
     @app.post("/admin/projects/{name}/expand")
     async def projects_expand(name: str, body: ExpandPreview):

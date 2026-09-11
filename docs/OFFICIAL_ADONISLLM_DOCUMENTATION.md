@@ -189,27 +189,24 @@ vendor-published family defaults; otherwise an honest none. The UI applies sugge
 a model and prints the source; your hand-set knobs are never silently
 overwritten mid-session.
 
-**Host tools are granted per project.** Host tools (`sdnext_*`, `studio_*`,
-`fs_*`, `note_*`/`recipe_*`/`lore_*`, the model-slot tools, `tools_search`)
-run on THIS box, so the server must dispatch them; a client cannot. WHICH of
-them a request receives is decided by the project the model is bound to:
+**This server does not act on the box.** Host tools -- `sdnext_*`, `studio_*`,
+`fs_*`, `note_*`/`recipe_*`/`lore_*`, the model-slot tools and `tools_search` --
+were removed on the operator's call (2026-09-10): a model server serves models.
+The per-project grant file `projects/<project>/tools.json` and the
+`/admin/projects/{name}/tools` routes went with them. Existing grant files are
+inert; nothing reads them.
 
-    projects/<project>/tools.json     {"tools": ["sdnext_*", "studio_*"]}
+**Client tools are untouched.** OpenAI-style `tools:[...]` on
+`/v1/chat/completions` round-trip exactly as before -- certified families get
+their native dialect, uncertified families get none (fail-closed), and parsed
+`tool_calls` come back to the caller to execute. That was always the client's
+job and still is.
 
-A bare name grants that one tool; a trailing `*` grants the namespace, matched
-by prefix (`str.startswith` — no regex, per the engine law). The grant is
-enforced in BOTH places that matter: when the schemas are attached to a
-request, and when a returned call is dispatched by name — so a model cannot
-run a tool it was never given a schema for.
-
-**The default is nothing.** No `tools.json`, or no binding at all, grants no
-host tools. This is the correction of a real defect: previously the tool set
-was global while the prompt refs were project-scoped, so every model on the
-box was handed all 50 tools regardless of its binding. A model bound to
-"General Use" received the image-generation toolkit, paying ~2,930 prompt
-tokens per turn (measured: 31 → 2,961 on the same request) and being steered
-into emitting `<tool_call>` instead of an answer. Bindings decide the project;
-the project decides the tools.
+**The two prompt-web tools remain.** `list_prompt_refs` and `read_prompt_ref`
+read this project's own `[[refs]]` off this box, so the server dispatches them;
+they are the lazy alternative to inlining every ref (measured on 'sdnext':
+14,158 tokens eager vs 1,452 lazy) and are governed by `lazy_refs`, not by any
+grant.
 
 `GET /admin/projects/<name>/tools` returns the grants, a namespace-grouped
 catalogue for pickers, and the `effective` tool list. `POST` the same path

@@ -61,9 +61,6 @@ class Settings(BaseSettings):
     # eager vs 1,452 lazy. Set False to restore full eager expansion.
     lazy_refs: bool = True
     lazy_ref_max_rounds: int = 6        # tool hops allowed before answering
-    # Server-side host tools (current_model / load_model / sdnext_*). The model
-    # can act on this box instead of guessing; a client could not run these.
-    host_tools: bool = True
     # One tiny generation right after a load, so the FIRST real message is not
     # the one paying for the cold start (KV cache, sampler, backend first-use
     # compile). Never fatal -- a model that will not warm still serves.
