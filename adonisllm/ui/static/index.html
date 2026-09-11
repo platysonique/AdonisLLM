@@ -569,7 +569,7 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
   $("diskcount").textContent=(d.models||[]).length+" on disk";
   MODELS=d.models||[];renderNames();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
 
-let BINDINGS={}, MODELS=[], EDITNAME="", NETPARAMKEYS=[];
+let BINDINGS={}, MODELS=[], EDITNAME="", NETPARAMKEYS=[], LOADINGNAME="";
 async function loadBindings(){
   BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
   renderProjSel(); renderNames();
@@ -595,7 +595,7 @@ function renderNames(){
     return `<div class="row" style="align-items:center;gap:8px;padding:5px 8px;margin:3px 0;cursor:pointer;
         border:1px solid ${EDITNAME===n.name?"var(--acc)":"var(--edge)"};border-radius:8px"
         title="open the project editor for this name" onclick="openProjectEditor('${esc(n.name)}')">
-      <b class="tok">${esc(n.name)}</b><span class="tag">${n.kind}</span>
+      <b class="tok">${LOADINGNAME===n.name ? "loading…" : esc(n.name)}</b><span class="tag">${n.kind}</span>
       <span class="tag" style="margin-left:auto;color:${proj?"var(--ok)":"var(--dim)"}">${
         proj ? "project: " + esc(proj) : "no project"}</span></div>`;
   }).join("");
@@ -1040,12 +1040,22 @@ async function openProjectEditor(name){
   // that name is bound to (possibly none) is what you are editing, and the
   // picker in its header is what binds it.
   EDITNAME=name||"";
-  PROJ=(EDITNAME&&BINDINGS[EDITNAME])||"";
-  $("proj").value=PROJ;
-  if(PROJ)await pickProject();
-  $("netmap").style.display="block";
+  // The row wears "loading…" while this name's prompt system is being fetched
+  // -- the project, its system prompt, its references and its parameters are
+  // several round trips, and on a big project that is a visible pause. Cleared
+  // in a finally so a failed fetch cannot strand the row on "loading…".
+  LOADINGNAME=EDITNAME;
   renderNames();
-  await netPaint();
+  try{
+    PROJ=(EDITNAME&&BINDINGS[EDITNAME])||"";
+    $("proj").value=PROJ;
+    if(PROJ)await pickProject();
+    $("netmap").style.display="block";
+    await netPaint();
+  } finally {
+    LOADINGNAME="";
+    renderNames();
+  }
 }
 async function openNetwork(){
   // the 🕸 button: edit a project directly, bound to no name
