@@ -265,7 +265,12 @@ def create_app() -> FastAPI:
 
     @app.get("/ui")
     async def ui():
-        return FileResponse(_ui_index, media_type="text/html")
+        # no-store: the console is edited in place and a cached copy silently
+        # shows OLD controls after a change — the edit lands on disk, the
+        # browser keeps serving yesterday's markup, and it reads as "the fix
+        # did not work". The file is tiny; never cache it.
+        return FileResponse(_ui_index, media_type="text/html",
+                            headers={"Cache-Control": "no-store, must-revalidate"})
 
     # --- liveness / server info ----------------------------------------
     @app.get("/health")
@@ -1177,25 +1182,27 @@ def create_app() -> FastAPI:
         # asks for. A project may still be assigned ONLY when the nickname's
         # model is currently loaded (operator rule). Unbinding (project=None) is
         # always allowed, so a stale binding can be cleared after an unload.
-        nick = body.target
-        if not nick:
-            raise HTTPException(status_code=400, detail="nickname is required")
+        name = body.target
+        if not name:
+            raise HTTPException(status_code=400,
+                                detail="a model id or nickname is required")
         if body.project:
-            target = aliases.resolve(nick)
-            if target is None:
-                raise HTTPException(status_code=404, detail=(
-                    f"{nick!r} is not a nickname — create it first "
-                    f"(POST /admin/aliases), then assign its project"))
+            # A project binds to a NAME, and a model answers to several: its own
+            # model id AND every nickname on it. Both are bindable, so one model
+            # serves many purposes — bind the bare id for its default role and a
+            # nickname for each other role.
+            target = aliases.resolve(name) or name
             m = await _get_model(target)
             if not m:
                 raise HTTPException(status_code=404, detail=(
-                    f"nickname {nick!r} points at {target!r}, which no longer exists"))
+                    f"{name!r} is neither a known nickname nor a model id"))
             if m.path not in _loaded_map().values():
+                where = (f"nickname {name!r} points at {target!r}, which is"
+                         if target != name else f"{name!r} is")
                 raise HTTPException(status_code=409, detail=(
-                    f"nickname {nick!r} points at {target!r}, which is not loaded "
-                    f"— load it first, then assign a project"))
+                    f"{where} not loaded — load it first, then assign a project"))
         try:
-            return {"bindings": prompt_projects.set_binding(nick, body.project)}
+            return {"bindings": prompt_projects.set_binding(name, body.project)}
         except FileNotFoundError as ex:
             raise HTTPException(status_code=404, detail=str(ex)) from ex
 

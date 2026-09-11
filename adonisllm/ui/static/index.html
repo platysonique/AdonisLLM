@@ -233,10 +233,10 @@
       <button class="ghost" onclick="newProject()">+ New</button>
       <button class="ghost" onclick="toggleRefPanel()">+ Ref</button>
       <button class="ghost" onclick="openNetwork()" title="visual map of the reference network">🕸</button></div>
-    <div class="tag" style="margin:8px 0 2px;color:var(--fg);opacity:.8" title="A model can carry several nicknames; each nickname gets its own project, so one loaded model serves several roles.">— assign a project to a nickname —</div>
-    <div class="row"><span class="tag">nickname:</span>
-      <select id="bindnick" onchange="pickBindNick()" style="flex:1">
-        <option value="">— choose a nickname —</option></select></div>
+    <div class="tag" style="margin:8px 0 2px;color:var(--fg);opacity:.8" title="A model answers to its own id AND to every nickname on it. Each of those names can carry its own project, so one loaded model serves several purposes.">— assign a project to a model id or nickname —</div>
+    <div class="row"><span class="tag">name:</span>
+      <select id="bindname" onchange="pickBindName()" style="flex:1">
+        <option value="">— choose a model id or nickname —</option></select></div>
     <div class="row" style="margin-top:4px"><span class="tag">uses project:</span>
       <select id="bindsel" onchange="setBinding()" style="flex:1">
         <option value="">— none (no project) —</option></select></div>
@@ -533,37 +533,34 @@ async function refreshModels(force){try{const d=await j("/admin/models"+(force?"
       <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")
     || `<div class="modempty">no models in the models dir yet — search above and download one</div>`;
   $("diskcount").textContent=(d.models||[]).length+" on disk";
-  MODELS=d.models||[];renderBindNicks();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
+  MODELS=d.models||[];renderBindNames();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
 
 let BINDINGS={}, MODELS=[], BINDTARGET="";
 async function loadBindings(){
   BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
-  renderBindSel(); renderBindNicks();
+  renderBindSel(); renderBindNames();
 }
-function renderBindNicks(){
-  // The project belongs to the NICKNAME, not the model: one loaded model may
-  // wear several nicknames and answer as a different project for each. So list
-  // every nickname whose model is loaded -- not the models themselves.
-  const sel=$("bindnick"); if(!sel)return;
+function renderBindNames(){
+  // A model answers to SEVERAL names: its own model id AND every nickname on
+  // it. Each name can carry its own project, so one loaded model serves many
+  // purposes. List them all -- the bare id is the model's default role.
+  const sel=$("bindname"); if(!sel)return;
   const cur=BINDTARGET;
   const rows=[];
   MODELS.filter(m=>m.loaded_on).forEach(m=>{
-    (m.aliases||[]).forEach(a=>rows.push({nick:a,model:m.id,eng:m.loaded_on}));
+    rows.push({name:m.id, kind:"model id", model:m.id, eng:m.loaded_on});
+    (m.aliases||[]).forEach(a=>rows.push({name:a, kind:"nickname", model:m.id, eng:m.loaded_on}));
   });
-  if(!rows.length){
-    sel.innerHTML='<option value="">'+(MODELS.some(m=>m.loaded_on)
-      ? "— loaded model has no nickname — give it one above —"
-      : "— no models loaded —")+'</option>';
-    sel.value="";return;
-  }
-  sel.innerHTML='<option value="">— choose a nickname —</option>'+rows.map(r=>{
-    const bound=BINDINGS[r.nick]?` → ${esc(BINDINGS[r.nick])}`:"";
-    return `<option value="${esc(r.nick)}">${esc(r.nick)} ● ${esc(r.model)} @ ${esc(r.eng)}${bound}</option>`;
+  if(!rows.length){sel.innerHTML='<option value="">— no models loaded —</option>';sel.value="";return}
+  sel.innerHTML='<option value="">— choose a model id or nickname —</option>'+rows.map(r=>{
+    const bound=BINDINGS[r.name]?` → ${esc(BINDINGS[r.name])}`:"";
+    const of=(r.kind==="nickname")?` (nickname of ${esc(r.model)})`:"";
+    return `<option value="${esc(r.name)}">${esc(r.name)}${of} ● @ ${esc(r.eng)}${bound}</option>`;
   }).join("");
   sel.value=cur;
 }
-function pickBindNick(){
-  BINDTARGET=$("bindnick").value;
+function pickBindName(){
+  BINDTARGET=$("bindname").value;
   $("bindsel").value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
 }
 function renderBindSel(){
@@ -575,14 +572,14 @@ function renderBindSel(){
   sel.value=(BINDTARGET&&BINDINGS[BINDTARGET])||"";
 }
 async function setBinding(){
-  if(!BINDTARGET){alert("Choose a nickname first — a project is assigned to a nickname, and its model must be loaded.");return}
+  if(!BINDTARGET){alert("Choose a model id or nickname first — its model must be loaded.");return}
   const project=$("bindsel").value||null;
   const r=await fetch("/admin/projects/bindings",{method:"POST",
     headers:{"Content-Type":"application/json"},
     body:JSON.stringify({nickname:BINDTARGET,project})});
   if(!r.ok){const e=await r.json().catch(()=>({}));status("✗ "+(e.detail||("assign failed ("+r.status+")")));return}
   await loadBindings();
-  status(project?`nickname “${BINDTARGET}” now uses project “${project}”`:`nickname “${BINDTARGET}” uses no project (none law)`);
+  status(project?`“${BINDTARGET}” now uses project “${project}”`:`“${BINDTARGET}” uses no project (none law)`);
 }
 async function autoParams(id){
   try{
@@ -598,7 +595,7 @@ async function autoParams(id){
 async function pick(id){MODEL=id;BINDTARGET=(MODELS.find(m=>m.id===id)||{}).loaded_on?id:"";refreshModels();
   autoParams(id);
   if(BINDINGS[id]){$("proj").value=BINDINGS[id];await pickProject();}
-  renderBindNicks();renderBindSel();
+  renderBindNames();renderBindSel();
   try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
     LOADED_ON=m.loaded_on;
     $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
