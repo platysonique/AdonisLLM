@@ -11,6 +11,7 @@ from ..models.registry import ModelInfo
 from .base import Engine, Workload
 from .llamacpp_sycl import LlamaCppSyclEngine
 from .llamacpp_vulkan import LlamaCppVulkanEngine
+from .llamacpp_cpu import LlamaCppCpuEngine
 from .kaimera import KaimeraEngine
 from .placement import decide
 
@@ -18,6 +19,7 @@ from .placement import decide
 _ENGINE_FACTORIES: dict[str, type[Engine]] = {
     "llamacpp_sycl": LlamaCppSyclEngine,
     "llamacpp_vulkan": LlamaCppVulkanEngine,
+    "llamacpp_cpu": LlamaCppCpuEngine,
     "kaimera": KaimeraEngine,
 }
 

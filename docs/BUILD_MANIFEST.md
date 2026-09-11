@@ -542,3 +542,30 @@ this section still read as untouched.)*
       throwaway project: the ref is gone from the server, and the node comes
       back RED because the system prompt still cites it -- the broken wire is
       the point, not a bug.
+
+## Phase 9 — The processor is the second lane (operator, 2026-09-11)
+- [x] **THE CPU WAS NEVER A LANE** (operator: "why are you ignoring the fact
+      that we could be using cpu?!" — he was right, and it was a real blind
+      spot: a whole session of "it will not run on the Arc" while a 27B ternary
+      is ~7 GB against 94 GB of system RAM). Two findings and one engine:
+      (1) THE SYCL BUILD'S CPU PATH WAS 7x DOWN. Measured, same model, same
+      threads, interleaved under one load: SYCL 0.76 tok/s against Vulkan 5.39.
+      NOT a SIMD difference — the icpx build carries MORE AVX2 (37,908 ymm
+      references against 16,292) and neither has AVX-512. It is OpenMP: the
+      SYCL build links Intel's libiomp5, which spin-waits by default, and on a
+      box at load average 24 that alone cost 6x. KMP_BLOCKTIME=0 takes 0.76 to
+      3.87; + OMP_WAIT_POLICY=passive to 4.29. A ~25% gap still favours the gcc
+      build, so the CPU engine uses that binary.
+      (2) THREADS: 12, not 24. The 12900K's E-cores drag the shared decode step
+      — 6.30 at 8 threads, 6.69 at 12, 6.02 at 20.
+      (3) `llamacpp_cpu` ENGINE: gcc-built llama-server, its own child port
+      (11512), GPU flags subtracted from the parent's set rather than a fresh
+      list (so ctx, KV quant, template, reasoning and cache-reuse cannot drift
+      between engines), `-ngl 0 --device none -t 12`, and OMP_WAIT_POLICY
+      passive so a waiting decode thread is not stolen from the Arc engines.
+      The VRAM guard skips it — refusing a load for the capacity of a device it
+      never touches. Never chosen by `auto`: the processor is a lane you ask
+      for on purpose.
+      VERIFIED in the app: child argv carries `-ngl 0 --device none -t 12` and
+      zero `-sm`/`-mg`, vram_used_mb 0.0, and 78 tokens decoded at 18.7 tok/s
+      on a box already at load 24 with the Arc loaded beside it.

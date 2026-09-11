@@ -59,12 +59,14 @@ _EXTRA_MODEL_PATHS = [
     "~/Downloads",
 ]
 
-_ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera")
+_ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera",
+                   "llamacpp_cpu")
 
 
 class LoadRequest(BaseModel):
     model_id: str
-    engine: str = "auto"           # auto | llamacpp_sycl | llamacpp_vulkan
+    engine: str = "auto"           # auto | llamacpp_sycl | llamacpp_vulkan | llamacpp_cpu
+    threads: int | None = None     # llamacpp_cpu only; default 12 (measured peak)
     ctx: int | None = None
     gpu_layers: int | None = None
     cache_type_k: str | None = None
@@ -613,7 +615,10 @@ def create_app() -> FastAPI:
         # each engine's -ngl. Kaimera holds up to two copies (SYCL prefill + Vulkan
         # decode); lowering kaimera_prefill_gpu_layers shrinks the prefill copy so a
         # big model fits. See _gpu_weight_bytes / _engine_vram_need.
-        if not body.force:
+        # The processor lane holds nothing on the card, so the VRAM budget has
+        # no opinion about it. Guarding it would refuse a load for the capacity
+        # of a device it never touches.
+        if not body.force and body.engine != "llamacpp_cpu":
             hw = detect_hw(); arc = hw.primary_arc
             if arc and arc.vram_mb and m.size_bytes:
                 s = get_settings()
@@ -662,6 +667,7 @@ def create_app() -> FastAPI:
             "reasoning": body.reasoning,
             "reasoning_effort": body.reasoning_effort,
             "reasoning_budget": body.reasoning_budget,
+            "threads": body.threads,
             "family": m.family,
             "model_id": m.id, "architecture": m.architecture,
             "has_chat_template": m.has_chat_template,

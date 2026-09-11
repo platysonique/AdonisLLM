@@ -683,7 +683,8 @@ async function pick(id){MODEL=id;refreshModels();
       <select id="engsel"><option value="auto">engine: auto</option>
         <option value="llamacpp_sycl">llamacpp_sycl</option>
         <option value="llamacpp_vulkan">llamacpp_vulkan</option>
-        <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option></select>
+        <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option>
+          <option value="llamacpp_cpu">llamacpp_cpu (processor — leaves the Arc free)</option></select>
     </div>
       <div class="row" style="margin-top:6px;align-items:center;gap:6px;flex-wrap:wrap">
         <span class="tag" title="whether this model thinks before it answers">thinking</span>
