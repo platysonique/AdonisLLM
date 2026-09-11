@@ -897,7 +897,18 @@ def create_app() -> FastAPI:
         st = get_settings()
         names = set()
         if project and st.lazy_refs:
-            names |= set(prompt_tools.TOOL_NAMES)
+            # Probe ONLY when the model actually holds the ref tools. A project
+            # with no refs gets [] from tools_for(), so it cannot emit a call --
+            # yet this loop used to generate the entire answer once to discover
+            # that, and the caller then generated it a second time.
+            # MEASURED (Qwen3.5-4B bound to "General Use", 0 refs, max_tokens=64):
+            # two child tasks, 64 tokens generated EACH, 3.69 s -- against one
+            # task, 64 tokens, 1.73 s with the binding forced off. 2.1x for
+            # nothing. Projects that do have refs are unaffected: their tools are
+            # attached, so the probe still runs and still fetches refs.
+            attached = {(t.get("function") or {}).get("name")
+                        for t in (req.tools or [])}
+            names |= {n for n in prompt_tools.TOOL_NAMES if n in attached}
         if not names:
             return
         from ..engines.base import ChatMessage

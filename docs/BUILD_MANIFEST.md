@@ -458,3 +458,17 @@ this section still read as untouched.)*
       `data/sd_lore.json` were left in place — a learned-lore store is not a
       tool loader — but nothing imports sd_lore now. Existing
       `projects/*/tools.json` files are inert and were not deleted.
+- [x] **THE DOUBLED GENERATION** (found while measuring role switching,
+      2026-09-10): a request bound to a project generated the ENTIRE answer
+      twice. `_resolve_server_tools` probes the model to see whether it wants
+      to open a [[ref]], and that probe is a full generation; if no tool call
+      comes back it is discarded and the caller generates again. For a project
+      with NO refs the probe was pure waste -- `tools_for()` returns [] there,
+      so the model never even receives the ref tools and cannot emit a call.
+      MEASURED (Qwen3.5-4B, "General Use", 0 refs, max_tokens=64): 2 child
+      tasks, 64 tokens generated EACH, 3.69 s -> 1 task, 64 tokens, 1.98 s.
+      Fix: probe only when the ref tools are actually attached to the request.
+      Projects that HAVE refs are deliberately unchanged (rozi-brain, 4 refs,
+      still runs the probe) -- the model can genuinely call, so it must be
+      given the chance. That remaining doubled generation is the price of lazy
+      refs and is the operator's call to spend or not.
