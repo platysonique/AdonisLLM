@@ -472,3 +472,22 @@ this section still read as untouched.)*
       still runs the probe) -- the model can genuinely call, so it must be
       given the chance. That remaining doubled generation is the price of lazy
       refs and is the operator's call to spend or not.
+- [x] **WHOLE PROMPT SYSTEM FOR MULTI-NAME MODELS** (operator call,
+      2026-09-10): "Make logic load the whole prompt system if it detects
+      multiple model ids for itself." Done. `_apply_project` now counts the
+      names a model answers to (`_names_of`: its model id plus every nickname)
+      and picks the strategy from that: ONE name keeps lazy refs (manifest +
+      two tools, opened on demand), MANY names expands every [[reference]] into
+      the system prompt up front and attaches no tools at all -- which also
+      means no probe generation, since the probe only runs when the ref tools
+      were actually handed over. Several names = several roles on one model,
+      and role switching is what pays for eager: llama.cpp's RAM prompt cache
+      holds each role's KV state and restores it (measured: 26 and 30 tokens
+      re-prefilled out of 460 and 418 switching back and forth), so the full
+      prompt is paid once per role instead of a doubled generation every turn.
+      DELIVERED WHOLE: the rule + the expansion logged with its size + the
+      console's Names module stating which way the loaded model loads + the
+      OFFICIAL doc. Known edge: a large project inlined into a small context is
+      a hard 400 from the child -- loud in the log, deliberately not silently
+      downgraded, because a silent fallback would hide which prompt the model
+      actually got.

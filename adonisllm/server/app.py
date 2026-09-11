@@ -1396,6 +1396,16 @@ def create_app() -> FastAPI:
         params, source = suggested_params(m.family, meta, str(Path(m.path).parent))
         return {"model": m.id, "params": params, "source": source}
 
+    def _names_of(requested: str) -> list[str]:
+        """Every name this model answers to: its model id plus its nicknames.
+
+        A nickname IS a model id here -- the operator's words. One loaded model
+        wearing several names is one model serving several purposes, which is
+        exactly the case this is asked to detect.
+        """
+        model_id = aliases.resolve(requested) or requested
+        return [model_id] + list(aliases.aliases_for(model_id))
+
     def _apply_project(req, project: str | None) -> None:
         """Expand [[refs]] in every message + inject the project system
         prompt (expanded) when the request carries none. Server-side, so
@@ -1422,7 +1432,31 @@ def create_app() -> FastAPI:
             sys_text = (proj or {}).get("system", "").strip()
             if sys_text:
                 from ..engines.base import ChatMessage
-                if get_settings().lazy_refs:
+                # OPERATOR RULE (2026-09-10): "load the whole prompt system if
+                # it detects multiple model ids for itself."
+                #
+                # A model wearing several names is serving several ROLES, and
+                # the two strategies price out opposite ways for it:
+                #
+                #   lazy  -- a manifest plus two tools, so only the refs a turn
+                #            needs get opened. Cheap in prompt tokens, but it
+                #            costs a PROBE GENERATION on every single turn: the
+                #            model has to be allowed to answer once just to see
+                #            whether it wants a ref. MEASURED at 2.1x wall time.
+                #   eager -- the whole prompt system inlined. Expensive the FIRST
+                #            time that role is used, and free every time after:
+                #            llama.cpp keeps each role's KV state in its RAM
+                #            prompt cache (8 GiB, on by default) and restores it
+                #            on a switch. MEASURED switching back and forth
+                #            between two roles: 26 and 30 tokens re-prefilled out
+                #            of 460 and 418.
+                #
+                # So a one-name model keeps lazy (it pays the probe, but never
+                # pays a big prefill twice), and a many-named model goes eager:
+                # it pays each role's prompt once, the cache holds them all, and
+                # every turn after is a plain single generation.
+                names = _names_of(req.model)
+                if get_settings().lazy_refs and len(names) < 2:
                     # Do NOT inline the ref bodies. Give the model a manifest and
                     # two tools so it opens only what this turn needs. Eagerly
                     # expanding 'sdnext' produced ~14k tokens of system prompt
@@ -1436,6 +1470,16 @@ def create_app() -> FastAPI:
                         req.tools = list(req.tools or []) + extra
                 else:
                     content = prompt_projects.expand(project, sys_text).text
+                    if len(names) > 1:
+                        # Say it out loud. Eager expansion is the whole point
+                        # here, but a big project inlined into a small context
+                        # is a hard 400 from the child, and the operator should
+                        # read WHY in his own log rather than decode a stack.
+                        logging.getLogger("adonisllm").info(
+                            "project %r expanded WHOLE for %r: %d names on this "
+                            "model, system prompt %d chars (~%d tokens)",
+                            project, req.model, len(names),
+                            len(content), len(content) // 4)
                 req.messages.insert(0, ChatMessage(role="system", content=content))
 
     # --- rerank (Cohere/Jina convention) --------------------------------

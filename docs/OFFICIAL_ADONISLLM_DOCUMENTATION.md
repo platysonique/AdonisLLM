@@ -189,6 +189,38 @@ vendor-published family defaults; otherwise an honest none. The UI applies sugge
 a model and prints the source; your hand-set knobs are never silently
 overwritten mid-session.
 
+**A model with several names loads its whole prompt system.** A project's
+`[[references]]` reach a model one of two ways, and AdonisLLM picks by counting
+the names the model answers to -- its model id plus every nickname on it.
+
+    one name    -> lazy. The system prompt carries a MANIFEST of ref names plus
+                   two tools (list_prompt_refs / read_prompt_ref), and the model
+                   opens only what a turn needs. Cheap in prompt tokens, but it
+                   costs a probe generation every turn: the model must be allowed
+                   to answer once just to see whether it wants a ref.
+
+    many names  -> eager. Every reference is expanded into the system prompt up
+                   front, and no tools are attached, so there is no probe at all.
+
+The rule is the MODEL's, not the project's. Several names means several roles on
+one loaded model, and switching between roles is what makes eager the cheaper
+strategy: llama.cpp keeps each role's KV state in its RAM prompt cache
+(`--cache-ram`, 8 GiB, on by default) and restores it on a switch rather than
+re-prefilling. Measured switching back and forth between two roles on one model:
+26 and 30 tokens re-prefilled out of prompts of 460 and 418. So a many-named
+model pays each role's full prompt once and nothing after, where lazy would pay a
+doubled generation forever.
+
+A single-named model keeps lazy for the opposite reason: it has one prompt, it
+never switches, and inlining a large project would cost it prompt tokens on every
+turn with nothing to amortise them against.
+
+Eager expansion is not free of consequence: a large project inlined into a small
+context is a hard 400 from the child. The expansion is logged when it happens --
+project, name count, characters and approximate tokens -- so the cause is visible
+in the server log rather than buried in a stack trace. The console's Names module
+says which way a model is loading before you send anything.
+
 **This server does not act on the box.** Host tools -- `sdnext_*`, `studio_*`,
 `fs_*`, `note_*`/`recipe_*`/`lore_*`, the model-slot tools and `tools_search` --
 were removed on the operator's call (2026-09-10): a model server serves models.

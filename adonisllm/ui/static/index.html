@@ -592,6 +592,18 @@ function renderNames(){
       <span class="tag" style="margin-left:auto;color:${proj?"var(--ok)":"var(--dim)"}">${
         proj ? "project: " + esc(proj) : "no project"}</span></div>`;
   }).join("");
+  // Say which way this model's prompts load. The rule is the model's, not the
+  // project's: several names means several roles, so the whole prompt system
+  // is inlined and each role's state is held in the prompt cache instead of
+  // every turn paying a probe generation to ask whether it wants a ref.
+  const many = names.length > 1;
+  host.insertAdjacentHTML("beforeend",
+    `<div class="tag" style="margin-top:6px;line-height:1.4;color:${many?"var(--ok)":"var(--dim)"}">
+       ${many
+         ? `${names.length} names → the <b>whole prompt system</b> loads for this model:
+            every [[reference]] is inlined, no per-turn probe.`
+         : `1 name → references load <b>on demand</b>. Add a second name and the whole
+            prompt system loads instead.`}</div>`);
 }
 function renderProjSel(){
   // the project picker INSIDE the editor window mirrors the project library
