@@ -34,8 +34,10 @@ from ..brain import projects as prompt_projects
 from ..models import vram_profile
 from . import logbuf
 from ..brain import prompt_tools
+from ..brain import stores as memory_stores
 from ..models import aliases, downloader, last_load, registry
 from ..models.hardware import detect as detect_hw
+from .schemas import MemoryAdd, StoreBindingSet, StoreCreate, StoreSettingsPatch
 from .schemas import (
     CompletionRequest,
     DetokenizeRequest,
@@ -960,7 +962,7 @@ def create_app() -> FastAPI:
 
     _MODEL_LOG = logging.getLogger(logbuf.MODEL_LOGGER)
 
-    def _trace_intake(req, project, tool_names) -> None:
+    def _trace_intake(req, project, tool_names, store=None, recalled=0) -> None:
         """What went IN. Names and shapes, not the whole prompt -- dumping a
         100k-token editor prompt would bury everything else."""
         try:
@@ -977,7 +979,8 @@ def create_app() -> FastAPI:
                 "▶ IN  %s | %d msgs, %d chars%s%s\n    ask: %s",
                 _label(req.model), len(msgs), chars,
                 f" | project {project}" if project else "",
-                f" | tools {len(tool_names)}" if tool_names else "",
+                (f" | memory {store} ({recalled} recalled)" if store else "")
+                + (f" | tools {len(tool_names)}" if tool_names else ""),
                 last or "(no user turn)")
         except Exception:
             pass
@@ -1021,11 +1024,57 @@ def create_app() -> FastAPI:
         except Exception:
             pass
 
+    def _last_user_text(req) -> str:
+        for m in reversed(req.messages or []):
+            if getattr(m, "role", "") == "user" and isinstance(getattr(m, "content", None), str):
+                return m.content.strip()
+        return ""
+
+    def _apply_store(req, store: str | None) -> int:
+        """MEMORY STORES (operator design 2026-09-12): the name's memories go in
+        as one system message right after the project's system prompt. Returns
+        how many memories were recalled, so the trace can say so."""
+        if not store or not req.messages:
+            return 0
+        if not memory_stores.store_exists(store):
+            logging.getLogger("adonisllm").warning(
+                "memory store %r asked for by %r does not exist -- nothing recalled", store, req.model)
+            return 0
+        block, n = memory_stores.recall(store, _last_user_text(req))
+        if not n:
+            return 0
+        from ..engines.base import ChatMessage
+        idx = 0
+        while idx < len(req.messages) and req.messages[idx].role == "system":
+            idx += 1
+        if idx > 0:
+            # Strict templates (Qwen3.5, Nemotron) allow ONE system message, at the start:
+            # merge the project block into the caller's system message instead of adding a second.
+            prev = req.messages[idx - 1]
+            prev.content = ((prev.content or "").rstrip() + "\n\n" + block).strip()
+        else:
+            req.messages.insert(idx, ChatMessage(role="system", content=block))
+        return n
+
+    def _remember(store: str | None, asked: str, req, said: str) -> None:
+        """After the answer: one turn becomes one memory in the name's store,
+        stamped with the model that was wearing the name."""
+        if not store or not (said or "").strip() or not memory_stores.store_exists(store):
+            return
+        try:
+            model_id = aliases.resolve(asked) or asked
+            e = memory_stores.record_exchange(store, asked, model_id, _last_user_text(req), said)
+            if e:
+                _MODEL_LOG.info("· memory %s: +1 exchange (%s)", store, _label(model_id))
+        except Exception as exc:
+            logging.getLogger("adonisllm").warning("memory store %r record failed: %s", store, exc)
+
     @app.post("/v1/chat/completions")
     async def chat_completions(
         body: ChatCompletionRequest,
         x_adonis_autoload: str | None = Header(default=None),
         x_adonis_project: str | None = Header(default=None),
+        x_adonis_store: str | None = Header(default=None),
     ):
         # Editor extensions (Zoo Code, Cline, Continue) can set custom HEADERS
         # on an OpenAI-compatible provider, but cannot add custom JSON body
@@ -1040,9 +1089,14 @@ def create_app() -> FastAPI:
             body.x_adonis_autoload = True
         if body.x_adonis_project is None and x_adonis_project:
             body.x_adonis_project = x_adonis_project
+        if body.x_adonis_store is None and x_adonis_store:
+            body.x_adonis_store = x_adonis_store
         req = body.to_generation_request()
+        _asked = req.model                      # the NAME as asked: what a store binds to
         _project = prompt_projects.resolve_project(body.x_adonis_project, req.model)
         _apply_project(req, _project, set(body.model_fields_set))
+        _store = memory_stores.resolve_store(body.x_adonis_store, _asked)
+        _recalled = _apply_store(req, _store)
         # This server serves models; it does not act on the box for them.
         # The only server-side tools left are the two that let a model walk its
         # own prompt web (list_prompt_refs / read_prompt_ref), and those are
@@ -1053,7 +1107,8 @@ def create_app() -> FastAPI:
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
         _trace_intake(req, _project,
-                      [((t.get("function") or {}).get("name")) for t in (req.tools or [])])
+                      [((t.get("function") or {}).get("name")) for t in (req.tools or [])],
+                      store=_store, recalled=_recalled)
 
         if not body.stream:
             try:
@@ -1067,6 +1122,7 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=503, detail=msg) from e
             _trace_out(req.model, res.reasoning or "", res.text or "",
                        res.tool_calls, res.usage)
+            _remember(_store, _asked, req, res.text or "")
             return JSONResponse({
                 "id": cid, "object": "chat.completion", "created": created,
                 "model": req.model,
@@ -1124,6 +1180,7 @@ def create_app() -> FastAPI:
                 err = {"error": {"message": msg, "type": "engine_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
             _trace_out(req.model, "".join(_think), "".join(_said), _calls, _usage)
+            _remember(_store, _asked, req, "".join(_said))
             # OpenAI streaming contract: a caller that sets
             # stream_options.include_usage gets ONE extra final chunk whose
             # `choices` array is EMPTY and which carries the token counts.
@@ -1144,6 +1201,62 @@ def create_app() -> FastAPI:
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
+
+    # --- MEMORY STORES (operator design 2026-09-12) -------------------------
+    # "create assignable stores ... so when a model id is applied - its linked
+    # to its own memories no matter who wore them last."
+    @app.get("/admin/stores")
+    async def stores_list():
+        return {"stores": memory_stores.list_stores()}
+
+    @app.post("/admin/stores")
+    async def stores_create(body: StoreCreate):
+        try:
+            return memory_stores.create_store(body.name)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+
+    @app.get("/admin/stores/bindings")
+    async def store_bindings_get():
+        return {"bindings": memory_stores.get_bindings()}
+
+    @app.post("/admin/stores/bindings")
+    async def store_bindings_set(body: StoreBindingSet):
+        try:
+            return {"bindings": memory_stores.set_binding(body.name, body.store)}
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+
+    @app.get("/admin/stores/{name}")
+    async def stores_get(name: str, limit: int = 50):
+        st = memory_stores.get_store(name, limit)
+        if st is None:
+            raise HTTPException(status_code=404, detail=f"store {name!r} not found")
+        return st
+
+    @app.post("/admin/stores/{name}/memories")
+    async def stores_remember(name: str, body: MemoryAdd):
+        try:
+            return memory_stores.add_memory(name, body.text, kind="note", tags=body.tags)
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+
+    @app.delete("/admin/stores/{name}/memories/{memory_id}")
+    async def stores_forget(name: str, memory_id: str):
+        if not memory_stores.forget(name, memory_id):
+            raise HTTPException(status_code=404, detail=f"memory {memory_id!r} not in store {name!r}")
+        return {"forgotten": memory_id, "store": name}
+
+    @app.post("/admin/stores/{name}/settings")
+    async def stores_settings(name: str, body: StoreSettingsPatch):
+        try:
+            return memory_stores.save_settings(name, body.model_dump())
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
 
     # --- PROJECT PROMPT REFERENCE SYSTEM (operator design 2026-09-01) ---
     @app.get("/admin/projects")
