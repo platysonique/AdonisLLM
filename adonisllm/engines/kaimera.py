@@ -58,6 +58,9 @@ from .llamacpp_vulkan import LlamaCppVulkanEngine
 # Values measured in the app 2026-09-18; a caller-supplied ubatch still wins.
 SHARED_KV_PREFILL_UBATCH = 512
 SHARED_KV_DECODE_UBATCH = 128
+# conversations held at once in the one shared pool (a unified KV: they share the
+# SAME cells, so this costs no extra KV memory — each takes what it uses)
+SHARED_KV_SLOTS = 2
 
 
 class _PrefillChild(LlamaCppSyclEngine):
@@ -73,7 +76,11 @@ class _PrefillChild(LlamaCppSyclEngine):
                                         else s.kaimera_prefill_gpu_layers)}
         if getattr(self, "_kaimera_kv_role", None) and "ubatch" not in opts:
             opts["ubatch"] = SHARED_KV_PREFILL_UBATCH
+        if getattr(self, "_kaimera_kv_role", None):
+            opts["parallel"] = SHARED_KV_SLOTS
         flags = super()._launch_flags(model_path, **opts)
+        if getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags:
+            flags = flags + ["-kvu"]     # ONE pool of cells for all slots
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
         flags = flags + ["--slot-save-path", str(slot_dir)]
@@ -98,7 +105,11 @@ class _DecodeChild(LlamaCppVulkanEngine):
     def _launch_flags(self, model_path: str, **opts):
         if getattr(self, "_kaimera_kv_role", None) and "ubatch" not in opts:
             opts = {**opts, "ubatch": SHARED_KV_DECODE_UBATCH}
+        if getattr(self, "_kaimera_kv_role", None):
+            opts = {**opts, "parallel": SHARED_KV_SLOTS}
         flags = super()._launch_flags(model_path, **opts)
+        if getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags:
+            flags = flags + ["-kvu"]     # ONE pool of cells for all slots
         # The decode child only GENERATES from the KV it is handed; the vision
         # tower (mmproj) is used during PREFILL (image encoding), which runs on
         # the SYCL child. Loading mmproj here makes llama.cpp treat this server
@@ -155,8 +166,9 @@ class KaimeraEngine(Engine):
         #     child can overwrite; whenever that happens outside a handoff the
         #     stale side is erased before it is used again.
         self._shared_kv = False
-        self._prefill_stale = False             # decode child wrote outside a handoff
-        self._decode_stale = False              # prefill child wrote without a restore following
+        self._slot_tokens: list[list[int] | None] = [None] * SHARED_KV_SLOTS   # what each slot holds
+        self._slot_used = [0] * SHARED_KV_SLOTS
+        self._tick = 0
 
     def capabilities(self) -> EngineCapabilities:
         # Decode side serves the request; its capabilities are Kaimera's.
@@ -221,7 +233,8 @@ class KaimeraEngine(Engine):
             self._prefill._kaimera_kv_role = ("export", kvsock)
             self._decode._kaimera_kv_role = ("import", kvsock)
             self._shared_kv = True
-            self._prefill_stale = self._decode_stale = False
+            self._slot_tokens = [None] * SHARED_KV_SLOTS
+            self._slot_used = [0] * SHARED_KV_SLOTS
             self._prefill._kaimera_full_offload = True   # a shared layer must live in VRAM
             opts = {**opts, "gpu_layers": 999}
         else:
@@ -355,37 +368,165 @@ class KaimeraEngine(Engine):
                 pass
         return ok
 
-    async def _erase_slot(self, child, client: httpx.AsyncClient) -> None:
-        """Forget a child's slot-0 bookkeeping (metadata only; no bytes move)."""
-        try:
-            r = await client.post(f"http://127.0.0.1:{child.child_port}/slots/0?action=erase")
-            r.raise_for_status()
-        except httpx.HTTPError as e:
-            # A child that still believes in overwritten cells would answer from
-            # garbage. Do not continue quietly.
-            raise EngineError(f"kaimera shared KV: could not erase stale slot on {child.name}: {e}") from e
+    # ---- v3 shared KV: several conversations in ONE pool ------------------------
+    # Both children run SHARED_KV_SLOTS slots over a unified KV (-kvu): one pool of
+    # cells, shared by the conversations AND by the two children. A client's small
+    # side requests (chat titles, summaries) then land on free cells instead of on
+    # top of the main conversation. What keeps that sound is ONE rule:
+    #
+    #   between requests, both children's cell bookkeeping is IDENTICAL.
+    #
+    # The SYCL child is the only one that places prompt cells; every prefill is
+    # mirrored to the same slot on the Vulkan child, cell for cell (the state file
+    # carries the cell layout; the restore refuses if a named cell is taken). The
+    # Vulkan child then adds cells for the tokens it generates — cells the SYCL
+    # child knows nothing about — so after the generation the slot is mirrored
+    # AGAIN, which drops them. Anything that cannot be mirrored erases that slot
+    # on both sides. Equal again, always.
+
+    async def _slot_action(self, child, sid: int, action: str, client: httpx.AsyncClient,
+                           fname: str | None = None) -> None:
+        url = f"http://127.0.0.1:{child.child_port}/slots/{sid}?action={action}"
+        r = await client.post(url, json={"filename": fname} if fname else None)
+        r.raise_for_status()
+
+    async def _forget_slot(self, sid: int, client: httpx.AsyncClient) -> None:
+        """Erase slot `sid` on BOTH children (bookkeeping only; no bytes move)."""
+        self._slot_tokens[sid] = None
+        for child in (self._decode, self._prefill):
+            try:
+                await self._slot_action(child, sid, "erase", client)
+            except httpx.HTTPError as e:
+                # a child still believing in cells the other has reused would answer
+                # from someone else's memory. Never continue quietly.
+                raise EngineError(f"kaimera shared KV: could not erase slot {sid} on {child.name}: {e}") from e
+
+    async def _forget_all_slots(self, client: httpx.AsyncClient) -> None:
+        for sid in range(len(self._slot_tokens)):
+            await self._forget_slot(sid, client)
+
+    def _pick_slot(self, toks: list[int]) -> int:
+        """The slot already holding this conversation; else an empty one; else the
+        slot holding the FEWEST tokens (least recently used breaks a tie). What is
+        expensive to lose is the long conversation — a 12-token question must never
+        evict a 25K-token chat when a chat-title request is sitting in the other slot."""
+        best, best_lcp = None, 0
+        for sid, held in enumerate(self._slot_tokens):
+            if not held:
+                continue
+            n = 0
+            for x, y in zip(held, toks):
+                if x != y:
+                    break
+                n += 1
+            # the same conversation continuing: most of what the slot holds is reused
+            if n > best_lcp and n * 2 >= len(held):
+                best, best_lcp = sid, n
+        if best is None:
+            empty = [i for i, h in enumerate(self._slot_tokens) if not h]
+            best = empty[0] if empty else min(range(len(self._slot_tokens)),
+                                              key=lambda i: (len(self._slot_tokens[i] or ()), self._slot_used[i]))
+        self._tick += 1
+        self._slot_used[best] = self._tick
+        return best
 
     async def _shared_prepare(self, req: GenerationRequest,
-                              client: httpx.AsyncClient) -> str | None:
-        """Shared-KV request prologue (caller holds the decode lock)."""
-        async with self._prefill_lock:
-            if self._prefill_stale:
-                await self._erase_slot(self._prefill, client)
-                self._prefill_stale = False
-            fname = await self._prepare(req, client)
-        restored = False
-        if fname:
-            restored = await self._restore(fname, client)
-        elif self.last_error and "handoff failed" in (self.last_decision or ""):
-            self._decode_stale = True    # the prefill child may have written before failing
-        if fname and not restored:
-            self._decode_stale = True    # prefill wrote the cells; decode's bookkeeping never caught up
-        if not restored:
-            if self._decode_stale:
-                await self._erase_slot(self._decode, client)
-                self._decode_stale = False
-            self._prefill_stale = True   # a plain decode is about to write cells the prefill child trusts
-        return fname
+                              client: httpx.AsyncClient) -> tuple[str | None, int]:
+        """Prefill on SYCL into a chosen slot and mirror it to the Vulkan child.
+        Returns (state file or None, slot). Caller holds the decode lock."""
+        try:
+            prompt, n_tok = await self._rendered_prompt(req, client)
+            toks = list(self._last_tokens)
+        except (httpx.HTTPError, KeyError) as e:
+            toks, n_tok = [], 0
+            self.last_decision = f"render failed ({type(e).__name__}); plain decode"
+        sid = self._pick_slot(toks)
+        self._decode._force_slot = sid
+        if n_tok < 2:
+            # nothing to hand over. The Vulkan child will place this prompt itself,
+            # so neither child may keep a belief about this slot.
+            await self._forget_slot(sid, client)
+            return None, sid
+        self._seq += 1
+        fname = f"kaimera_h{self._seq}.bin"
+        for attempt in (1, 2):
+            try:
+                async with self._prefill_lock:
+                    # everything BUT the last prompt token (see _prepare: a recurrent
+                    # state cannot step back, the decode child needs one token to evaluate)
+                    r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion", json={
+                        "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
+                    r.raise_for_status()
+                    await self._slot_action(self._prefill, sid, "save", client, fname)
+                await self._slot_action(self._decode, sid, "restore", client, fname)
+                break
+            except (httpx.HTTPError, KeyError) as e:
+                self._drop_state_file(fname)
+                if attempt == 1:
+                    # The decode child refused the layout: some cell the SYCL child
+                    # placed is taken in ITS bookkeeping, i.e. the two disagree — and
+                    # not necessarily about this slot. Forget EVERY slot on both
+                    # sides (now they agree: both empty) and redo the handoff. That
+                    # costs one SYCL re-read, not a Vulkan re-prefill at 65 tok/s.
+                    self.mirror_resets = getattr(self, "mirror_resets", 0) + 1
+                    import logging
+                    logging.getLogger("adonisllm.kaimera").warning(
+                        "kaimera shared KV: mirror refused (%s) — resetting all slots on both children and retrying (reset #%d)",
+                        e, self.mirror_resets)
+                    await self._forget_all_slots(client)
+                    continue
+                self.last_error = f"handoff failed twice ({type(e).__name__}: {e}); plain decode on slot {sid}"
+                self.last_decision = self.last_error
+                await self._forget_all_slots(client)
+                return None, sid
+        self._slot_tokens[sid] = toks[:-1]
+        self.last_decision = (f"handoff engaged: prompt {n_tok} tok, slot {sid} — SYCL prefill → "
+                              "shared KV (mirrored cell layout) → Vulkan decode")
+        return fname, sid
+
+    async def _finish_and_release(self, fname: str | None, sid: int) -> None:
+        """_shared_finish + release of the decode lock, as ONE un-cancellable unit.
+        A client that hangs up cancels the request task; a clean-up awaited inside
+        that task is cancelled with it (seen 09-19: the Vulkan child kept cells for
+        tokens it had generated, and every later mirror was refused). This runs as
+        its own task with its own client, and the lock is only released when the
+        two children agree again."""
+        try:
+            async with httpx.AsyncClient(timeout=None) as client:
+                await self._shared_finish(fname, sid, client)
+        finally:
+            self._decode_lock.release()
+
+    async def _run_finish(self, fname: str | None, sid: int) -> None:
+        task = asyncio.ensure_future(self._finish_and_release(fname, sid))
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # we were cancelled; the clean-up task carries on by itself
+            raise
+
+    async def _shared_finish(self, fname: str | None, sid: int, client: httpx.AsyncClient) -> None:
+        """Make the two children's bookkeeping identical again after a generation."""
+        try:
+            if fname:
+                try:
+                    # mirror the slot again: drops the cells the Vulkan child added
+                    # for generated tokens, which the SYCL child never knew about
+                    await self._slot_action(self._decode, sid, "restore", client, fname)
+                except httpx.HTTPError:
+                    await self._forget_all_slots(client)
+            else:
+                await self._forget_slot(sid, client)
+        finally:
+            self._decode._force_slot = None
+            if fname:
+                self._drop_state_file(fname)
+
+    def _drop_state_file(self, fname: str) -> None:
+        try:
+            os.unlink(get_settings().run_dir / "kaimera_slots" / fname)
+        except OSError:
+            pass
 
     # A handoff that worked leaves the decode child ONE prompt token to evaluate.
     # A few more is template noise; past this, the two children did not agree on
@@ -417,12 +558,16 @@ class KaimeraEngine(Engine):
         self.ensure_supports(req)
         if self._shared_kv:
             async with httpx.AsyncClient(timeout=None) as client:
-                async with self._decode_lock:
-                    fname = await self._shared_prepare(req, client)
+                await self._decode_lock.acquire()
+                fname, sid = None, 0
+                try:
+                    fname, sid = await self._shared_prepare(req, client)
                     self._decode.last_prompt_n = None
                     res = await self._decode.generate(req)
                     self._audit_handoff(fname)
                     return res
+                finally:
+                    await self._run_finish(fname, sid)      # releases the lock
         async with httpx.AsyncClient(timeout=None) as client:
             async with self._prefill_lock:
                 fname = await self._prepare(req, client)
@@ -438,14 +583,15 @@ class KaimeraEngine(Engine):
         if self._shared_kv:
             async with httpx.AsyncClient(timeout=None) as client:
                 await self._decode_lock.acquire()
+                fname, sid = None, 0
                 try:
-                    fname = await self._shared_prepare(req, client)
+                    fname, sid = await self._shared_prepare(req, client)
                     self._decode.last_prompt_n = None
                     async for d in self._decode.stream(req):
                         yield d
                     self._audit_handoff(fname)
                 finally:
-                    self._decode_lock.release()
+                    await self._run_finish(fname, sid)      # releases the lock
             return
         async with httpx.AsyncClient(timeout=None) as client:
             async with self._prefill_lock:
@@ -464,9 +610,13 @@ class KaimeraEngine(Engine):
         # Batch-class encoder work → the SYCL child (measured batch lane).
         if self._shared_kv:
             async with self._decode_lock:        # it writes the one shared KV
-                self._decode_stale = True
-                self._prefill_stale = True       # and its own slot no longer holds the last prompt
-                return await self._prefill.rerank(query, documents, top_n)
+                async with httpx.AsyncClient(timeout=None) as client:
+                    try:
+                        return await self._prefill.rerank(query, documents, top_n)
+                    finally:
+                        # the child chose its own slot and cells: forget every slot on
+                        # both sides so the two stay identical (next chat re-prefills)
+                        await self._forget_all_slots(client)
         return await self._prefill.rerank(query, documents, top_n)
 
     async def tokenize(self, text: str) -> list[int]:
@@ -486,7 +636,9 @@ class KaimeraEngine(Engine):
         child = self._prefill if len(texts) > 1 else self._decode
         if self._shared_kv:
             async with self._decode_lock:        # either child writes the one shared KV
-                self._decode_stale = True
-                self._prefill_stale = True
-                return await child.embed(texts, model_ref)
+                async with httpx.AsyncClient(timeout=None) as client:
+                    try:
+                        return await child.embed(texts, model_ref)
+                    finally:
+                        await self._forget_all_slots(client)
         return await child.embed(texts, model_ref)

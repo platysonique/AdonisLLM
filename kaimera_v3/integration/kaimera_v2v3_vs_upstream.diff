@@ -1290,7 +1290,7 @@ index a920c4231..af8ea2fcb 100644
      state_seq_write_data(io, seq_id, 0);
  
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index 0e095f8b6..dfa4883dc 100644
+index 0e095f8b6..da8f2626d 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
 @@ -63,6 +63,110 @@ static void ggml_gen_hadamard(ggml_tensor * tensor) {
@@ -1460,23 +1460,83 @@ index 0e095f8b6..dfa4883dc 100644
          ctxs_bufs.emplace_back(std::move(ctx), buf);
      }
  
-@@ -2276,6 +2412,15 @@ void llama_kv_cache::state_write_meta(llama_io_write_i & io, const cell_ranges_t
+@@ -2156,6 +2292,22 @@ void llama_kv_cache::state_write(llama_io_write_i & io, llama_seq_id seq_id, lla
+             continue;
+         }
+ 
++        // KAIMERA v3 shared KV: the K/V bytes are not in this stream — they sit in
++        // VRAM the peer shares — so the stream must say WHICH CELLS they sit in.
++        // With more than one conversation in a unified pool a sequence is no longer
++        // cells [0, n): write its cell ranges, in the order the meta below walks them.
++        if (kaimera_shared) {
++            const uint32_t magic    = 0x4B4D5243; // 'KMRC' — kaimera cell ranges
++            const uint32_t n_ranges = (uint32_t) cr.data.size();
++            io.write(&magic,    sizeof(magic));
++            io.write(&n_ranges, sizeof(n_ranges));
++            for (const auto & range : cr.data) {
++                const uint32_t r0 = range.first, r1 = range.second;
++                io.write(&r0, sizeof(r0));
++                io.write(&r1, sizeof(r1));
++            }
++        }
++
+         state_write_meta(io, cr, seq_id);
+         state_write_data(io, cr);
+     }
+@@ -2217,8 +2369,43 @@ const slot_info_vec_t *   sinfos_in) {
+ 
+         slot_info sinfo;
+ 
++        // KAIMERA v3 shared KV: the peer's bytes are in the cells it names. Build
++        // the mirrored layout from the stream and restore onto EXACTLY those cells;
++        // state_read_meta refuses if any of them is taken here (the two children's
++        // bookkeeping disagreeing is a fault, never something to paper over).
++        slot_info kaimera_sinfo;
++        const slot_info * kaimera_sinfo_in = nullptr;
++        if (kaimera_shared) {
++            uint32_t magic = 0, n_ranges = 0;
++            io.read(&magic,    sizeof(magic));
++            io.read(&n_ranges, sizeof(n_ranges));
++            if (magic != 0x4B4D5243) {
++                throw std::runtime_error("kaimera v3: shared-KV state has no cell layout (peer built without it?)");
++            }
++            kaimera_sinfo.s0 = strm;
++            kaimera_sinfo.s1 = strm;
++            kaimera_sinfo.strm = { (llama_seq_id) strm };
++            kaimera_sinfo.idxs.resize(1);
++            for (uint32_t r = 0; r < n_ranges; ++r) {
++                uint32_t r0 = 0, r1 = 0;
++                io.read(&r0, sizeof(r0));
++                io.read(&r1, sizeof(r1));
++                if (r1 < r0 || r1 > v_cells[strm].size()) {
++                    throw std::runtime_error("kaimera v3: shared-KV cell range is outside this cache");
++                }
++                for (uint32_t i = r0; i < r1; ++i) {
++                    kaimera_sinfo.idxs[0].push_back(i);
++                }
++            }
++            if (kaimera_sinfo.idxs[0].size() != cell_count) {
++                throw std::runtime_error("kaimera v3: shared-KV cell layout does not match the cell count");
++            }
++            kaimera_sinfo_in = &kaimera_sinfo;
++        }
++
+         bool res = true;
+-        res = res && state_read_meta(io, strm, cell_count, sinfo, seq_id, sinfos_in ? &(*sinfos_in)[s] : nullptr);
++        res = res && state_read_meta(io, strm, cell_count, sinfo, seq_id,
++                                     sinfos_in ? &(*sinfos_in)[s] : kaimera_sinfo_in);
+ 
+         try {
+             res = res && state_read_data(io, strm, cell_count, sinfo);
+@@ -2276,6 +2463,7 @@ void llama_kv_cache::state_write_meta(llama_io_write_i & io, const cell_ranges_t
  
  void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t & cr) const {
      const auto & cells = v_cells[cr.strm];
 +    LLAMA_LOG_INFO("KAIMERA-TRACE write_data entry: n_bytes=%zu ext=%d\n", io.n_bytes(), (int)has_cell_ext());
-+
-+    // KAIMERA v3 shared KV: the K/V bytes already sit in VRAM the peer can see, at
-+    // the SAME cell indices. That only holds if this sequence occupies cells
-+    // [0, n) — the peer restores into [0, n) too. Anything else cannot be handed
-+    // over by reference, so fail the save (the engine falls back to a plain decode).
-+    if (kaimera_shared && !cr.data.empty() && !(cr.data.size() == 1 && cr.data[0].first == 0)) {
-+        throw std::runtime_error("kaimera v3: shared-KV handoff needs the sequence in cells [0, n)");
-+    }
  
      const uint32_t v_trans = this->v_trans ? 1 : 0;
      const uint32_t n_layer = layers.size();
-@@ -2304,7 +2449,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
+@@ -2304,7 +2492,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
          for (const auto & range : cr.data) {
              const size_t range_size = range.second - range.first;
              const size_t buf_size = range_size * k_size_row;
@@ -1485,7 +1545,7 @@ index 0e095f8b6..dfa4883dc 100644
          }
      }
  
-@@ -2331,7 +2476,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
+@@ -2331,7 +2519,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
              for (const auto & range : cr.data) {
                  const size_t range_size = range.second - range.first;
                  const size_t buf_size = range_size * v_size_row;
@@ -1494,7 +1554,7 @@ index 0e095f8b6..dfa4883dc 100644
              }
          }
      } else {
-@@ -2366,7 +2511,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
+@@ -2366,7 +2554,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
                      const size_t range_size = range.second - range.first;
                      const size_t src_offset = (range.first + j * kv_size) * v_size_el;
                      const size_t buf_size = range_size * v_size_el;
@@ -1503,20 +1563,7 @@ index 0e095f8b6..dfa4883dc 100644
                  }
              }
          }
-@@ -2381,6 +2526,12 @@ bool llama_kv_cache::state_read_meta(llama_io_read_i & io, uint32_t strm, uint32
-         // single sequence
-         seq_rm(dest_seq_id, -1, -1);
- 
-+        // KAIMERA v3 shared KV: the peer's bytes are in cells [0, n); with the
-+        // stream now empty, start the search there so the metadata lands on them.
-+        if (kaimera_shared && cells.get_used() == 0) {
-+            head = 0;
-+        }
-+
-         llama_batch_allocr balloc(hparams.n_pos_per_embd());
- 
-         llama_ubatch ubatch = balloc.ubatch_reserve(cell_count, 1);
-@@ -2531,6 +2682,7 @@ bool llama_kv_cache::state_read_meta(llama_io_read_i & io, uint32_t strm, uint32
+@@ -2531,6 +2719,7 @@ bool llama_kv_cache::state_read_meta(llama_io_read_i & io, uint32_t strm, uint32
  }
  
  bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32_t cell_count, const slot_info & sinfo) {
@@ -1524,22 +1571,7 @@ index 0e095f8b6..dfa4883dc 100644
      auto & cells = v_cells[strm];
  
      // batch the scatter reads per contiguous run of destination indices
-@@ -2551,6 +2703,14 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
-         }
-     }
- 
-+    // KAIMERA v3 shared KV: the peer wrote cells [0, n) of the VRAM we share; the
-+    // metadata must land on those same cells or it would describe other bytes.
-+    if (kaimera_shared && cell_count > 0 && !(runs.size() == 1 && runs[0].from == 0)) {
-+        LLAMA_LOG_ERROR("%s: kaimera v3: shared-KV restore must land in cells [0, n) (got %zu run(s) from %u)\n",
-+                        __func__, runs.size(), runs.empty() ? 0u : runs[0].from);
-+        return false;
-+    }
-+
-     uint32_t v_trans;
-     uint32_t n_layer;
- 
-@@ -2599,7 +2759,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
+@@ -2599,7 +2788,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
          }
  
          for (const auto & r : runs) {
@@ -1548,7 +1580,7 @@ index 0e095f8b6..dfa4883dc 100644
          }
      }
  
-@@ -2633,7 +2793,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
+@@ -2633,7 +2822,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
              }
  
              for (const auto & r : runs) {
@@ -1557,7 +1589,7 @@ index 0e095f8b6..dfa4883dc 100644
              }
          }
      } else {
-@@ -2677,7 +2837,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
+@@ -2677,7 +2866,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
              for (uint32_t j = 0; j < n_embd_v_gqa; ++j) {
                  for (const auto & r : runs) {
                      const size_t dst_offset = ((size_t) r.from + j * cells.size()) * v_size_el;

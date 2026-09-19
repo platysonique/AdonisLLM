@@ -560,6 +560,9 @@ class LlamaCppSyclEngine(Engine):
                 body["n_probs"] = req.top_logprobs
         else:
             body["messages"] = [self._msg(m) for m in req.messages]
+        sid = getattr(self, "_force_slot", None)   # Kaimera shared KV: the slot whose cells were mirrored
+        if sid is not None:
+            body["id_slot"] = sid
             if req.logprobs:
                 # backend rejects this combination outright (server-common.cpp);
                 # say so ourselves instead of surfacing a 500 from the child.

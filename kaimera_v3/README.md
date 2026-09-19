@@ -400,3 +400,28 @@ commands in `kaimera_v2/integration/README.md` (bases `458681e1d` / `6af85ce70`)
 Operational: `systemctl --user stop adonisllm` DELETES the unit (it is transient, made by
 `run-adonisllm.sh` via systemd-run). Use `restart`; to start it fresh, run the launcher's
 systemd-run line.
+
+### 2026-09-19 (later) — TWO CONVERSATIONS IN THE ONE POOL (closes the open design item above)
+
+Both children now run `-np 2 -kvu`: two slots over ONE unified KV. It costs no KV memory —
+shared VRAM measured 12.70 GiB with one slot and 12.70 GiB with two (+~0.1 GiB private each).
+The state stream carries the sequence's cell ranges; the importer restores onto exactly
+those cells and refuses if one is taken (llama.cpp `HEAD`).
+
+**The invariant (engine, `kaimera.py`): between requests both children's cell bookkeeping is
+IDENTICAL.** SYCL is the only one that places prompt cells; every request is prefilled on
+SYCL (no direct-decode threshold under shared KV) into a slot the ENGINE picks and mirrored
+to the same slot on Vulkan. Vulkan adds cells for generated tokens that SYCL never sees, so
+after the generation the slot is mirrored AGAIN, dropping them. Found by test, not by design:
+- a client HANG-UP cancels the request task and any clean-up awaited in it → the clean-up is
+  its own shielded task with its own client, and it releases the lock itself;
+- a refused mirror means the children disagree, not necessarily about this slot → forget ALL
+  slots on both and redo the handoff once (one SYCL re-read, not a 65 tok/s Vulkan re-prefill);
+- slot choice: the slot holding this conversation (LCP ≥ half of what it holds), else empty,
+  else the one holding the FEWEST tokens — a 12-token question must not evict a 25K chat;
+- embed/rerank let the child pick its own slot/cells → forget all slots afterwards.
+
+Measured in the app @184320: main chat (8K, with tools) → side request → returns **1.6–3.1 s**
+(was 17 s re-read), through three different side requests and two mid-stream hang-ups; every
+answer and the tool call correct; every decode evaluated 1 prompt token; 0 refused mirrors.
+NOT yet run: 204K with two slots (expect ~15.6 GiB), three-plus live conversations, a soak.
