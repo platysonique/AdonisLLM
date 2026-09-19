@@ -624,6 +624,9 @@ class LlamaCppSyclEngine(Engine):
         import json as _json
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
+        # tokens the child actually had to EVALUATE for the prompt (the rest came
+        # from its cache). The Kaimera handoff reads this to see a missed handoff.
+        self.last_prompt_n = (data.get("timings") or {}).get("prompt_n")
                 "POST", f"{self._base}{self._endpoint(req)}",
                 json=self._payload(req, True),
             ) as r:
@@ -665,6 +668,8 @@ class LlamaCppSyclEngine(Engine):
                     if delta.get("content"):
                         yield StreamDelta(text=delta["content"], channel="content",
                                           logprobs=ch.get("logprobs"))
+                    if obj.get("timings"):
+                        self.last_prompt_n = (obj["timings"] or {}).get("prompt_n")
                     if delta.get("tool_calls"):
                         yield StreamDelta(tool_call=delta["tool_calls"][0], channel="tool")
                     if ch.get("finish_reason"):

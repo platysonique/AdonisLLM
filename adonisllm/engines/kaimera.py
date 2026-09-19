@@ -375,13 +375,42 @@ class KaimeraEngine(Engine):
             self._prefill_stale = True   # a plain decode is about to write cells the prefill child trusts
         return fname
 
+    # A handoff that worked leaves the decode child ONE prompt token to evaluate.
+    # A few more is template noise; past this, the two children did not agree on
+    # the prompt and the decode child quietly redid the prefill.
+    HANDOFF_MISS_TOKENS = 32
+
+    def _audit_handoff(self, fname: str | None) -> None:
+        """Did the decode child actually USE the handoff? It is the only one who
+        knows, and it says so in its own timings. Whatever the cause — a request
+        field the render missed, a client quirk, a model the server cannot step
+        back on — the engine must see it itself, not leave it to be felt as lag."""
+        n = getattr(self._decode, "last_prompt_n", None)
+        if not fname or n is None:
+            return
+        self.last_handoff_prompt_n = n
+        if n > self.HANDOFF_MISS_TOKENS:
+            self.handoff_misses = getattr(self, "handoff_misses", 0) + 1
+            self.last_decision = (
+                f"HANDOFF MISSED: the prefill child processed the prompt but the decode "
+                f"child re-evaluated {n} tokens of it — the two children disagreed on the "
+                f"prompt (miss #{self.handoff_misses})")
+            self.last_error = self.last_decision
+            import logging
+            logging.getLogger("adonisllm.kaimera").warning(self.last_decision)
+        else:
+            self.last_decision = (self.last_decision or "handoff engaged") + f" — decode evaluated {n} prompt token(s)"
+
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
         if self._shared_kv:
             async with httpx.AsyncClient(timeout=None) as client:
                 async with self._decode_lock:
-                    await self._shared_prepare(req, client)
-                    return await self._decode.generate(req)
+                    fname = await self._shared_prepare(req, client)
+                    self._decode.last_prompt_n = None
+                    res = await self._decode.generate(req)
+                    self._audit_handoff(fname)
+                    return res
         async with httpx.AsyncClient(timeout=None) as client:
             async with self._prefill_lock:
                 fname = await self._prepare(req, client)
@@ -398,9 +427,11 @@ class KaimeraEngine(Engine):
             async with httpx.AsyncClient(timeout=None) as client:
                 await self._decode_lock.acquire()
                 try:
-                    await self._shared_prepare(req, client)
+                    fname = await self._shared_prepare(req, client)
+                    self._decode.last_prompt_n = None
                     async for d in self._decode.stream(req):
                         yield d
+                    self._audit_handoff(fname)
                 finally:
                     self._decode_lock.release()
             return
