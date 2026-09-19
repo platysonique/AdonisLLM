@@ -329,3 +329,50 @@ single-engine SYCL is the correct driver there (one KV fits 262k; 1556 t/s prefi
 cache-reuse via slot_prompt_similarity). Remaining kaimera work to serve OmniClaw fast would
 be: make the multimodal prefill child's KV reusable by a text decode child (deep, model-
 specific) AND fit two KV caches at high ctx (needs KV quant/partial-offload tuning).
+
+---
+
+## 2026-09-18/19 — SHARED KV: both walls above, addressed (llama.cpp `728ac173b`, engine `f0c1fdb`)
+
+**The VRAM wall is gone.** The "two KV caches exceed 16GB" finding above was the whole
+problem, and the fix is the one v3 already used for the weights: the SYCL child exports its
+KV buffers as dma-bufs (`KAIMERA_KV_EXPORT`, socket `run/kaimera_kvshare.sock`), the Vulkan
+child imports them AS its KV storage (`KAIMERA_KV_IMPORT`). One weight copy + ONE KV cache.
+- The KV-cache constructor brackets its allocation (`ggml_backend_vk_kaimera_kv_phase`) so no
+  other allocation can be taken for a KV buffer. No own-copy fallback: a half-shared cache
+  refuses to load, loudly.
+- KV tensors are bound by name. **The per-stream VIEW tensors carry their base tensor's
+  name** — they are skipped in the manifest and re-derived after placement.
+- Sequence save/restore moves metadata only; cells `[0, n)` enforced on both sides; the save
+  drains the device queue first (nothing else waits for the prefill any more).
+- Engine: one lock per request (both children write one KV → no v1 pipelining); a child's
+  slot is erased before reuse whenever the OTHER child wrote outside a handoff.
+
+**The "decode still re-prefills" wall was NOT multimodal — it is hybrid/recurrent.**
+llama-server must re-evaluate the LAST prompt token; a recurrent state cannot step back one
+token, so with the whole prompt handed over it discards the restored cache (`do_reset`,
+server-context.cpp). Fix: the prefill child processes the prompt MINUS its last token, so the
+decode child has exactly one new token. Measured on Ternary-Bonsai-27B (qwen35, hybrid):
+Vulkan prompt-eval went 5852 tokens → **1 token**. OmniClaw is also Qwen3.5 — this is very
+likely its wall too. **NOT yet re-tested on OmniClaw / with an image.**
+
+**Private compute, not context, was the last obstacle to 204K.** Shared-KV micro-batches:
+prefill 512, decode 128 (`SHARED_KV_*_UBATCH` in `engines/kaimera.py`; a caller's ubatch wins).
+
+Measured IN THE APP, Ternary-Bonsai-27B Q2_0-g64, q8_0 KV (drm fdinfo):
+
+| ctx | shared | SYCL private | Vulkan private | on the card |
+|---|---|---|---|---|
+| 131072 (ub 1024/1024) | 10.97 | 2.28 | 1.71 | 14.96 GiB |
+| 163840 (ub 1024/1024) | 12.03 | 2.46 | 1.77 | edge — 0.75 GiB spilled |
+| **208896 (ub 512/128)** | **13.50** | **1.44** | **0.42** | **15.36 GiB, all resident** |
+
+KV = 33.9 KiB/token. Needle retrieval correct on: long handoff (13.4 s, was 92.6 s),
+continued conversation (32 new tokens prefilled, 2.4 s), short unrelated, 483-token direct
+decode, and a 60,627-token prompt (SYCL 391 tok/s → Vulkan 1 token, decode 9.9 tok/s).
+SYCL prefill 475 tok/s at ub 512 (593 at ub 1024). Zero errors in either child log.
+
+**Gates NOT yet run on the shared-KV build:** streaming responses, tool calls through a real
+client (Kilo/Cline), embed/rerank under the shared lock, multimodal, the v2 byte-identity
+gate, and a long soak. Regenerate the deltas in this directory with the two `git diff`
+commands in `kaimera_v2/integration/README.md` (bases `458681e1d` / `6af85ce70`).
