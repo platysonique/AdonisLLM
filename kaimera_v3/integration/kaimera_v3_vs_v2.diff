@@ -671,6 +671,57 @@ index cb87fe770..bfed53af8 100644
 +    return fds.size() == n;
 +}
 +// ===== end KAIMERA v3 weights receive =====
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn.comp b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn.comp
+index 0c1b6d067..d45825a10 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn.comp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn.comp
+@@ -512,9 +512,27 @@ void main() {
+             }
+ 
+             FLOAT_TYPE Pf[rows_per_thread];
++            bool any_live = false;   // any row of this thread that attends to column c
++            bool any_mask = false;   // any row masked out at column c (P == +0.0)
+             [[unroll]] for (uint32_t r = 0; r < rows_per_thread; ++r) {
+                 Pf[r] = FLOAT_TYPE(exp(float(Sf[r][c]) - Mf[r]));
+                 Lf[r] += Pf[r];
++                if (Pf[r] != FLOAT_TYPE(0.0)) {
++                    any_live = true;
++                } else {
++                    any_mask = true;
++                }
++            }
++
++            // Masked cells (P == +0.0) must not read V at all. A masked cell can hold
++            // anything — a freed cell's old values, or (KAIMERA shared KV) another
++            // request's keys/values written by the peer backend — and 0 x V is only
++            // exactly 0 when V is finite and the product is accumulated exactly. A
++            // fully masked column contributes exactly +0.0, so skip it outright;
++            // partially masked columns skip the masked rows below.
++            // Ported from stew675/llama-cpp-rdna-boosts block 00 (MIT), scalar path.
++            if (!any_live) {
++                continue;
+             }
+ 
+             [[unroll]] for (uint32_t d = 0; d < HSV_per_thread / 4; ++d) {
+@@ -529,8 +547,16 @@ void main() {
+                 } else {
+                     Vf = FLOAT_TYPEV4(data_vv4[v_offset / 4 + (j * Bc + c * cols_per_iter + col_tid) * v_stride / 4 + d * D_split + d_tid]);
+                 }
+-                [[unroll]] for (uint32_t r = 0; r < rows_per_thread; ++r) {
+-                    Of[r][d] += FLOAT_TYPEV4(Pf[r] * Vf);
++                if (any_mask) {
++                    [[unroll]] for (uint32_t r = 0; r < rows_per_thread; ++r) {
++                        if (Pf[r] != FLOAT_TYPE(0.0)) {
++                            Of[r][d] += FLOAT_TYPEV4(Pf[r] * Vf);
++                        }
++                    }
++                } else {
++                    [[unroll]] for (uint32_t r = 0; r < rows_per_thread; ++r) {
++                        Of[r][d] += FLOAT_TYPEV4(Pf[r] * Vf);
++                    }
+                 }
+             }
+         }
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
 index 53a9cc650..af8ea2fcb 100644
 --- a/src/llama-context.cpp

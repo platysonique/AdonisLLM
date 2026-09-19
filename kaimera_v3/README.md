@@ -376,3 +376,27 @@ SYCL prefill 475 tok/s at ub 512 (593 at ub 1024). Zero errors in either child l
 client (Kilo/Cline), embed/rerank under the shared lock, multimodal, the v2 byte-identity
 gate, and a long soak. Regenerate the deltas in this directory with the two `git diff`
 commands in `kaimera_v2/integration/README.md` (bases `458681e1d` / `6af85ce70`).
+
+### 2026-09-19 — three things real traffic found (engine `03797da`, `8581e5c`, this commit)
+
+1. **The handoff rendered its prompt from the messages alone.** A real client sends tool
+   schemas with every request; the template writes them into the prompt. SYCL prefilled 5,874
+   tokens of a 24,400-token prompt and Vulkan redid nearly all of it. Now rendered from the
+   decode child's own payload. The engine also AUDITS every handoff from the decode child's
+   `timings.prompt_n` (`HANDOFF MISSED` past 32 tokens) — a miss is no longer only felt as lag.
+2. **Shared KV + the server's host-RAM prompt cache = silent stale KV.** A state save under
+   shared KV carries metadata only. The prefill child's prompt cache parked the 25K
+   conversation when a 786-token side request took the slot, then "restored" it — bookkeeping
+   for cells the side request had overwritten. The answer still read fine. `--cache-ram 0` on
+   the prefill child under shared KV (the decode child already had it). Verified: conversation
+   → other request → conversation returns now re-prefills all 7,844 tokens, answers correct.
+   **Cost, and the open design item:** with one slot per child, a client's small side requests
+   (chat titles) evict the main conversation (~2 ms/token to re-read). The real fix is two
+   sequences in the shared KV with the handoff carrying the cell layout (`sinfo_in` in
+   `state_read_meta` already mirrors a slot layout) — NOT bringing the cache back.
+3. **Vulkan FA read V from masked cells** — ported the scalar half of rdna-boosts block 00
+   (llama.cpp `HEAD`); FLASH_ATTN_EXT 5156/5156 on the Arc.
+
+Operational: `systemctl --user stop adonisllm` DELETES the unit (it is transient, made by
+`run-adonisllm.sh` via systemd-run). Use `restart`; to start it fresh, run the launcher's
+systemd-run line.

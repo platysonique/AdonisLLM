@@ -76,7 +76,19 @@ class _PrefillChild(LlamaCppSyclEngine):
         flags = super()._launch_flags(model_path, **opts)
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
-        return flags + ["--slot-save-path", str(slot_dir)]
+        flags = flags + ["--slot-save-path", str(slot_dir)]
+        if getattr(self, "_kaimera_kv_role", None) and "--cache-ram" not in flags:
+            # SHARED KV: the server's host-RAM prompt cache must be OFF here too.
+            # It parks an idle conversation and restores it when that conversation
+            # returns — but a shared-KV state save carries metadata only, so the
+            # restore brings back bookkeeping for cells another request has since
+            # overwritten. Seen live 09-19: a 786-token side request took the slot,
+            # then the 25K conversation came back having "needed" only 414 tokens,
+            # its first ~800 cells holding the side request's keys/values. Silent:
+            # the answer still read fine. With the cache off the conversation is
+            # re-prefilled honestly instead.
+            flags += ["--cache-ram", "0"]
+        return flags
 
 
 class _DecodeChild(LlamaCppVulkanEngine):
