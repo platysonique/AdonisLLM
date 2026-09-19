@@ -250,8 +250,16 @@ class KaimeraEngine(Engine):
         if req.prompt is not None:
             prompt = req.prompt
         else:
+            # Render from the SAME body the decode child is about to receive —
+            # not the messages alone. A real client (Kilo/Cline) sends its tool
+            # schemas with every request and the template writes them into the
+            # prompt: rendered without them, SYCL prefilled 5,874 tokens of a
+            # 24,400-token prompt, the two diverged near the top, and Vulkan
+            # re-processed nearly all of it (measured live 09-19). /apply-template
+            # runs the same parser as /v1/chat/completions, so tools, tool_choice,
+            # response_format and template kwargs all land identically.
             r = await client.post(f"{dec}/apply-template",
-                                  json={"messages": [self._decode._msg(m) for m in req.messages]})
+                                  json=self._decode._payload(req, stream=False))
             r.raise_for_status()
             prompt = r.json()["prompt"]
         # add_special mirrors how /completion tokenizes a string prompt, so the
