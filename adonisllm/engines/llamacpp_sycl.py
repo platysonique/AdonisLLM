@@ -233,6 +233,9 @@ class LlamaCppSyclEngine(Engine):
             # belt to the code gate: never reorder weights in place that another
             # backend will read (GGML_SYCL_ENABLE_OPT=0 disables the optimisation)
             env["GGML_SYCL_ENABLE_OPT"] = "0"
+        kv_role = getattr(self, "_kaimera_kv_role", None)    # v3 shared KV
+        if kv_role and kv_role[0] == "export":
+            env["KAIMERA_KV_EXPORT"] = kv_role[1]
         return env
 
     def _launch_flags(self, model_path: str, **opts) -> list[str]:

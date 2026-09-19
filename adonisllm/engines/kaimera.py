@@ -17,8 +17,16 @@ children hold ONE weight copy. The SYCL child uploads the weights into
 dma-buf-exportable VRAM and publishes them when the last one lands; the
 Vulkan child imports those buffers as its own weight storage (same layout
 rules, so ggml places every tensor at the same offset) and skips the file
-read/upload entirely. Kaimera then costs one weight copy + two KV caches, so
-it fits at the model's full context on a 16GB card. Off until its gates pass.
+read/upload entirely.
+
+v3 also shares the KV CACHE (2026-09-18). "One weight copy + two KV caches" did
+NOT fit: at long context the KV is the big allocation (measured: a 7 GiB 1-bit
+27B at 204K holds 15.4 GiB on one engine, 8.3 GiB of it KV+compute), so two
+private KV caches ran the 16 GB card out and the SYCL child died on its first
+op (UR_RESULT_ERROR_OUT_OF_HOST_MEMORY). Now the SYCL child exports its KV
+buffers the same way and the Vulkan child imports them AS its KV storage: one
+weight copy + ONE KV cache + two compute buffers. The slot handoff carries
+metadata only. Cost: the children can no longer overlap (no v1 pipelining).
 """
 from __future__ import annotations
 
@@ -42,6 +50,16 @@ from .llamacpp_sycl import LlamaCppSyclEngine
 from .llamacpp_vulkan import LlamaCppVulkanEngine
 
 
+# v3 shared KV: with ONE weight copy and ONE KV cache, what is left private to
+# each child is mostly its compute reservation, which scales with the micro-batch.
+# The single-engine default (1024) reserves ~1.8 GiB on the decode child for
+# batches it never runs — after a handoff it evaluates exactly one token — and
+# that private memory is what kept the full 204K context off a 16 GB card.
+# Values measured in the app 2026-09-18; a caller-supplied ubatch still wins.
+SHARED_KV_PREFILL_UBATCH = 512
+SHARED_KV_DECODE_UBATCH = 128
+
+
 class _PrefillChild(LlamaCppSyclEngine):
     name = "kaimera_prefill_sycl"
     child_port = 11512
@@ -53,6 +71,8 @@ class _PrefillChild(LlamaCppSyclEngine):
         # default this is a full 2nd copy (unchanged); lower it to fit big models.
         opts = {**opts, "gpu_layers": (999 if getattr(self, "_kaimera_full_offload", False)
                                         else s.kaimera_prefill_gpu_layers)}
+        if getattr(self, "_kaimera_kv_role", None) and "ubatch" not in opts:
+            opts["ubatch"] = SHARED_KV_PREFILL_UBATCH
         flags = super()._launch_flags(model_path, **opts)
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
@@ -64,6 +84,8 @@ class _DecodeChild(LlamaCppVulkanEngine):
     child_port = 11513
 
     def _launch_flags(self, model_path: str, **opts):
+        if getattr(self, "_kaimera_kv_role", None) and "ubatch" not in opts:
+            opts = {**opts, "ubatch": SHARED_KV_DECODE_UBATCH}
         flags = super()._launch_flags(model_path, **opts)
         # The decode child only GENERATES from the KV it is handed; the vision
         # tower (mmproj) is used during PREFILL (image encoding), which runs on
@@ -114,6 +136,15 @@ class KaimeraEngine(Engine):
         self._prefill_lock = asyncio.Lock()
         self._decode_lock = asyncio.Lock()
         self._seq = 0                           # unique handoff filenames
+        # v3 SHARED KV: both children read and write ONE KV cache. Two rules follow.
+        # (1) No pipelining — a prefill for request N+1 would write the cells
+        #     request N is decoding from, so a request holds the decode lock end
+        #     to end. (2) Each child's slot bookkeeping describes bytes the OTHER
+        #     child can overwrite; whenever that happens outside a handoff the
+        #     stale side is erased before it is used again.
+        self._shared_kv = False
+        self._prefill_stale = False             # decode child wrote outside a handoff
+        self._decode_stale = False              # prefill child wrote without a restore following
 
     def capabilities(self) -> EngineCapabilities:
         # Decode side serves the request; its capabilities are Kaimera's.
@@ -169,11 +200,24 @@ class KaimeraEngine(Engine):
             self._decode.default_bin  = ROOT / "vendor/llama.cpp/build-v3-vulkan/bin/llama-server"
             self._prefill._kaimera_weight_role = ("export", wsock)
             self._decode._kaimera_weight_role = ("import", wsock)
+            # ...and ONE KV cache. At long context the KV, not the weights, is the
+            # big allocation (measured 09-18: a 7 GiB 1-bit model at 204K holds
+            # 15.4 GiB — 8.3 GiB of it KV+compute). Two private KV caches is what
+            # ran the card out of memory; the decode child imports the prefill
+            # child's KV buffers as its own, exactly like the weights.
+            kvsock = str(s.run_dir / "kaimera_kvshare.sock")
+            self._prefill._kaimera_kv_role = ("export", kvsock)
+            self._decode._kaimera_kv_role = ("import", kvsock)
+            self._shared_kv = True
+            self._prefill_stale = self._decode_stale = False
             self._prefill._kaimera_full_offload = True   # a shared layer must live in VRAM
             opts = {**opts, "gpu_layers": 999}
         else:
             self._prefill._kaimera_weight_role = None
             self._decode._kaimera_weight_role = None
+            self._prefill._kaimera_kv_role = None
+            self._decode._kaimera_kv_role = None
+            self._shared_kv = False
             self._prefill._kaimera_full_offload = False
         # Order matters for v3: the exporter must be fully resident and serving
         # before the importer starts (awaited here), so the handshake never waits.
@@ -210,9 +254,12 @@ class KaimeraEngine(Engine):
                                   json={"messages": [self._decode._msg(m) for m in req.messages]})
             r.raise_for_status()
             prompt = r.json()["prompt"]
-        r = await client.post(f"{dec}/tokenize", json={"content": prompt})
+        # add_special mirrors how /completion tokenizes a string prompt, so the
+        # ids prefilled on SYCL are the ids the decode child will be asked for.
+        r = await client.post(f"{dec}/tokenize", json={"content": prompt, "add_special": True})
         r.raise_for_status()
-        return prompt, len(r.json().get("tokens", []))
+        self._last_tokens = list(r.json().get("tokens", []))
+        return prompt, len(self._last_tokens)
 
     async def _prepare(self, req: GenerationRequest,
                        client: httpx.AsyncClient) -> str | None:
@@ -236,9 +283,17 @@ class KaimeraEngine(Engine):
         self._seq += 1
         fname = f"kaimera_h{self._seq}.bin"
         try:
-            # 1) prefill only (n_predict=0) into slot 0 on SYCL
+            # 1) prefill only (n_predict=0) into slot 0 on SYCL — everything BUT
+            # the last prompt token. The decode child must evaluate at least one
+            # token to get logits; handed the whole prompt it has to step back
+            # one, and a recurrent/hybrid state cannot step back, so llama-server
+            # discards the restored cache and re-prefills all of it (measured
+            # 09-18 on Bonsai: 5852 tokens redone on Vulkan). Leaving it exactly
+            # one new token keeps the handoff.
+            toks = getattr(self, "_last_tokens", None)
+            body_prompt = toks[:-1] if toks and len(toks) > 1 else prompt
             r = await client.post(f"{pre}/completion", json={
-                "prompt": prompt, "n_predict": 0, "cache_prompt": True,
+                "prompt": body_prompt, "n_predict": 0, "cache_prompt": True,
                 "id_slot": 0,
             })
             r.raise_for_status()
@@ -258,13 +313,15 @@ class KaimeraEngine(Engine):
             "KV → Vulkan decode")
         return fname
 
-    async def _restore(self, fname: str, client: httpx.AsyncClient) -> None:
-        """Decode half of the handoff (call under _decode_lock)."""
+    async def _restore(self, fname: str, client: httpx.AsyncClient) -> bool:
+        """Decode half of the handoff (call under _decode_lock). True = restored."""
         dec = f"http://127.0.0.1:{self._decode.child_port}"
+        ok = False
         try:
             r = await client.post(f"{dec}/slots/0?action=restore",
                                   json={"filename": fname})
             r.raise_for_status()
+            ok = True
         except (httpx.HTTPError, KeyError) as e:
             self.last_error = (f"restore failed ({type(e).__name__}: {e}); "
                                "decode child re-prefills")
@@ -276,9 +333,47 @@ class KaimeraEngine(Engine):
                 os.unlink(get_settings().run_dir / "kaimera_slots" / fname)
             except OSError:
                 pass
+        return ok
+
+    async def _erase_slot(self, child, client: httpx.AsyncClient) -> None:
+        """Forget a child's slot-0 bookkeeping (metadata only; no bytes move)."""
+        try:
+            r = await client.post(f"http://127.0.0.1:{child.child_port}/slots/0?action=erase")
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            # A child that still believes in overwritten cells would answer from
+            # garbage. Do not continue quietly.
+            raise EngineError(f"kaimera shared KV: could not erase stale slot on {child.name}: {e}") from e
+
+    async def _shared_prepare(self, req: GenerationRequest,
+                              client: httpx.AsyncClient) -> str | None:
+        """Shared-KV request prologue (caller holds the decode lock)."""
+        async with self._prefill_lock:
+            if self._prefill_stale:
+                await self._erase_slot(self._prefill, client)
+                self._prefill_stale = False
+            fname = await self._prepare(req, client)
+        restored = False
+        if fname:
+            restored = await self._restore(fname, client)
+        elif self.last_error and "handoff failed" in (self.last_decision or ""):
+            self._decode_stale = True    # the prefill child may have written before failing
+        if fname and not restored:
+            self._decode_stale = True    # prefill wrote the cells; decode's bookkeeping never caught up
+        if not restored:
+            if self._decode_stale:
+                await self._erase_slot(self._decode, client)
+                self._decode_stale = False
+            self._prefill_stale = True   # a plain decode is about to write cells the prefill child trusts
+        return fname
 
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
+        if self._shared_kv:
+            async with httpx.AsyncClient(timeout=None) as client:
+                async with self._decode_lock:
+                    await self._shared_prepare(req, client)
+                    return await self._decode.generate(req)
         async with httpx.AsyncClient(timeout=None) as client:
             async with self._prefill_lock:
                 fname = await self._prepare(req, client)
@@ -291,6 +386,16 @@ class KaimeraEngine(Engine):
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
         self.ensure_supports(req)
+        if self._shared_kv:
+            async with httpx.AsyncClient(timeout=None) as client:
+                await self._decode_lock.acquire()
+                try:
+                    await self._shared_prepare(req, client)
+                    async for d in self._decode.stream(req):
+                        yield d
+                finally:
+                    self._decode_lock.release()
+            return
         async with httpx.AsyncClient(timeout=None) as client:
             async with self._prefill_lock:
                 fname = await self._prepare(req, client)
@@ -306,6 +411,11 @@ class KaimeraEngine(Engine):
     async def rerank(self, query: str, documents: list[str],
                      top_n: int | None = None) -> list[dict]:
         # Batch-class encoder work → the SYCL child (measured batch lane).
+        if self._shared_kv:
+            async with self._decode_lock:        # it writes the one shared KV
+                self._decode_stale = True
+                self._prefill_stale = True       # and its own slot no longer holds the last prompt
+                return await self._prefill.rerank(query, documents, top_n)
         return await self._prefill.rerank(query, documents, top_n)
 
     async def tokenize(self, text: str) -> list[int]:
@@ -323,4 +433,9 @@ class KaimeraEngine(Engine):
         # Vulkan child (best single-shot). Crossover between 1 and 32 is
         # unmeasured; >1 is the working threshold.
         child = self._prefill if len(texts) > 1 else self._decode
+        if self._shared_kv:
+            async with self._decode_lock:        # either child writes the one shared KV
+                self._decode_stale = True
+                self._prefill_stale = True
+                return await child.embed(texts, model_ref)
         return await child.embed(texts, model_ref)

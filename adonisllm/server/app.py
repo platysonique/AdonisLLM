@@ -193,8 +193,8 @@ def _engine_vram_need(size_bytes: int, n_layers: int, engine: str,
     if engine == "kaimera":
         decode = _gpu_weight_bytes(size_bytes, main_ngl, n_layers)
         if get_settings().kaimera_shared_weights:
-            # v3: ONE shared weight copy serves both children; each child still
-            # carries its own ctx/kv/activation overhead.
+            # v3: ONE shared weight copy AND one shared KV cache serve both
+            # children; each child still carries its own compute buffers/runtime.
             return decode + 2 * overhead
         prefill = _gpu_weight_bytes(size_bytes, prefill_ngl, n_layers)
         copies = (1 if decode else 0) + (1 if prefill else 0)

@@ -58,4 +58,7 @@ class LlamaCppVulkanEngine(LlamaCppSyclEngine):
         role = getattr(self, "_kaimera_weight_role", None)   # v3 shared weights
         if role and role[0] == "import":
             env["KAIMERA_WEIGHT_IMPORT"] = role[1]
+        kv_role = getattr(self, "_kaimera_kv_role", None)    # v3 shared KV
+        if kv_role and kv_role[0] == "import":
+            env["KAIMERA_KV_IMPORT"] = kv_role[1]
         return env
