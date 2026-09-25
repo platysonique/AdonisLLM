@@ -35,15 +35,17 @@ from ..models import vram_profile
 from . import logbuf
 from ..brain import prompt_tools
 from ..brain import stores as memory_stores
-from ..models import aliases, downloader, last_load, registry
+from ..brain import context_policy
+from ..models import aliases, downloader, last_load, prefs, registry
+from ..brain import params_meta
 from ..models.hardware import detect as detect_hw
-from .schemas import MemoryAdd, StoreBindingSet, StoreCreate, StoreSettingsPatch
+from .schemas import MemoryAdd, StoreCreate, StoreSettingsPatch
 from .schemas import (
     CompletionRequest,
     DetokenizeRequest,
     ExpandPreview,
-    BindingSet,
     ProjectCreate,
+    RefMove,
     RefSave,
     SystemSave,
     RerankRequest,
@@ -83,6 +85,17 @@ class LoadRequest(BaseModel):
     chat_template_file: str | None = None # custom Jinja template path
     chat_template_kwargs: str | None = None
     force: bool = False             # override the VRAM budget guard
+    # PER-MODEL PREFERENCES (operator law 2026-09-19: no bindings). Set before
+    # the model starts; `remember` says which of them survive to the next load.
+    model_id_as: str | None = None   # the name apps ask for; blank = the file id
+    prosys: str | None = None        # prompt system, "none"/"" = none
+    memory: str | None = None        # memory store,  "none"/"" = none
+    # MANAGED CONTEXT (operator spec 2026-09-22). The model keeps itself inside
+    # its own window: the head is pinned, the rest rolls, and a growing thread
+    # is condensed rather than refused.
+    manage_context: bool = False
+    reserve_tokens: int | str | None = None   # None/"auto" = measure the head
+    remember: dict[str, bool] = {}   # {"model_id_as": true, "prosys": true, ...}
 
 
 class UnloadRequest(BaseModel):
@@ -91,6 +104,10 @@ class UnloadRequest(BaseModel):
 
 class SettingsUpdate(BaseModel):
     hf_token: str | None = None
+    # Which loaded model writes the condensed note for managed models. A serving
+    # id, or "" for "the model condenses itself". A setting with no way to set it
+    # is a setting that does not exist.
+    condense_with: str | None = None
 
 
 class FilesRequest(BaseModel):
@@ -108,6 +125,8 @@ class AliasPatch(BaseModel):
     hot_swap: bool = False          # if repointing and the old target is loaded,
                                     # load the new target on that same engine
 
+
+log = logging.getLogger("adonisllm")   # the module logger unload_model already assumed
 
 _ALERTS: list[dict] = []          # newest last; small on purpose
 _ALERTS_MAX = 20
@@ -155,6 +174,23 @@ def _persist_env(key: str, value: str) -> None:
                  if not l.startswith(f"{key}=")]
     lines.append(f"{key}={value}")
     env_path.write_text("\n".join(lines) + "\n")
+
+
+def _serving_map() -> dict[str, str]:
+    """engine name -> the Model ID it is answering to, for loaded engines.
+
+    The id is the engine's `serving_id` when the operator set one, else the
+    model's own file id. This is the ONLY place ids are resolved now -- there is
+    no binding table (operator law 2026-09-19).
+    """
+    out = {}
+    for e in available_engines():
+        if not e["loaded_model"]:
+            continue
+        eng = get_engine(e["name"])
+        out[e["name"]] = (getattr(eng, "serving_id", "") or
+                          Path(e["loaded_model"]).stem)
+    return out
 
 
 def _loaded_map() -> dict[str, str]:
@@ -378,8 +414,12 @@ def create_app() -> FastAPI:
         if body.hf_token is not None:
             _persist_env("ADONIS_HF_TOKEN", body.hf_token.strip())
             reload_settings()
+        if body.condense_with is not None:
+            _persist_env("ADONIS_CONDENSE_WITH", body.condense_with.strip())
+            reload_settings()
         st = get_settings()
-        return {"hf_token_set": bool(st.hf_token)}
+        return {"hf_token_set": bool(st.hf_token),
+                "condense_with": st.condense_with}
 
     # --- OpenAI: models -------------------------------------------------
     @app.get("/v1/models")
@@ -571,6 +611,50 @@ def create_app() -> FastAPI:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"[:200],
                     "seconds": round(time.monotonic() - t0, 2)}
 
+    def _pref(explicit: str | None, on_engine: str | None) -> str | None:
+        """Explicit request value > what the model was started with > none.
+
+        The none law survives the death of bindings: "none" or "" on the request
+        force-disables even a preference the model was started with.
+        """
+        if explicit is not None:
+            e = str(explicit).strip()
+            return None if e.lower() in ("", "none") else e
+        return on_engine or None
+
+    def _none(v) -> str:
+        """"" and the literal "none" both mean none -- the operator's none law."""
+        v = (v or "").strip()
+        return "" if v.lower() in ("", "none") else v
+
+    def _apply_prefs(engine, body, model_id: str) -> None:
+        """Stamp the live engine with this model's preferences, then persist the
+        ones whose "Remember for next load" box was ticked."""
+        engine.serving_id = (body.model_id_as or "").strip() or None
+        engine.prosys = _none(body.prosys) or None
+        engine.memory_store = _none(body.memory) or None
+        engine.manage_context = bool(body.manage_context)
+        # A NEW LOAD IS A NEW HEAD. Engine objects outlive the models they hold,
+        # so a reserve measured for the last model would otherwise be reported
+        # against this one -- a number that looks measured and is not.
+        engine.reserve_resolved = 0
+        engine.reserve_note = None
+        engine._head_fp = None
+        engine.reserve_wanted = (body.reserve_tokens
+                                 if body.reserve_tokens not in (None, "") else
+                                 context_policy.AUTO)
+        try:
+            prefs.remember(model_id,
+                           {"model_id_as": (body.model_id_as or "").strip(),
+                            "prosys": _none(body.prosys),
+                            "memory": _none(body.memory),
+                            "manage_context": ("1" if body.manage_context else ""),
+                            "reserve_tokens": ("" if body.reserve_tokens in (None, "")
+                                               else str(body.reserve_tokens))},
+                           body.remember or {})
+        except OSError as exc:          # never fail a load over a preference file
+            log.warning("could not save preferences for %s: %s", model_id, exc)
+
     @app.post("/admin/models/load")
     async def load_model(body: LoadRequest):
         if body.engine not in _ENGINE_CHOICES:
@@ -599,6 +683,29 @@ def create_app() -> FastAPI:
         # left unset -- an explicit value in the body always wins.
         # by nickname first, then by the model it resolved to -- the UI loads
         # by real id, which used to lose the settings entirely.
+        # The model's own saved preferences fill what the request left unset.
+        # No binding table is consulted: a model carries its own settings.
+        _saved = prefs.get(m.id)
+        for _k in ("model_id_as", "prosys", "memory"):
+            if getattr(body, _k, None) in (None, "") and _saved.get(_k):
+                setattr(body, _k, _saved[_k])
+
+        # MODEL ID UNIQUENESS -- among LOADED models only, and blank is always
+        # allowed because blank means "use the file id".
+        _want = (body.model_id_as or "").strip()
+        # A RELOAD is not a clash. Exclude the engine we are about to replace:
+        # the one pinned in the request, and any engine already holding THIS
+        # model. Without this, reloading a model to change its context was
+        # refused by its own id.
+        _mine = {n for n, p in _loaded_map().items() if p == m.path}
+        if body.engine != "auto":
+            _mine.add(body.engine)
+        _serving = {n: sid for n, sid in _serving_map().items() if n not in _mine}
+        _clash = prefs.id_clash(_want, _serving)
+        if _clash:
+            raise HTTPException(status_code=409, detail=prefs.CLASH_MESSAGE,
+                                headers={"X-Adonis-Id-Held-By": _clash})
+
         _nick = aliases.resolve_opts(body.model_id) or aliases.opts_for_model(m.id)
         for _k, _v in _nick.items():
             if getattr(body, _k, None) is None:
@@ -681,6 +788,22 @@ def create_app() -> FastAPI:
             opts["reranker"] = True
         elif m.is_embedder:
             opts["embedder"] = True
+        # MANAGED CONTEXT must be known at LAUNCH: --context-shift is a startup
+        # flag, not a per-request one, so the preference has to ride in opts
+        # here rather than wait for _apply_prefs (which runs after load).
+        if body.manage_context:
+            opts["manage_context"] = True
+            # The ctx/2 rule, enforced where the operator can act on it. An
+            # explicit reserve is knowable now; "auto" is only known once a real
+            # head arrives, so it is checked again per request below.
+            try:
+                _rv = int(body.reserve_tokens)
+            except (TypeError, ValueError):
+                _rv = 0
+            _bad = context_policy.refuse_reserve(
+                _rv, int(body.ctx or get_settings().default_ctx))
+            if _rv and _bad:
+                raise HTTPException(status_code=400, detail=_bad)
 
         if body.engine != "auto":
             # Pinned engine: no fallback — the honest error is the answer.
@@ -693,6 +816,7 @@ def create_app() -> FastAPI:
             except EngineError as e:
                 raise HTTPException(status_code=503,
                                     detail=f"{engine.name}: {e}") from e
+            _apply_prefs(engine, body, m.id)
             _wu = await _warmup(engine, m.id)
             _record_vram(engine, m.id, body.ctx, body.cache_type_k)
             last_load.remember(m.id, engine.name, {**opts, "ctx": (
@@ -718,6 +842,7 @@ def create_app() -> FastAPI:
                 continue
             try:
                 await engine.load(m.path, **opts)
+                _apply_prefs(engine, body, m.id)
                 _wu2 = await _warmup(engine, m.id)
                 _record_vram(engine, m.id, body.ctx, body.cache_type_k)
                 last_load.remember(m.id, engine.name, {**opts, "ctx": (
@@ -733,6 +858,114 @@ def create_app() -> FastAPI:
             status_code=503,
             detail="no engine could load the model — " + ("; ".join(errors) or
                    "no engines available"))
+
+    @app.get("/admin/context/folds")
+    async def list_folds(name: str | None = None):
+        """What each managed model has folded away, and what the notes SAY.
+
+        The notes are the only record of the turns they replaced -- they are the
+        model's memory of its own conversation. Without this they existed only
+        in process memory, so when a run answered "I don't have that
+        conversation history" there was no way to tell whether the fact had been
+        lost by the fold or merely not recognised by the model. A memory nobody
+        can read is not a memory anyone can debug.
+        """
+        out = {}
+        for eng_name, fold in _FOLD.items():
+            if name and eng_name != name:
+                continue
+            out[eng_name] = {
+                "notes": list(fold.notes),
+                "covers_messages_1_to": fold.upto,
+                "covered_tokens": fold.covered_tokens,
+                "signature": fold.sig[:16],
+            }
+        return {"folds": out}
+
+    @app.post("/admin/engines/{name}/clear_context")
+    async def clear_context(name: str):
+        """Start the conversation over WITHOUT reloading the model.
+
+        Operator spec 2026-09-19. The weights stay mapped; only the accumulated
+        KV goes. Instant, and nothing restarts.
+        """
+        try:
+            eng = get_engine(name)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {name!r}") from None
+        try:
+            return await eng.clear_context()
+        except AttributeError:
+            raise HTTPException(status_code=400, detail=(
+                f"{name} cannot clear its context without a reload")) from None
+        except EngineError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+
+    @app.get("/admin/bench/prompt")
+    async def bench_prompt():
+        """The standard bench: an input big enough to time, an output worth
+        grading. See brain/bench.py for why both halves matter."""
+        from ..brain import bench as _b
+        return {"system": _b.SYSTEM, "prompt": _b.PROMPT,
+                "chars": len(_b.PROMPT), "tokens_estimate": len(_b.PROMPT) // 4,
+                "answer": _b._ANSWER}
+
+    @app.post("/admin/bench/grade")
+    async def bench_grade(body: dict = Body(...)):
+        """Score one answer. Speed alone is a vanity number."""
+        from ..brain import bench as _b
+        g = _b.grade(str((body or {}).get("answer") or ""))
+        return {"summary": _b.summary(g), **g.__dict__}
+
+    @app.get("/admin/loadavg")
+    async def loadavg():
+        """How busy this box is. One run on a loaded machine tells you nothing,
+        so the speed test says so before you trust a number."""
+        try:
+            one, five, fifteen = os.getloadavg()
+        except OSError:
+            return {"load1": None}
+        return {"load1": round(one, 2), "load5": round(five, 2),
+                "load15": round(fifteen, 2), "cpus": os.cpu_count()}
+
+    @app.get("/admin/models/prefs")
+    async def model_prefs_all():
+        """What each model has asked to be remembered. Replaces every binding
+        table: the console reads this to fill the Start dialog."""
+        return {"prefs": prefs.all_prefs()}
+
+    @app.get("/admin/params/meta")
+    async def params_catalogue(model_id: str | None = None):
+        """Every knob: what it does, an analogy, its REAL limits, and whether 0
+        means off or breaks it. Drives the console's tooltips and its fences.
+
+        With ?model_id= the model's own declared values and its family's
+        published preset come too, so the console can show provenance and offer
+        a one-click known-good set.
+        """
+        out = params_meta.catalogue()
+        out["presets"] = _family_presets()
+        if model_id:
+            m = await _get_model(model_id)
+            if m:
+                from ..brain.families import suggested_params, caps_for
+                from ..models.registry import read_gguf_metadata
+                meta = await run_in_threadpool(read_gguf_metadata, Path(m.path))
+                vals, source = suggested_params(m.family, meta, str(Path(m.path).parent))
+                fam = caps_for(m.family).name
+                fixed, notes = params_meta.repair(
+                    vals, _family_presets().get(fam, {}).get("params"))
+                out["model"] = {
+                    "id": m.id, "family": m.family, "known_family": fam != "unknown",
+                    "declared": fixed, "source": source, "repairs": notes,
+                }
+        return out
+
+    def _family_presets() -> dict:
+        """The settings each vendor published, straight from the family table."""
+        from ..brain.families import VENDOR_SAMPLING
+        return {name: {"params": dict(params), "source": src}
+                for name, (params, src) in VENDOR_SAMPLING.items()}
 
     @app.post("/admin/engines/cancel")
     async def cancel_load(body: UnloadRequest):
@@ -854,16 +1087,33 @@ def create_app() -> FastAPI:
         # to the model that is ALREADY loaded, LM-Studio-style. The explicit-
         # load law is untouched: nothing loads here, and with zero or multiple
         # models loaded the alias is ambiguous → the honest 409 below names it.
-        if req.model in ("MAIN", "auto"):
+        # MAIN/auto are no longer reserved (operator law 2026-09-15): they are
+        # ordinary nicknames the operator may point at a chosen model, because a
+        # nickname is only an anchor for whatever app asks for that id. The
+        # dynamic "sole loaded model" meaning is the FALLBACK, kept so every
+        # client written against the old behaviour keeps working -- an actual
+        # assignment simply wins over it.
+        # A Model ID the operator set at load names a RUNNING model directly.
+        # This is what replaced the binding table: the id lives on the engine.
+        for _en, _sid in _serving_map().items():
+            if _sid and _sid == req.model:
+                _held = get_engine(_en).loaded_model
+                if _held:
+                    req.model = _held
+                break
+
+        if req.model in ("MAIN", "auto") and not aliases.resolve(req.model):
             held = _loaded_map()
             if len(held) == 1:
                 req.model = next(iter(held.values()))
             elif len(held) > 1:
                 raise HTTPException(
                     status_code=409,
-                    detail=(f"alias {req.model!r} is ambiguous — "
-                            f"{len(held)} models loaded: {sorted(held.values())}. "
-                            "Address one by its exact id."),
+                    detail=(f"{req.model!r} is not assigned to a model and "
+                            f"{len(held)} are loaded: {sorted(held.values())}. "
+                            f"Assign it (POST /admin/aliases "
+                            f'{{"alias": "{req.model}", "model_id": "…"}}) or '
+                            "address one by its exact id."),
                 )
         minfo = await _get_model(req.model)
         if minfo and minfo.is_embedder:
@@ -962,26 +1212,89 @@ def create_app() -> FastAPI:
 
     _MODEL_LOG = logging.getLogger(logbuf.MODEL_LOGGER)
 
+    class _LiveTrace:
+        """Write what the model is thinking and saying AS IT ARRIVES.
+
+        Operator, 2026-09-21: "the logs should also show everything the model is
+        thinking or saying streaming. no showing what it said or did after."
+
+        Until now `_trace_out` ran after the stream loop closed, so the log only
+        learned about a turn once it was over. This flushes on a cadence instead
+        -- one line per burst rather than one per token, which keeps the log
+        readable without making you wait for the end.
+        """
+        FLUSH_CHARS = 180
+        FLUSH_SECONDS = 0.5
+
+        def __init__(self, model: str) -> None:
+            self.model = model
+            self._chan = ""
+            self._buf: list[str] = []
+            self._at = time.monotonic()
+            self.think: list[str] = []
+            self.said: list[str] = []
+
+        def add(self, channel: str, text: str) -> None:
+            if not text:
+                return
+            (self.think if channel == "reasoning" else self.said).append(text)
+            if channel != self._chan:
+                self.flush()
+                self._chan = channel
+            self._buf.append(text)
+            if (sum(len(x) for x in self._buf) >= self.FLUSH_CHARS
+                    or time.monotonic() - self._at >= self.FLUSH_SECONDS):
+                self.flush()
+
+        def flush(self) -> None:
+            if not self._buf:
+                self._at = time.monotonic()
+                return
+            body = "".join(self._buf).rstrip()
+            self._buf.clear()
+            self._at = time.monotonic()
+            if not body:
+                return
+            tag = "… THINK" if self._chan == "reasoning" else "◀ SAY"
+            _MODEL_LOG.info("%s %s\n%s", tag, _label(self.model), body)
+
+        def rate(self, engine) -> None:
+            """One line of live speed, from the child's own timings."""
+            tps = getattr(engine, "last_decode_tps", None)
+            if tps:
+                _MODEL_LOG.info("· speed %s %.1f tok/s", _label(self.model), tps)
+
     def _trace_intake(req, project, tool_names, store=None, recalled=0) -> None:
         """What went IN. Names and shapes, not the whole prompt -- dumping a
         100k-token editor prompt would bury everything else."""
         try:
             msgs = req.messages or []
             chars = sum(len(getattr(m, "content", "") or "") for m in msgs)
-            last = ""
-            for m in reversed(msgs):
-                if getattr(m, "role", "") == "user":
-                    last = (getattr(m, "content", "") or "").strip()
-                    break
+            # The LAST message, whatever its role. Scanning back for the last
+            # role=="user" walked straight past every tool result and reprinted
+            # the task's opening turn on every call -- a client feeding results
+            # back correctly looked IDENTICAL to one that never did, and the
+            # editor's "[TASK RESUMPTION]" appeared to repeat forever when it
+            # had been sent exactly once.
+            last, last_role, n_tool = "", "", 0
+            for m in msgs:
+                if getattr(m, "role", "") == "tool":
+                    n_tool += 1
+            if msgs:
+                m = msgs[-1]
+                last_role = getattr(m, "role", "") or "?"
+                c = getattr(m, "content", "")
+                last = (c if isinstance(c, str) else json.dumps(c, default=str)).strip()
             if len(last) > 400:
                 last = last[:400] + f"… (+{len(last) - 400} chars)"
             _MODEL_LOG.info(
-                "▶ IN  %s | %d msgs, %d chars%s%s\n    ask: %s",
+                "▶ IN  %s | %d msgs, %d chars%s%s\n    last %s",
                 _label(req.model), len(msgs), chars,
                 f" | project {project}" if project else "",
                 (f" | memory {store} ({recalled} recalled)" if store else "")
-                + (f" | tools {len(tool_names)}" if tool_names else ""),
-                last or "(no user turn)")
+                + (f" | tools {len(tool_names)}" if tool_names else "")
+                + (f" | tool_results {n_tool}" if n_tool else ""),
+                f"{last_role or 'msg'}: {last}" if last else "(empty turn)")
         except Exception:
             pass
 
@@ -1069,6 +1382,382 @@ def create_app() -> FastAPI:
         except Exception as exc:
             logging.getLogger("adonisllm").warning("memory store %r record failed: %s", store, exc)
 
+    # --- managed context --------------------------------------------------
+
+    async def _condense_engine(engine):
+        """Who writes the note: the server's chosen small model if it is loaded,
+        otherwise the model itself (and the log says which, because a 0.6B and a
+        27B do not write the same note)."""
+        want = (get_settings().condense_with or "").strip()
+        if want:
+            for other in _ENGINES_LIVE():
+                if (getattr(other, "serving_id", None) or "") == want:
+                    return other, want
+            log.warning("condense_with=%r is not loaded — the model is writing "
+                        "its own note instead", want)
+        return engine, "itself"
+
+    def _ENGINES_LIVE():
+        for row in available_engines():
+            if row.get("loaded_model"):
+                try:
+                    yield get_engine(row["name"])
+                except KeyError:
+                    continue
+
+    # --- layer (b), scheduled in the read gap (operator design 2026-09-22) ---
+    # "write a logic that auto condenses when it's close to the condense mark
+    #  after the last reply is begun. Normally it takes about 20 s or so for a
+    #  user to read and comprehend the reply before the next action is given."
+    #
+    # So the trigger is THE REPLY, not the request: the note is written while he
+    # reads, and exists before he types again. The next request NEVER waits for
+    # it -- ready means a lookup, not ready means exactly today's path.
+    # ONE number, because two paths that disagree about what they keep can
+    # never produce the same fold set -- and the note is cached BY that set. The
+    # background path kept 3 and the request path kept 4, so a note written in
+    # the read gap was discarded almost every time and a synchronous one written
+    # in its place. The read gap was working; the lookup could not match it.
+    _KEEP_LAST = 3
+    _CONDENSE_INFLIGHT: dict[str, bool] = {}
+    _CONDENSE_SECONDS: dict[str, float] = {}
+    _CONDENSE_ALERTED: dict[str, bool] = {}
+
+    async def _write_note(writer, eaten: str, budget: int = 200) -> str:
+        """The note itself, folded in chunks that MEASURE under the writer's
+        window.
+
+        Chunks used to be sized by dividing characters by three. MEASURED
+        2026-09-22, that guess failed in production: an 11,388-character chunk
+        of table text tokenised to 4,685 tokens and the 4,096-token condenser
+        answered "request exceeds the available context size" -- the condense
+        died, the turn went out unfolded, the child refused IT, and the caller
+        saw an empty answer. Table text runs ~2.4 characters per token, not 3.
+        So the split is done on REAL TOKENS from the writer's own tokenizer,
+        never on a characters-per-token assumption.
+        """
+        from ..engines.base import ChatMessage as _CM, SamplingParams as _SP
+        wctx = int(getattr(writer, "loaded_ctx", 0) or 4096)
+        # instruction (~150) + the note it must still write + margin
+        room = max(256, wctx - 250 - int(budget))
+
+        async def one(text: str) -> str:
+            sub = GenerationRequest(
+                model=writer._model or "", messages=[
+                    _CM(role="system", content=context_policy.CONDENSE_INSTRUCTION),
+                    _CM(role="user", content=text)],
+                sampling=_SP(max_tokens=int(budget), temperature=0.0),
+                extra={"internal": True})
+            out = await writer.generate(sub)
+            return (out.text or "").strip()
+
+        try:
+            toks = await writer.tokenize(eaten)
+        except Exception:
+            toks = []
+        if toks:
+            pieces = [await writer.detokenize(toks[i:i + room])
+                      for i in range(0, len(toks), room)]
+        else:
+            # tokenizer unreachable: fall back to a DELIBERATELY pessimistic
+            # 2 characters per token rather than an optimistic three.
+            step = room * 2
+            pieces = [eaten[i:i + step] for i in range(0, len(eaten), step)]
+        pieces = pieces or [""]
+        notes = [await one(pc) for pc in pieces]
+        if len(notes) == 1:
+            return notes[0]
+        joined = "\n\n".join(notes)
+        jt = await writer.tokenize(joined)
+        return await one(await writer.detokenize(jt[:room]) if jt else joined)
+
+    async def _note_or_fallback(engine, writer, who, eaten: str,
+                                budget: int = 200):
+        """Write the note; if the designated condenser fails, try the model
+        itself before giving up.
+
+        MEASURED 2026-09-22: when the condenser failed, the turn went out
+        unfolded and was refused -- one small model's bad day became the
+        caller's dead turn. A second opinion from the model already holding the
+        conversation costs one attempt and saves the turn.
+        """
+        try:
+            return await _write_note(writer, eaten, budget), who
+        except Exception as exc:
+            if writer is engine:
+                raise
+            log.warning("context: %s could not write the note (%s) — falling "
+                        "back to the model itself", who, exc)
+            _alert("condense_fallback", f"{who}: {exc}"[:300], engine=engine.name)
+            return await _write_note(engine, eaten, budget), "itself (fallback)"
+
+    async def _condense_in_read_gap(engine, messages, ctx, reserve, room,
+                                    t_trigger: float) -> None:
+        """Extend the frozen fold off the request path, in the gap the operator
+        spends reading. Adds ONE bounded note; existing notes are carried
+        forward untouched, so the next request re-reads only from the new note
+        instead of from the top."""
+        name = engine.name
+        try:
+            fold = _FOLD.get(name)
+            if fold is not None and not fold.valid_for(messages):
+                fold = None                   # the thread moved; do not guess
+            fold = fold or context_policy.FrozenFold()
+            # SECOND GUARD, independent of the trigger: never extend a fold that
+            # already fits. The trigger decides WHEN to look; this decides
+            # whether there is anything to do. Two separate mistakes would have
+            # to line up for the over-folding to come back.
+            try:
+                now = await engine.measure_prompt(
+                    {"messages": [engine._msg(m) for m in
+                                  _as_messages(context_policy.apply_frozen(messages, fold))]})
+                if not context_policy.Budget(ctx=ctx, reserve=reserve, room=room,
+                                             prompt_tokens=now).should_condense:
+                    return
+            except Exception:
+                pass                       # cannot measure -> fall through
+            writer, who = await _condense_engine(engine)
+            added = await _extend_fold(engine, writer, who, messages, fold,
+                                       keep_last=_KEEP_LAST)
+            if added is None:
+                return
+            _FOLD[name] = fold
+            _CONDENSE_SECONDS[name] = time.monotonic() - t_trigger
+            _CONDENSE_ALERTED.pop(name, None)
+            log.info("context: note ready in %.1fs — %d note(s) now cover "
+                     "%d tokens, written while the reply was being read",
+                     _CONDENSE_SECONDS[name], len(fold.notes),
+                     fold.covered_tokens)
+        except Exception as exc:
+            if not _CONDENSE_ALERTED.get(name):
+                _CONDENSE_ALERTED[name] = True
+                _alert("condense_failed", f"{exc}"[:300], engine=name)
+            log.warning("context: background condense failed: %s", exc)
+        finally:
+            _CONDENSE_INFLIGHT.pop(name, None)
+
+    def _schedule_condense(engine, req, info: dict) -> None:
+        """Start the note if this reply crossed the 70% line. One per model."""
+        if not info.get("managed"):
+            return
+        # TRIGGER ON WHAT WAS SENT, NOT ON WHAT ARRIVED. thread_tokens is the
+        # UNFOLDED size and the fold has already fixed it; measuring the 70%
+        # line against it means the trigger believes the window is permanently
+        # full and extends the fold after EVERY reply. MEASURED 2026-09-22: the
+        # note count went 4 -> 6 -> 8 across three turns and the prompt was
+        # crushed from 24,642 to 7,398 tokens for no reason, each extra note
+        # changing the prefix and defeating the freeze it was meant to serve.
+        sent = info.get("sent_tokens")
+        if not sent:
+            return
+        ctx = int(info.get("ctx") or 0)
+        budget = context_policy.Budget(
+            ctx=ctx, reserve=int(info.get("reserve") or 0),
+            room=int(info.get("room") or 512),
+            prompt_tokens=int(sent))
+        if not budget.should_condense:
+            return
+        if _CONDENSE_INFLIGHT.get(engine.name):
+            return                            # one in flight; this one is dropped
+        _CONDENSE_INFLIGHT[engine.name] = True
+        # THE ORIGINAL turns, not the folded ones. req.messages has already been
+        # replaced with the folded list by the time this runs, and a fold whose
+        # signature was computed over FOLDED content can never match the client's
+        # next request -- MEASURED 2026-09-22: it re-folded on every turn and the
+        # freeze bought nothing (115 s where the frozen path costs 2.5 s).
+        snapshot = list(_ARRIVED.get(engine.name) or req.messages or [])
+        asyncio.get_running_loop().create_task(
+            _condense_in_read_gap(engine, snapshot, ctx,
+                                  int(info.get("reserve") or 0),
+                                  int(info.get("room") or 512),
+                                  time.monotonic()))
+
+    _FOLD: dict[str, context_policy.FrozenFold] = {}
+    # The last UNFOLDED message list seen per engine. The background fold must
+    # extend from the originals or its signature describes a thread the client
+    # never sends.
+    _ARRIVED: dict[str, list] = {}
+
+    def _as_messages(items) -> list:
+        """apply_frozen/apply_note hand back plain dicts for what they replaced;
+        the engine's _msg() reads attributes, so they go back to ChatMessage --
+        tool_call_id included, or a strict client rejects a call whose result
+        vanished."""
+        from ..engines.base import ChatMessage as _CM
+        out = []
+        for m in items:
+            if isinstance(m, dict):
+                m = _CM(role=m.get("role", "user"), content=m.get("content", ""),
+                        tool_call_id=m.get("tool_call_id"))
+            out.append(m)
+        return out
+
+    async def _extend_fold(engine, writer, who, messages, fold, keep_last: int):
+        """Fold ONE more bounded slice into a NEW note. Existing notes are
+        carried forward untouched -- a note is written once, from original
+        turns, and never summarised again."""
+        n = len(messages)
+        last = n - keep_last
+        i = max(1, fold.upto)
+        if i >= last:
+            return None                      # nothing old enough left to fold
+        picked, text = [], ""
+        for j in range(i, last):
+            body_j = str(getattr(messages[j], "content", "") or "")
+            # 2.4 chars/token is MEASURED on table text (the 3.0 guess is what
+            # overflowed a condenser and blanked a turn on 2026-09-22).
+            if picked and (len(text) + len(body_j)) / 2.4 > context_policy.SLICE_TOKENS:
+                break
+            picked.append(j)
+            text = (text + "\n\n" + body_j) if text else body_j
+        if not picked:
+            return None
+        try:
+            slice_tokens = len(await writer.tokenize(text))
+        except Exception:
+            slice_tokens = int(len(text) / 2.4)
+        budget = context_policy.note_budget(slice_tokens)
+        note, who2 = await _note_or_fallback(engine, writer, who, text, budget)
+        fold.notes.append(note)
+        fold.upto = picked[-1] + 1
+        fold.covered_tokens += slice_tokens
+        fold.sig = context_policy.span_signature(messages, fold.upto)
+        log.info("context: note %d folds %d message(s), %d tokens -> %d budget "
+                 "(%d:1) by %s", len(fold.notes), len(picked), slice_tokens,
+                 budget, max(1, slice_tokens // max(1, budget)), who2)
+        return slice_tokens
+
+    async def _manage_context(engine, req, body) -> dict:
+        """Keep a managed model inside its window. Returns usage.context.
+
+        Nothing here runs for an unmanaged model: it keeps the behaviour it has
+        always had, including the refusal, which is the honest answer when
+        nobody asked the server to manage anything.
+        """
+        info = {"managed": False}
+        if not getattr(engine, "manage_context", False):
+            return info
+        ctx = int(getattr(engine, "loaded_ctx", 0) or 0)
+        reserve = await engine.ensure_reserve(req)
+        room = context_policy.answer_room(
+            (req.sampling.max_tokens if req.sampling else None),
+            get_settings().max_output_tokens)
+        info.update(managed=True, ctx=ctx, reserve=reserve, room=room,
+                    shifted=context_policy.shift_is_live(
+                        getattr(engine, "context_shift", "")),
+                    condensed=False)
+        if _CONDENSE_SECONDS.get(engine.name) is not None:
+            info["note_ready_in_s"] = round(_CONDENSE_SECONDS[engine.name], 1)
+        refusal = context_policy.refuse_multi(getattr(body, "n", 1))
+        if refusal:
+            raise HTTPException(status_code=400, detail=refusal)
+        over_half = context_policy.refuse_reserve(reserve, ctx)
+        if over_half:
+            raise HTTPException(status_code=400, detail=over_half)
+        too_big = context_policy.head_too_big(reserve, ctx, room)
+        if too_big:
+            raise HTTPException(status_code=400, detail=too_big)
+
+        # THE BOUNDARY, declared and never guessed.
+        if getattr(body, "x_adonis_new_conversation", False):
+            _FOLD.pop(engine.name, None)
+            _CONDENSE_SECONDS.pop(engine.name, None)
+            info["new_conversation"] = True
+
+        # APPLY THE FROZEN FOLD. Verified, never assumed: if the client's older
+        # turns are not the ones this fold covers, the fold is wrong and goes.
+        arrived = list(req.messages or [])
+        _ARRIVED[engine.name] = arrived
+        fold = _FOLD.get(engine.name)
+        if fold is not None and not fold.valid_for(arrived):
+            log.info("context: the thread changed under the fold — re-folding")
+            _FOLD.pop(engine.name, None)
+            fold = None
+            info["refolded"] = True
+        if fold:
+            req.messages = _as_messages(context_policy.apply_frozen(arrived, fold))
+            info["condensed"] = True
+            info["notes"] = len(fold.notes)
+            info["note_from"] = "frozen"
+
+        # thread_tokens -- the UNFOLDED size -- is a REPORT, not an input: every
+        # decision below uses the folded size. It used to be measured on every
+        # request, which meant a full /apply-template + /tokenize of the whole
+        # unfolded thread (52,309 tokens on a real turn) to produce a number
+        # nobody acts on, on the fast path as well as the slow one. It is now
+        # measured only when a fold decision is actually being made, and on a
+        # frozen request that already fits it is simply not reported. A field
+        # that costs a full render of the thread every turn is a field that has
+        # to earn it.
+        async def _sent() -> int:
+            return await engine.measure_prompt(
+                {"messages": [engine._msg(m) for m in (req.messages or [])],
+                 **({"tools": req.tools} if req.tools else {})})
+
+        try:
+            used = await _sent()
+        except Exception as exc:
+            log.warning("context: could not measure the prompt: %s", exc)
+            info["measure_failed"] = True
+            return info
+        budget = context_policy.Budget(ctx=ctx, reserve=reserve, room=room,
+                                       prompt_tokens=used)
+        if not budget.must_condense:
+            info["sent_tokens"] = used
+            return info
+        # A fold IS happening, so the unfolded size is now worth its render.
+        try:
+            info["thread_tokens"] = await engine.measure_prompt(
+                {"messages": [engine._msg(m) for m in arrived],
+                 **({"tools": req.tools} if req.tools else {})})
+        except Exception:
+            pass
+
+        # STILL TOO BIG: extend the fold, one bounded note at a time, until it
+        # fits. Existing notes are untouched, so everything before the new one
+        # stays byte-identical and the engine re-reads only from there.
+        writer, who = await _condense_engine(engine)
+        fold = fold or context_policy.FrozenFold()
+        _notes_before = len(fold.notes)
+        for _ in range(8):                      # bounded: never an open loop
+            added = await _extend_fold(engine, writer, who, arrived, fold,
+                                       keep_last=_KEEP_LAST)
+            if added is None:
+                break
+            req.messages = _as_messages(context_policy.apply_frozen(arrived, fold))
+            try:
+                used = await _sent()
+            except Exception:
+                break
+            # FOLD TO THE 70% LINE, not merely until it fits. Stopping the
+            # instant it fits frees the MINIMUM: MEASURED 2026-09-22, five folds
+            # fired inside one turn because each bought about one token of
+            # headroom and her tool loop refilled it in four rounds -- ~110 s
+            # paid five times. Folding to the line costs the same ~110 s once
+            # and buys ~30% of the window. Per-slice retention is unchanged
+            # (still 8:1); the same material is folded, just batched.
+            #
+            # No caller-timing heuristic: "fold properly whenever you are forced
+            # to fold at all" is right in the read gap and in a tool loop alike,
+            # and needs no guess about who is on the other end.
+            if used <= ctx * context_policy.CONDENSE_AT:
+                break
+        if fold:
+            _FOLD[engine.name] = fold
+            info.update(condensed=True, notes=len(fold.notes),
+                        # HONEST: a request that applied a frozen fold AND then
+                        # had to fold again is NOT "frozen". It said so, and a
+                        # 171.5 s first token was reported as a frozen hit --
+                        # the one label that promises it paid nothing.
+                        note_from=("frozen" if len(fold.notes) == _notes_before
+                                   else ("frozen + extended"
+                                         if info.get("note_from") == "frozen"
+                                         else "request path")),
+                        notes_written=len(fold.notes) - _notes_before,
+                        condensed_from=who)
+        info["sent_tokens"] = used
+        return info
+
     @app.post("/v1/chat/completions")
     async def chat_completions(
         body: ChatCompletionRequest,
@@ -1093,17 +1782,29 @@ def create_app() -> FastAPI:
             body.x_adonis_store = x_adonis_store
         req = body.to_generation_request()
         _asked = req.model                      # the NAME as asked: what a store binds to
-        _project = prompt_projects.resolve_project(body.x_adonis_project, req.model)
-        _apply_project(req, _project, set(body.model_fields_set))
-        _store = memory_stores.resolve_store(body.x_adonis_store, _asked)
-        _recalled = _apply_store(req, _store)
+        # (project/store are resolved after the engine is known — they live on it)
         # This server serves models; it does not act on the box for them.
         # The only server-side tools left are the two that let a model walk its
         # own prompt web (list_prompt_refs / read_prompt_ref), and those are
         # attached by the project layer, not here. Tools the CLIENT supplies
         # round-trip untouched, the way they always did.
         engine = await _resolve_engine(req, body.x_adonis_autoload)
+        # NO BINDINGS (operator law 2026-09-19). The ProSys and the memory store
+        # were chosen when this model was started and live on the engine; an
+        # explicit x_adonis_* on the request still wins, and "none" still
+        # disables. Nothing is looked up in a table keyed by name.
+        _project = _pref(body.x_adonis_project, getattr(engine, "prosys", None))
+        _store = _pref(body.x_adonis_store, getattr(engine, "memory_store", None))
+        # The project is applied AFTER the engine is known: eager-vs-lazy is
+        # priced against the context the child is actually running.
+        _apply_project(req, _project, set(body.model_fields_set), engine)
+        _recalled = _apply_store(req, _store)
         await _resolve_server_tools(engine, req, _project)
+        # MANAGED CONTEXT runs HERE: after the project, the store and the server
+        # tools have all had their say, because every one of them adds tokens.
+        # Measuring before them would reserve and budget against a prompt that
+        # is not the one the child receives.
+        _ctxinfo = await _manage_context(engine, req, body)
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
         _trace_intake(req, _project,
@@ -1120,6 +1821,10 @@ def create_app() -> FastAPI:
                 if "exceeds the available context size" in msg:
                     _alert("context_mismatch", msg, model=req.model)
                 raise HTTPException(status_code=503, detail=msg) from e
+            # REPLY-END: the answer is written, the decode is free, and he is
+            # about to start reading. Start the note now (a no-op unless this
+            # reply crossed the 70% line, and never more than one in flight).
+            _schedule_condense(engine, req, _ctxinfo)
             _trace_out(req.model, res.reasoning or "", res.text or "",
                        res.tool_calls, res.usage)
             _remember(_store, _asked, req, res.text or "")
@@ -1138,6 +1843,10 @@ def create_app() -> FastAPI:
                     "prompt_tokens": res.usage.prompt_tokens,
                     "completion_tokens": res.usage.completion_tokens,
                     "total_tokens": res.usage.total_tokens,
+                    # What the window did this turn. A consumer budgets its next
+                    # request on these; without them "managed" is a claim nobody
+                    # can check from the outside.
+                    **({"context": _ctxinfo} if _ctxinfo.get("managed") else {}),
                 },
             })
 
@@ -1147,12 +1856,24 @@ def create_app() -> FastAPI:
                     "choices": [{"index": 0, "delta": {"role": "assistant"},
                                  "finish_reason": None}]}
             yield f"data: {json.dumps(head)}\n\n"
-            _think: list[str] = []          # accumulated so the trace is verbatim
-            _said: list[str] = []
+            _live = _LiveTrace(req.model)   # streams into the log as it arrives
             _calls: list = []
             _usage = None
+            _ticks = 0
+            _begun = False
             try:
                 async for d in engine.stream(req):
+                    # REPLY-BEGIN: the first real token is out, so he has
+                    # started reading. Start the note HERE only when another
+                    # child writes it -- the tagger on SYCL runs beside Bonsai
+                    # on Kaimera without contending for the same decode. When
+                    # the model condenses itself, reply-end costs nothing and
+                    # avoids fighting its own generation.
+                    if not _begun and d.text and d.channel != "reasoning":
+                        _begun = True
+                        _w = (get_settings().condense_with or "").strip()
+                        if _w and _w != (getattr(engine, "serving_id", "") or ""):
+                            _schedule_condense(engine, req, _ctxinfo)
                     if d.usage is not None:
                         # Counts ride the ONE final chunk below, never a delta.
                         _usage = d.usage
@@ -1160,10 +1881,14 @@ def create_app() -> FastAPI:
                     delta: dict = {}
                     if d.text and d.channel == "reasoning":
                         delta["reasoning_content"] = d.text
-                        _think.append(d.text)
+                        _live.add("reasoning", d.text)
                     elif d.text:
                         delta["content"] = d.text
-                        _said.append(d.text)
+                        _live.add("content", d.text)
+                    if d.text:
+                        _ticks += 1
+                        if _ticks % 64 == 0:
+                            _live.rate(engine)
                     if d.tool_call:
                         delta["tool_calls"] = [d.tool_call]
                         _calls.append(d.tool_call)
@@ -1179,8 +1904,13 @@ def create_app() -> FastAPI:
                 _MODEL_LOG.error("✗ %s %s", req.model, msg)
                 err = {"error": {"message": msg, "type": "engine_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
-            _trace_out(req.model, "".join(_think), "".join(_said), _calls, _usage)
-            _remember(_store, _asked, req, "".join(_said))
+            _live.flush()                   # whatever is left, now — not later
+            _said_text = "".join(_live.said)
+            # calls and counts still land once, at the end: a tool call is only
+            # meaningful once its fragments are merged, and usage arrives last.
+            _trace_out(req.model, "", "", _calls, _usage)
+            _live.rate(engine)
+            _remember(_store, _asked, req, _said_text)
             # OpenAI streaming contract: a caller that sets
             # stream_options.include_usage gets ONE extra final chunk whose
             # `choices` array is EMPTY and which carries the token counts.
@@ -1196,8 +1926,15 @@ def create_app() -> FastAPI:
                         "prompt_tokens": _usage.prompt_tokens,
                         "completion_tokens": _usage.completion_tokens,
                         "total_tokens": _usage.total_tokens,
+                        # What the window did this turn. A consumer budgets its next
+                        # request on these; without them "managed" is a claim nobody
+                        # can check from the outside.
+                        **({"context": _ctxinfo} if _ctxinfo.get("managed") else {}),
                     },
                 }) + "\n\n"
+            # REPLY-END: if nothing started at reply-begin (the model writes
+            # its own note), start it now that the decode is free.
+            _schedule_condense(engine, req, _ctxinfo)
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(sse(), media_type="text/event-stream")
@@ -1213,19 +1950,6 @@ def create_app() -> FastAPI:
     async def stores_create(body: StoreCreate):
         try:
             return memory_stores.create_store(body.name)
-        except ValueError as ex:
-            raise HTTPException(status_code=400, detail=str(ex)) from ex
-
-    @app.get("/admin/stores/bindings")
-    async def store_bindings_get():
-        return {"bindings": memory_stores.get_bindings()}
-
-    @app.post("/admin/stores/bindings")
-    async def store_bindings_set(body: StoreBindingSet):
-        try:
-            return {"bindings": memory_stores.set_binding(body.name, body.store)}
-        except FileNotFoundError as ex:
-            raise HTTPException(status_code=404, detail=str(ex)) from ex
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex)) from ex
 
@@ -1270,44 +1994,6 @@ def create_app() -> FastAPI:
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex)) from ex
 
-    # ROUTE-ORDER LAW: static /bindings MUST register before /{name},
-    # or FastAPI captures "bindings" as a project name and 404s.
-    @app.get("/admin/projects/bindings")
-    async def bindings_get():
-        return {"bindings": prompt_projects.get_bindings()}
-
-    @app.post("/admin/projects/bindings")
-    async def bindings_set(body: BindingSet):
-        # The project belongs to the NICKNAME (operator law 2026-09-10): a model
-        # may carry many nicknames, each with its own project, so ONE loaded
-        # model serves many purposes — the caller picks the role by the name it
-        # asks for. A project may still be assigned ONLY when the nickname's
-        # model is currently loaded (operator rule). Unbinding (project=None) is
-        # always allowed, so a stale binding can be cleared after an unload.
-        name = body.target
-        if not name:
-            raise HTTPException(status_code=400,
-                                detail="a model id or nickname is required")
-        if body.project:
-            # A project binds to a NAME, and a model answers to several: its own
-            # model id AND every nickname on it. Both are bindable, so one model
-            # serves many purposes — bind the bare id for its default role and a
-            # nickname for each other role.
-            target = aliases.resolve(name) or name
-            m = await _get_model(target)
-            if not m:
-                raise HTTPException(status_code=404, detail=(
-                    f"{name!r} is neither a known nickname nor a model id"))
-            if m.path not in _loaded_map().values():
-                where = (f"nickname {name!r} points at {target!r}, which is"
-                         if target != name else f"{name!r} is")
-                raise HTTPException(status_code=409, detail=(
-                    f"{where} not loaded — load it first, then assign a project"))
-        try:
-            return {"bindings": prompt_projects.set_binding(name, body.project)}
-        except FileNotFoundError as ex:
-            raise HTTPException(status_code=404, detail=str(ex)) from ex
-
     @app.get("/admin/projects/{name}")
     async def projects_get(name: str):
         p = prompt_projects.get_project(name)
@@ -1326,18 +2012,52 @@ def create_app() -> FastAPI:
     @app.post("/admin/projects/{name}/refs")
     async def projects_ref_save(name: str, body: RefSave):
         try:
-            prompt_projects.save_ref(name, body.name, body.content)
+            out = prompt_projects.save_ref(name, body.name, body.content,
+                                           definition=body.definition,
+                                           parent=body.parent)
         except FileNotFoundError as ex:
             raise HTTPException(status_code=404, detail=str(ex)) from ex
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex)) from ex
-        return {"saved": body.name}
+        return out
 
     @app.delete("/admin/projects/{name}/refs/{ref}")
     async def projects_ref_delete(name: str, ref: str):
         if not prompt_projects.delete_ref(name, ref):
             raise HTTPException(status_code=404, detail=f"ref {ref!r} not found")
         return {"trashed": ref}   # data-preservation law: moved to .trash/
+
+    @app.get("/admin/projects/{name}/map")
+    async def projects_map(name: str):
+        """The whole web at a glance: every note, what it points at, what points AT it, and what is wrong.
+        `unreachable` = nothing links to it and nothing names it, so it is never found; `named_not_linked` =
+        no wire, but prose names it on purpose; `dead_links` = wires pointing at notes that do not exist."""
+        if prompt_projects.get_project(name) is None:
+            raise HTTPException(status_code=404, detail=f"project {name!r} not found")
+        return prompt_projects.map_web(name)
+
+    @app.post("/admin/projects/{name}/refs/{ref}/move")
+    async def projects_ref_move(name: str, ref: str, body: RefMove):
+        """Rehang a ref under a different parent, keeping its definition and leaving no dead wire behind."""
+        try:
+            out = prompt_projects.move_ref(name, ref, body.to_parent)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        if out.get("moved") is None:
+            raise HTTPException(status_code=404, detail=out.get("why") or "cannot move that ref")
+        return out
+
+    @app.post("/admin/projects/{name}/refs/{ref}/retire")
+    async def projects_ref_retire(name: str, ref: str):
+        """Retire a ref: file to .trash (never destroyed) AND every link to it removed, so nothing is left
+        pointing at nothing. Plain delete leaves dead wires behind; this is the door that does both."""
+        try:
+            out = prompt_projects.retire_ref(name, ref)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        if not out.get("to_trash") and not out.get("unlinked_from"):
+            raise HTTPException(status_code=404, detail=f"ref {ref!r} not found")
+        return out
 
     @app.get("/admin/projects/{name}/params")
     async def projects_params_get(name: str):
@@ -1521,18 +2241,16 @@ def create_app() -> FastAPI:
         params, source = suggested_params(m.family, meta, str(Path(m.path).parent))
         return {"model": m.id, "params": params, "source": source}
 
-    def _names_of(requested: str) -> list[str]:
-        """Every name this model answers to: its model id plus its nicknames.
-
-        A nickname IS a model id here -- the operator's words. One loaded model
-        wearing several names is one model serving several purposes, which is
-        exactly the case this is asked to detect.
-        """
-        model_id = aliases.resolve(requested) or requested
-        return [model_id] + list(aliases.aliases_for(model_id))
+    def _loaded_ctx_for(engine) -> int:
+        """The context the child is ACTUALLY running, or the configured default.
+        The prompt strategy is priced against the real window, never a guess."""
+        try:
+            return int(getattr(engine, "loaded_ctx", 0) or 0) or int(get_settings().default_ctx)
+        except (TypeError, ValueError):
+            return int(get_settings().default_ctx)
 
     def _apply_project(req, project: str | None,
-                       sent: set[str] | None = None) -> None:
+                       sent: set[str] | None = None, engine=None) -> None:
         """Expand [[refs]] in every message + inject the project system
         prompt (expanded) when the request carries none. Server-side, so
         EVERY caller gets the network — not just the UI."""
@@ -1598,8 +2316,31 @@ def create_app() -> FastAPI:
                 # pays a big prefill twice), and a many-named model goes eager:
                 # it pays each role's prompt once, the cache holds them all, and
                 # every turn after is a plain single generation.
-                names = _names_of(req.model)
-                if get_settings().lazy_refs and len(names) < 2:
+                # OPERATOR RULE (2026-09-15): price this against the PROJECT'S
+                # SIZE and the window actually loaded -- not against how many
+                # nicknames the model happens to wear. A nickname is only an
+                # anchor, so adding one must not change how anything is prompted.
+                #
+                # The two strategies price out opposite ways:
+                #   eager -- the whole prompt system inlined. Expensive the FIRST
+                #            time, free every time after: llama.cpp holds each
+                #            role's KV state in its prompt cache and restores it
+                #            on a switch (measured: 26 and 30 tokens re-prefilled
+                #            out of 460 and 418 switching between two roles).
+                #   lazy  -- a manifest plus two tools, so only the refs a turn
+                #            needs get opened. Cheap in prompt tokens, but it
+                #            costs a PROBE GENERATION on every single turn:
+                #            MEASURED at 2.1x wall time.
+                # So eager is the better deal whenever the project FITS. Lazy
+                # exists for the case that made it necessary: inlining 'sdnext'
+                # (~14k tokens) into a small window is a hard 400 from the child.
+                st_ = get_settings()
+                ctx_ = _loaded_ctx_for(engine)
+                budget = max(1, int(ctx_ * st_.eager_prompt_ctx_fraction))
+                exp_ = prompt_projects.expand(project, sys_text)
+                whole = exp_.text
+                est = len(whole) // 4          # ~4 chars/token, the usual rule
+                if st_.lazy_refs and est > budget:
                     # Do NOT inline the ref bodies. Give the model a manifest and
                     # two tools so it opens only what this turn needs. Eagerly
                     # expanding 'sdnext' produced ~14k tokens of system prompt
@@ -1611,18 +2352,39 @@ def create_app() -> FastAPI:
                     extra = prompt_tools.tools_for(project)
                     if extra:
                         req.tools = list(req.tools or []) + extra
+                    logging.getLogger("adonisllm").info(
+                        "project %r stays LAZY for %r: ~%d tokens would not fit "
+                        "the %d-token budget (%.0f%% of a %d-token window)",
+                        project, req.model, est, budget,
+                        st_.eager_prompt_ctx_fraction * 100, ctx_)
                 else:
-                    content = prompt_projects.expand(project, sys_text).text
-                    if len(names) > 1:
-                        # Say it out loud. Eager expansion is the whole point
-                        # here, but a big project inlined into a small context
-                        # is a hard 400 from the child, and the operator should
-                        # read WHY in his own log rather than decode a stack.
-                        logging.getLogger("adonisllm").info(
-                            "project %r expanded WHOLE for %r: %d names on this "
-                            "model, system prompt %d chars (~%d tokens)",
-                            project, req.model, len(names),
-                            len(content), len(content) // 4)
+                    content = whole
+                    # Eager inlines only the refs the prompt actually LINKS.
+                    # A project whose refs are linked from nothing (the 'SDNXT'
+                    # shape: ten orphan notes) would otherwise go eager and
+                    # leave every one of them unreachable -- no inline copy, no
+                    # manifest, no tools, where lazy would at least have offered
+                    # them. So whatever was not inlined still gets a manifest
+                    # and the two navigation tools. The modes differ in HOW a
+                    # ref arrives, never in WHETHER it can be reached.
+                    all_refs = set(((prompt_projects.get_project(project) or {})
+                                    .get("refs") or {}).keys())
+                    rest = all_refs - set(exp_.used)
+                    if rest:
+                        man = prompt_tools.manifest(project, only=rest)
+                        if man:
+                            content = f"{content}\n\n{man}"
+                        extra = prompt_tools.tools_for(project, only=rest)
+                        if extra:
+                            req.tools = list(req.tools or []) + extra
+                    # Say it out loud either way: the operator should read WHY
+                    # in his own log rather than decode a stack.
+                    logging.getLogger("adonisllm").info(
+                        "project %r expanded WHOLE for %r: ~%d tokens within the "
+                        "%d-token budget of a %d-token window; %d ref(s) inlined, "
+                        "%d offered on demand",
+                        project, req.model, est, budget, ctx_,
+                        len(set(exp_.used)), len(rest))
                 req.messages.insert(0, ChatMessage(role="system", content=content))
 
     # --- rerank (Cohere/Jina convention) --------------------------------
@@ -1683,9 +2445,9 @@ def create_app() -> FastAPI:
                         "backend cannot honour them, and AdonisLLM refuses a "
                         "parameter it would have to ignore."))
         req = body.to_generation_request()
-        _apply_project(req, prompt_projects.resolve_project(
-            body.x_adonis_project, req.model), set(body.model_fields_set))
         engine = await _resolve_engine(req, body.x_adonis_autoload)
+        _proj = _pref(body.x_adonis_project, getattr(engine, "prosys", None))
+        _apply_project(req, _proj, set(body.model_fields_set), engine)
         cid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
 

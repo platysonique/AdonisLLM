@@ -51,7 +51,13 @@ class LlamaCppCpuEngine(LlamaCppSyclEngine):
     name = "llamacpp_cpu"
     needs_oneapi_runtime = False    # gcc build; no Intel compiler runtime at all
     default_bin = ROOT / "vendor" / "llama.cpp" / "build-vulkan" / "bin" / "llama-server"
-    child_port = 11512          # its own child, so CPU can sit beside SYCL+Vulkan
+    # 11514, NOT 11512: Kaimera's prefill child also claims 11512
+    # (kaimera.py:69), so the CPU engine could never run beside Kaimera -- the
+    # load was refused with "port 11512 is already held". MEASURED 2026-09-22
+    # when the operator asked for the condense writer to live on the CPU engine
+    # while his brain runs on Kaimera, which is exactly that combination.
+    # 11510 SYCL · 11511 Vulkan · 11512/11513 Kaimera's two children · 11514 CPU.
+    child_port = 11514          # its own child, so CPU can sit beside SYCL+Vulkan+Kaimera
 
     #: measured peak on a QUIET box; override per-load with {"threads": N}
     default_threads = 16

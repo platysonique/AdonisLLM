@@ -59,9 +59,39 @@ def available_engines() -> list[dict]:
                              else round(__import__("time").monotonic() - eng.last_used)),
             "vram_used_mb": eng.vram_used_mb(),
             "gpu_active": getattr(eng, "gpu_active", None),
+            # The per-model preferences this engine was started with. Set by
+            # _apply_prefs on load; reported here because the console cannot
+            # see an attribute it is never told about -- the engine held these
+            # and the API did not say so, which is the whole declared-not-
+            # delivered shape all over again.
+            "serving_id": (getattr(eng, "serving_id", None)
+                           if eng.loaded_model else None),
+            "prosys": getattr(eng, "prosys", None) if eng.loaded_model else None,
+            # the child's own last timings -- what the speed test is made of
+            "last_prefill_tps": getattr(eng, "last_prefill_tps", None),
+            "last_decode_tps": getattr(eng, "last_decode_tps", None),
+            "last_timings": getattr(eng, "last_timings", None),
+            "memory_store": (getattr(eng, "memory_store", None)
+                             if eng.loaded_model else None),
             # only meaningful while a model is actually up
             "loaded_ctx": (getattr(eng, "loaded_ctx", None)
                            if eng.loaded_model else None),
+            # MANAGED CONTEXT. Reported because a consumer budgets its work on
+            # these: how much of the window is pinned, whether the child is
+            # really rolling (one of four honest values -- never a bare "on"),
+            # and how many requests it serves at once. The engine held these and
+            # the API not saying so is the same declared-not-delivered bug this
+            # listing was already fixed for once.
+            "manage_context": (getattr(eng, "manage_context", False)
+                               if eng.loaded_model else False),
+            "reserve_tokens": (getattr(eng, "reserve_resolved", 0)
+                               if eng.loaded_model else None),
+            "reserve_note": (getattr(eng, "reserve_note", None)
+                             if eng.loaded_model else None),
+            "context_shift": (getattr(eng, "context_shift", None)
+                              if eng.loaded_model else None),
+            "slots": (getattr(eng, "loaded_slots", 1)
+                      if eng.loaded_model else None),
             "loaded_reasoning": (getattr(eng, "loaded_reasoning", None)
                                  if eng.loaded_model else None),
             "loaded_reasoning_effort": (getattr(eng, "loaded_reasoning_effort", None)

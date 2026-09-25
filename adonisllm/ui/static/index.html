@@ -5,1603 +5,1269 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AdonisLLM</title>
 <style>
-  :root{--bg:#131722;--panel:#1a2030;--edge:#2c3550;--fg:#dce3f2;--dim:#8b96ad;
-        --acc:#4f8ff7;--good:#3fcf8e;--warn:#f7b955;--bad:#f76c6c;--mono:ui-monospace,"Cascadia Mono","JetBrains Mono","DejaVu Sans Mono",monospace;
-    /* Operator, 2026-09-07: the mono packed everything so tight it strained
-       to read. Mono now earns its place only where character alignment
-       actually matters -- log lines, ids, paths, numeric knobs. Everything
-       else gets a proper UI face with real line-height. */
-    --ui:system-ui,-apple-system,"Segoe UI",Inter,Roboto,"Helvetica Neue",sans-serif}
-  *{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;
-     scrollbar-color:#323d5c transparent}
+  :root{--bg:#0F131A;--bg2:#0B0E14;--panel:#131A26;--panel2:#11161F;--edge:#222C3C;--edge2:#2E3A4D;
+        --fg:#E9EEF6;--dim:#8B9BB4;--dim2:#A9B8CE;--faint:#64748B;
+        --blue:#5AA9FF;--blueBg:#121C29;--blueEdge:#27405F;
+        --amber:#F2A65A;--amberBg:#211A12;--amberEdge:#5A4527;--gold:#F2C55A;
+        --violet:#8C6FD6;--violetLt:#C2A9F5;--violetBg:#171426;--violetEdge:#3F3560;
+        --green:#45D391;--greenLt:#8FD3B0;--greenBg:#12211B;--greenEdge:#245139;
+        --red:#E98A9C;--redBg:#1E1318;--redEdge:#5A2F3A;
+        --mono:"IBM Plex Mono",ui-monospace,"DejaVu Sans Mono",monospace;
+        --ui:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+        --disp:Archivo,var(--ui)}
+  *{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:#2A3547 transparent}
   ::-webkit-scrollbar{width:9px;height:9px}
-  ::-webkit-scrollbar-track{background:transparent}
-  ::-webkit-scrollbar-thumb{background:#323d5c;border-radius:5px;
-    border:2px solid var(--bg)}
-  ::-webkit-scrollbar-thumb:hover{background:#4f8ff7}
-  body{background:var(--bg);color:var(--fg);font:14.5px/1.62 var(--ui);min-height:100vh;
-       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-  header{padding:10px 20px;border-bottom:1px solid var(--edge)}
-  .hrow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-  header h1{font-size:18px;letter-spacing:.5px}
-  header .tag{color:var(--dim);font-size:12px}
-  #srv{display:flex;gap:18px;flex-wrap:wrap;margin-top:7px;font:12.5px/1.5 var(--ui)}
-  #srv .kv{color:var(--dim)} #srv .kv b{color:var(--fg);font-weight:600}
-  #srv .kv b.on{color:var(--good)} #srv .kv b.warn{color:var(--warn)}
-  main{display:grid;grid-template-columns:360px 1fr 6px var(--rightw,300px);height:calc(100vh - 84px)}
-  /* Drag handle for the right column. It is its own grid column rather than an
-     absolutely-positioned strip, because the sections scroll and an absolute
-     child would scroll away with the content. */
-  #rgrip{cursor:col-resize;background:var(--edge);opacity:.55;touch-action:none}
-  #rgrip:hover,#rgrip.dragging{background:var(--acc);opacity:1}
-  section{border-right:1px solid var(--edge);overflow-y:auto;padding:14px}
-  section:last-child{border-right:none}
-  h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin:12px 0 8px}
-  input,textarea,select,button{background:#151b29;color:var(--fg);border:1px solid var(--edge);
-    border-radius:6px;padding:7px 9px;font:inherit;width:100%}
-  select{width:auto}
-  button{cursor:pointer;width:auto;background:var(--acc);border:none;color:#fff;font-weight:600}
-  button.ghost{background:transparent;border:1px solid var(--edge);color:var(--dim)}
-  button.danger{background:#5a2430}
-  button:disabled{opacity:.4;cursor:default}
-  .row{display:flex;gap:6px;margin:6px 0;align-items:center}
-  .card{background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:9px 11px;margin:7px 0;cursor:pointer}
-  .card .id{font:12.5px/1.5 var(--mono);word-break:break-all;letter-spacing:.1px}
-  .card .meta{color:var(--dim);font-size:11px;margin-top:3px}
-  .card.sel{border-color:var(--acc)}
-  .pill{display:inline-block;border-radius:20px;padding:1px 8px;font-size:10px;margin-left:6px}
-  .pill.fit{background:#11301f;color:var(--good)} .pill.tight{background:#332511;color:var(--warn)}
-  .pill.loaded{background:#11301f;color:var(--good)} .pill.unloaded{background:#1c2233;color:var(--dim)}
-  #modelcard{background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:12px;margin-bottom:10px}
-  #modelcard table{font:13px/1.65 var(--ui);border-collapse:collapse;width:100%}
-  #modelcard td{padding:2px 8px 2px 0;color:var(--dim);vertical-align:top}
-  #modelcard td:last-child{color:var(--fg);word-break:break-all}
-  /* Center is a flex column so the CHAT gets the leftover height. Before this
-     the log card's fixed height ate the playground. */
-  section#center{display:flex;flex-direction:column;min-height:0}
-  /* The model card is tall (table + sizer). Uncapped it swallowed the column
-     and left the playground at its 180px floor -- the operator's "practically
-     no chat area". Bound it and give it its own scroll. */
-  #modelcard{flex:0 0 auto;max-height:28vh;overflow-y:auto}
-  #chatlog{display:flex;flex-direction:column;gap:10px;padding-bottom:12px;
-           flex:1 1 auto;min-height:240px;overflow-y:auto}
-  #logcard{flex:0 0 auto}
-  /* drag the bottom edge to trade log height for chat height */
-  #logbody{resize:vertical}
-  #logcard.collapsed #logbody{display:none}
-  .msg{max-width:88%;border-radius:10px;padding:9px 12px;white-space:pre-wrap;word-break:break-word}
-  .msg.user{align-self:flex-end;background:#1d2c4d}
-  .msg.assistant{align-self:flex-start;background:var(--panel);border:1px solid var(--edge)}
-  #composer{display:flex;gap:8px;position:sticky;bottom:0;background:var(--bg);padding:10px 0}
-  #composer textarea{flex:1;resize:vertical;min-height:44px}
-  .knob{display:grid;grid-template-columns:1fr 74px;align-items:center;gap:6px;margin:4px 0}
-  .knob label{font-size:12px;color:var(--dim)}
-  .knob input{padding:4px 6px;font:12.5px var(--mono)}
-  details{margin:8px 0}
-  summary{cursor:pointer;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:1px}
-  #status{font:12px/1.5 var(--ui);color:var(--dim);margin-top:6px;min-height:15px}
-  .eng{font:12.5px/1.72 var(--ui)} .eng b.on{color:var(--good)} .eng b.off{color:var(--bad)}
-  /* Left column = independent module cards. Each scrolls INSIDE itself so a
-     long HF search can never push the on-disk list off the screen. */
-  .module{background:var(--panel);border:1px solid var(--edge);border-radius:10px;
-          padding:10px 11px;margin:0 0 12px}
-  .module>h2{margin:0 0 7px}
-  .modbody{overflow-y:auto;overscroll-behavior:contain}
-  .modbody.tall{max-height:320px}
-  .modbody.mid{max-height:230px}
-  .modbody.short{max-height:170px}
-  .modempty{color:var(--dim);font-size:11px;padding:6px 2px}
-  .eng .clickable{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
-  .eng .clickable:hover{color:var(--acc)}
-  .tok{color:var(--good)}
-  .filerow{display:flex;justify-content:space-between;align-items:center;gap:8px;
-    font:12px var(--mono);padding:4px 0;border-bottom:1px solid var(--edge)}
-  /* ---------- education layer ---------- */
-  .qm{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;
-    border-radius:50%;background:#242c42;color:var(--dim);font-size:10px;cursor:help;
-    margin-left:5px;flex:none}
-  #tip{position:fixed;z-index:60;max-width:360px;background:#1a2233;border:1px solid var(--acc);
-    border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;display:none;
-    box-shadow:0 8px 30px rgba(0,0,0,.5)}
-  #tip .nerd{color:var(--fg)} #tip .plain{color:#9fbfae;margin-top:5px}
-  #tip .ex{color:var(--dim);margin-top:5px;font:12px/1.6 var(--mono)}
-  #helpbtn{margin-left:8px;background:transparent;border:1px solid var(--edge);color:var(--dim)}
-  #help,#endpoints{position:fixed;top:4%;bottom:4%;left:50%;transform:translateX(-50%);
-    width:min(860px,94vw);z-index:50;background:var(--bg);border:1px solid var(--acc);
-    border-radius:12px;padding:24px 34px;overflow-y:auto;display:none}
-  #help h1{font-size:20px;margin-bottom:4px}
-  #help .sub,#help h3,#help .nerd,#help .plain,#help .ex{max-width:68ch}
-  #help .sub{color:var(--dim);font-size:13px;margin-bottom:16px}
-  #help h3{color:#7fa3dd;margin:18px 0 6px;font-size:15px}
-  #help .nerd{color:#c9d3e6;line-height:1.55}
-  #help .plain{color:#9fbfae;margin-top:4px;line-height:1.55}
-  #help .plain::before{content:"— plainly: ";color:var(--dim)}
-  #help .ex{color:var(--dim);font:12px var(--mono);margin-top:4px;padding-left:10px;
-    border-left:2px solid var(--edge)}
-  #help .close{position:sticky;float:right;top:0;background:var(--panel)}
-  #endpoints h1{font-size:20px;margin-bottom:4px}
-  #endpoints .sub{color:var(--dim);font-size:13px;margin-bottom:16px;max-width:68ch}
-  #endpoints h3{color:#7fa3dd;margin:18px 0 6px;font-size:15px}
-  #endpoints .nerd{color:#c9d3e6;line-height:1.55;max-width:68ch}
-  #endpoints .plain{color:#9fbfae;margin-top:4px;line-height:1.55;max-width:68ch}
-  #endpoints .plain::before{content:"— plainly: ";color:var(--dim)}
-  #endpoints .ex{color:var(--dim);font:12px var(--mono);margin-top:4px;padding-left:10px;
-    border-left:2px solid var(--edge);max-width:68ch;white-space:pre-wrap}
-  #endpoints .close{position:sticky;float:right;top:0;background:var(--panel)}
-  .mth{display:inline-block;font:10px var(--mono);border-radius:4px;padding:1px 6px;
-    margin-right:7px;background:#233047;color:#8fb4e8;vertical-align:middle}
-  .ep{background:var(--panel);border:1px solid var(--edge);border-radius:8px;
-    padding:12px 14px;margin:14px 0;max-width:72ch}
-  .ep .nerd{margin-top:8px}
-  .ep .ex{margin-top:8px}
-  #endpoints h3{margin:26px 0 10px}
+  ::-webkit-scrollbar-thumb{background:#2A3547;border-radius:5px;border:2px solid var(--bg)}
+  body{background:var(--bg);color:var(--fg);font:14px/1.6 var(--ui);height:100vh;overflow:hidden;
+       display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+  h1,h2,h3{font-family:var(--disp);font-weight:600}
+  a{color:#7FB4FF;text-decoration:none} a:hover{text-decoration:underline}
+  input,textarea,select,button{font:inherit;color:var(--fg);background:#0F141D;
+    border:1px solid var(--edge2);border-radius:8px;padding:9px 11px}
+  textarea{resize:vertical;line-height:1.6}
+  select{cursor:pointer}
+  button{cursor:pointer;background:transparent;border:1px solid var(--edge2);color:var(--dim2);font-weight:600}
+  button:hover:not(:disabled){color:var(--fg);border-color:var(--blue)}
+  button.primary{background:var(--blue);border:none;color:#071019}
+  button.primary:hover{filter:brightness(1.08)}
+  button.danger{border-color:#4A2F35;color:#E0A8A8}
+  button.sm{padding:6px 12px;font-size:12.5px}
+  button:disabled{opacity:.42;cursor:default}
+  label{font-size:13px}
+  .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .dim{color:var(--dim)} .faint{color:var(--faint);font-size:12px}
+  .mono{font-family:var(--mono)}
+  .card{border:1px solid var(--edge);border-radius:12px;background:var(--panel);padding:16px 18px}
+  .pill{display:inline-block;border-radius:20px;padding:2px 10px;font-size:11px;font-weight:600}
+  .pill.on{background:var(--green);color:#071019}
+  .pill.off{background:#1C2836;color:var(--dim)}
+  .sect{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+
+  header{flex:0 0 auto;border-bottom:1px solid var(--edge);padding:10px 18px;display:flex;align-items:center;gap:14px}
+  header .brand{font-family:var(--disp);font-size:16px;font-weight:600}
+  #srv{font-size:12.5px;color:var(--dim);display:flex;gap:16px;flex-wrap:wrap}
+  #srv b{color:var(--fg);font-weight:600}
+
+  #shell{flex:1 1 auto;min-height:0;display:flex}
+  #side{width:230px;flex:0 0 auto;border-right:1px solid var(--edge);background:var(--bg2);
+        padding:14px 12px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
+  .navitem{padding:9px 11px;border-radius:8px;font-size:13.5px;color:var(--dim2);cursor:pointer}
+  .navitem:hover{background:#141B26;color:var(--fg)}
+  .navitem.on{background:#17202E;color:var(--fg);font-weight:600}
+  .fav{padding:8px 11px;border-radius:7px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+  .fav:hover{background:#141B26}
+  .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:#2E3A4D}
+  .dot.up{background:var(--green)}
+
+  main{flex:1 1 auto;min-width:0;position:relative}
+  .pane{position:absolute;inset:0;display:none;flex-direction:column;min-height:0}
+  .pane.on{display:flex}
+  .scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:22px 26px}
+
+  .sheet{position:fixed;inset:0;z-index:60;background:rgba(6,9,14,.72);display:none;
+         align-items:center;justify-content:center;padding:28px}
+  .sheet.on{display:flex}
+  .sheetbox{width:min(720px,96vw);max-height:92vh;overflow-y:auto;border:1px solid var(--edge2);
+            border-radius:16px;background:var(--panel);box-shadow:0 30px 70px rgba(0,0,0,.6)}
+  .wide{width:min(1180px,97vw)}
+
+  .warn{display:flex;gap:11px;padding:12px 14px;border-radius:10px;
+        background:var(--redBg);border:1px solid var(--redEdge);color:#F0B7C2;font-size:13px;line-height:1.5}
+  .note{display:flex;gap:11px;padding:12px 14px;border-radius:10px;font-size:12.5px;line-height:1.55}
+  .note.good{background:var(--greenBg);border:1px solid var(--greenEdge);color:#C8E6D6}
+  .note.caution{background:#1F1810;border:1px solid var(--amberEdge);color:#D8C3A0}
+
+  .knob{padding:11px 13px;border-radius:10px;background:#141B26;margin-bottom:9px}
+  .knob.src{background:#17202E;border:1px solid var(--blueEdge)}
+  .knob.fix{background:#1F1810;border:1px solid var(--amberEdge)}
+  .knob .top{display:flex;align-items:baseline;gap:8px}
+  .knob .nm{font-size:13.5px;font-weight:600}
+  .knob .val{margin-left:auto;font-size:13.5px;font-family:var(--mono)}
+  .knob input[type=range]{width:100%;margin:9px 0 4px;accent-color:var(--blue)}
+  .knob .lim{display:flex;justify-content:space-between;font-size:10.5px;color:var(--faint)}
+  .knob .why{font-size:11.5px;color:var(--dim);margin-top:5px;line-height:1.45}
+
+  #tip{position:fixed;z-index:90;max-width:360px;display:none;pointer-events:none;
+       border:1px solid var(--blueEdge);border-radius:11px;background:#16202E;padding:14px 16px;
+       box-shadow:0 18px 44px rgba(0,0,0,.55)}
+  #tip .t{font-family:var(--disp);font-size:15px;font-weight:600}
+  #tip .w{font-size:13px;margin-top:8px;line-height:1.55}
+  #tip .a{font-size:12.5px;color:#C3D3E8;margin-top:9px;padding:9px 11px;border-radius:8px;
+          background:#101823;line-height:1.55}
+  #tip .l{display:flex;gap:18px;margin-top:9px;font-size:11.5px;color:var(--dim)}
+  #tip .l b{display:block;color:var(--fg);font-size:13px;font-weight:600}
+
+  #chatscroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:22px 0;display:flex;flex-direction:column;gap:18px}
+  .msg{max-width:min(74ch,86%);border-radius:14px;padding:12px 16px;white-space:pre-wrap;
+       word-break:break-word;line-height:1.65;align-self:flex-start;background:var(--panel);border:1px solid var(--edge)}
+  .msg.me{align-self:flex-end;background:#1B2740;border:none}
+  .think{align-self:flex-start;max-width:min(74ch,86%);background:var(--panel2);border:1px dashed var(--edge2);
+         border-radius:11px;padding:8px 13px;color:var(--dim);font-size:12.5px}
+  .think .body{white-space:pre-wrap;margin-top:6px;line-height:1.55}
+  .receipt{align-self:flex-start;max-width:min(74ch,86%);margin-top:-8px;font-size:12.5px;
+           display:flex;gap:10px;align-items:center;padding:10px 13px;border-radius:10px;
+           background:var(--greenBg);border:1px solid var(--greenEdge);color:#C8E6D6}
+
+  #logbody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 20px;font:12.5px/1.7 var(--mono)}
+  #netfield{position:relative}
+  .node{position:absolute;width:172px;padding:10px 12px;border-radius:10px;cursor:pointer;
+        font-size:12.5px;user-select:none;background:#1C2333;border:1.5px solid var(--edge2)}
+  .node.sys{background:#1D2C47;border-color:var(--blue)}
+  .node.sel{border-color:var(--green);background:#1F2E29}
+  .node.ghost{background:#251820;border:1.5px dashed #C4566A;color:#E9A8B4}
+  .node b{display:block;font-size:13px}
+  .node span{color:var(--dim);font-size:10.5px}
 </style>
 </head>
 <body>
 <header>
-  <div class="hrow"><h1>AdonisLLM</h1><span class="tag">server-first · Arc-native · every knob</span>
-    <button id="helpbtn" onclick="toggleHelp()">HELP</button>
-    <button id="restartbtn" onclick="restartServer()"
-      title="restart the AdonisLLM server — unloads models, comes back on its own in a few seconds">⟳ Restart</button>
-    <button id="shutbtn" class="danger" onclick="shutdownServer()"
-      title="stop the AdonisLLM server — under systemd it STAYS down until you start it again">⏻ Shut down</button></div>
-  <div id="srv">loading server info…</div>
+  <span class="brand">AdonisLLM</span>
+  <div id="srv" class="dim">connecting…</div>
+  <span style="margin-left:auto"></span>
+  <button class="sm" onclick="openPalette()">⌘K</button>
+  <button class="sm" onclick="restartServer()" title="restart the server — models unload, it comes back on its own">⟳ Restart</button>
+  <button class="sm danger" onclick="shutdownServer()" title="stop the server — it STAYS down">⏻ Shut down</button>
 </header>
-<main>
-  <!-- ============ LEFT: models ============ -->
-  <section>
-    <div class="module">
-      <h2>HuggingFace access</h2>
-      <div class="row">
-        <input id="hftoken" type="password" placeholder="HF token (optional — for gated/private)">
-        <button class="ghost" onclick="saveToken()">Save</button>
+
+<div id="shell">
+  <nav id="side">
+    <button class="sm" style="text-align:left;margin-bottom:12px" onclick="openPalette()">
+      Search everything <span class="faint" style="float:right">⌘K</span></button>
+    <div class="sect" style="padding:0 6px 6px">★ Favorites</div>
+    <div id="favs"></div>
+    <div style="height:12px"></div>
+    <div class="navitem on" data-go="chat" onclick="go('chat')">Chats</div>
+    <div class="navitem" data-go="models" onclick="go('models')">Models</div>
+    <div class="navitem" data-go="prosys" onclick="go('prosys')">ProSys</div>
+    <div class="navitem" data-go="activity" onclick="go('activity')">Activity</div>
+    <div class="navitem" data-go="speed" onclick="go('speed')">Speed test</div>
+    <div style="margin-top:auto;padding:10px 6px 0" class="faint">
+      Four places. Nothing is mapped to anything behind your back.</div>
+  </nav>
+
+  <main>
+    <!-- ============ CHAT ============ -->
+    <div class="pane on" id="pane-chat">
+      <div style="flex:0 0 auto;border-bottom:1px solid var(--edge);padding:11px 26px;display:flex;
+                  align-items:center;gap:13px" id="inforce"></div>
+      <div style="flex:1 1 auto;min-height:0;display:flex">
+        <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding:0 26px">
+          <div id="chatscroll"></div>
+          <div style="flex:0 0 auto;padding-bottom:18px">
+            <div class="card" style="padding:12px 15px">
+              <label for="prompt" style="position:absolute;width:1px;height:1px;overflow:hidden">Message</label>
+              <textarea id="prompt" rows="2" placeholder="Write a message…"
+                        style="width:100%;border:none;background:transparent;padding:0"></textarea>
+              <div class="row" style="margin-top:10px">
+                <span id="ctxuse" class="faint"></span>
+                <button class="sm" onclick="newChat()">New conversation</button>
+                <button class="sm" onclick="clearContext()" title="forget the conversation without reloading the model">Clear context</button>
+                <span style="margin-left:auto"></span>
+                <button id="send" class="primary" onclick="send()">Send</button>
+                <button id="stop" class="danger" onclick="stopGen()" style="display:none">Stop</button>
+              </div>
+            </div>
+            <div id="status" class="faint" style="margin-top:7px;min-height:16px"></div>
+          </div>
+        </div>
+        <aside style="width:300px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto">
+          <div class="sect">Sampling</div>
+          <div class="faint" style="margin:4px 0 10px">Hover any name for what it does.</div>
+          <div id="knobs"></div>
+        </aside>
       </div>
-      <div id="tokstate" class="tag"></div>
-      <div style="border-top:1px solid var(--edge);margin:9px 0 7px"></div>
-      <div class="row" style="align-items:center">
-        <span class="tag">API key</span>
-        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="keyGen()">Create</button>
-        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="keyClear()">Turn off</button>
+    </div>
+
+    <!-- ============ MODELS ============ -->
+    <div class="pane" id="pane-models">
+      <div class="scroll">
+        <div class="row" style="margin-bottom:14px">
+          <h1 style="font-size:23px">Models</h1>
+          <span id="diskcount" class="dim" style="font-size:13px"></span>
+          <span style="margin-left:auto"></span>
+          <input id="modelq" placeholder="filter…" style="max-width:220px" oninput="renderModels()">
+          <button class="sm" onclick="refreshModels(true)">↻ Rescan</button>
+        </div>
+        <div id="engines" style="margin-bottom:16px"></div>
+        <div id="models"></div>
       </div>
-      <div id="keystate" class="tag" style="word-break:break-all"></div>
     </div>
 
-    <div class="module">
-      <h2>Search HuggingFace</h2>
-      <div class="row">
-        <input id="hfq" placeholder="search HF… (e.g. Qwen3.6 GGUF)" onkeydown="if(event.key==='Enter')hfSearch()">
-        <button onclick="hfSearch()">Search</button>
+    <!-- ============ PROSYS ============ -->
+    <div class="pane" id="pane-prosys">
+      <div style="flex:1 1 auto;min-height:0;display:flex">
+        <div style="width:230px;flex:0 0 auto;border-right:1px solid var(--edge);padding:16px;overflow-y:auto">
+          <div class="row" style="margin-bottom:10px">
+            <h2 style="font-size:15px">ProSys</h2>
+            <button class="sm" style="margin-left:auto" onclick="newProSys()">＋ New</button>
+          </div>
+          <div id="proslist"></div>
+          <div class="faint" style="margin-top:14px;line-height:1.5">
+            A ProSys is one system prompt plus pieces that link to each other. It belongs to nothing —
+            any number of models can use the same one at once.</div>
+        </div>
+        <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column">
+          <div class="row" style="flex:0 0 auto;padding:12px 18px;border-bottom:1px solid var(--edge)">
+            <b id="prostitle" style="font-family:var(--disp);font-size:16px">no ProSys</b>
+            <span id="prossub" class="faint"></span>
+            <span style="margin-left:auto"></span>
+            <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
+            <button class="sm" onclick="netTidy()">⤢ Tidy</button>
+          </div>
+          <div class="faint" style="flex:0 0 auto;padding:7px 18px">
+            click a piece to edit it · right-click to delete · <span style="color:#E98A9C">red dashed = linked but never written</span></div>
+          <div style="flex:1 1 auto;min-height:0;overflow:auto;background:
+               radial-gradient(circle at 1px 1px,#1B2230 1px,transparent 0) 0 0/26px 26px">
+            <div id="netfield"><svg id="netsvg" style="position:absolute;inset:0;pointer-events:none"></svg></div>
+          </div>
+        </div>
+        <aside style="width:360px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto"
+               id="netedit"></aside>
       </div>
-      <div id="hfresults" class="modbody tall"></div>
-      <div id="hffiles" class="modbody mid"></div>
     </div>
 
-    <div class="module">
-      <h2>Downloading <span id="dlcount" class="tag"></span></h2>
-      <div id="dljobs" class="modbody short"></div>
-    </div>
-
-    <div class="module">
-      <h2>On disk <span id="diskcount" class="tag"></span>
-        <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="refreshModels(true)">↻ Refresh</button> <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="restoreLast()" title="reload the last model with the settings it had">↺ Restore last</button></h2>
-      <div id="models" class="modbody tall"></div>
-    </div>
-  </section>
-
-  <!-- ============ CENTER: card + playground ============ -->
-  <section id="center">
-    <div id="modelcard" style="display:none"></div>
-    <h2>Playground <span id="curmodel" class="tag"></span></h2>
-    <div id="chatlog"></div>
-    <div id="composer">
-      <textarea id="prompt" onfocus="LAST_TA=this" placeholder="Pick a model, Load it, then chat… (Enter sends · Shift+Enter = new line)"></textarea>
-      <button id="send" onclick="send()" disabled>Send</button>
-    </div>
-    <div id="status"></div>
-
-    <div class="module" id="logcard" style="margin-top:12px">
-      <h2><span style="cursor:pointer" onclick="logCollapse()" title="collapse / expand">▾</span> Live log
-        <select id="logsrc" onchange="logSwitch()" style="font-size:11px;padding:2px 6px">
-          <option value="model">model (what it thinks &amp; says)</option>
+    <!-- ============ ACTIVITY ============ -->
+    <div class="pane" id="pane-activity">
+      <div class="row" style="flex:0 0 auto;padding:12px 20px;border-bottom:1px solid var(--edge)">
+        <h2 style="font-size:15px">Activity</h2>
+        <span id="livedot" class="pill on">streaming</span>
+        <span id="livespeed" class="faint"></span>
+        <span style="margin-left:auto"></span>
+        <select id="logsrc" onchange="logSwitch()">
+          <option value="model">what it thinks &amp; says</option>
           <option value="server">server</option>
-          <option value="llamacpp_sycl">llamacpp_sycl child</option>
-          <option value="llamacpp_vulkan">llamacpp_vulkan child</option>
+          <option value="llamacpp_sycl">sycl child</option>
+          <option value="llamacpp_vulkan">vulkan child</option>
+          <option value="llamacpp_cpu">cpu child</option>
           <option value="kaimera">kaimera child</option>
         </select>
-        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="logToggle()"><span id="logpausetxt">pause</span></button>
-        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="logClear()">clear</button>
-        <button class="ghost" style="font-size:11px;padding:2px 8px" onclick="logExport()">⭳ export</button>
-        <span id="logstate" class="tag"></span>
-      </h2>
-      <div id="logbody" class="modbody" style="height:17vh;max-height:60vh;font:12px/1.6 var(--mono);
-           background:var(--bg);border:1px solid var(--edge);border-radius:6px;padding:7px"></div>
+        <button class="sm" onclick="logToggle()"><span id="logpause">pause</span></button>
+        <button class="sm" onclick="logClear()">clear</button>
+      </div>
+      <div id="logbody"></div>
     </div>
-  </section>
+    <!-- ============ SPEED TEST ============ -->
+    <div class="pane" id="pane-speed">
+      <div class="scroll">
+        <div class="row" style="margin-bottom:6px">
+          <h1 style="font-size:23px">Speed test</h1>
+          <span class="dim" style="font-size:13.5px">write something, send it, and watch every part of the machine as it happens</span>
+          <span style="margin-left:auto"></span>
+          <span id="boxload"></span>
+        </div>
 
-  <div id="rgrip" title="drag to resize · double-click to reset"></div>
+        <div class="card" style="margin-top:14px;padding:13px 16px">
+          <label for="bprompt" style="position:absolute;width:1px;height:1px;overflow:hidden">Test prompt</label>
+          <textarea id="bprompt" rows="3" style="width:100%;border:none;background:transparent;padding:0"
+            placeholder="Type a prompt, or load the standard one…"></textarea>
+          <div class="row" style="margin-top:11px">
+            <button class="sm" onclick="loadStdBench()">Use the standard test</button>
+            <label class="row" style="cursor:pointer;gap:6px"><input type="checkbox" id="bruns" checked
+              style="width:15px;height:15px;accent-color:var(--blue)"> Run 3 times</label>
+            <label class="row" style="cursor:pointer;gap:6px"><input type="checkbox" id="bdiscard" checked
+              style="width:15px;height:15px;accent-color:var(--blue)"> Throw away the first</label>
+            <span class="faint">the first run pays for warming up</span>
+            <span style="margin-left:auto"></span>
+            <button id="bgo" class="primary" onclick="runBench()">Send</button>
+            <button id="bstop" class="danger" onclick="stopBench()" style="display:none">Stop</button>
+          </div>
+          <div id="bstdnote" class="faint" style="margin-top:8px"></div>
+        </div>
 
-  <!-- ============ RIGHT: engines + system prompt + params ============ -->
-  <section id="rightcol">
-    <div id="alerts" style="display:none;border:1px solid var(--bad);border-radius:8px;padding:8px;margin-bottom:8px">
-      <div class="row" style="justify-content:space-between">
-        <b style="color:var(--bad)">Needs your attention</b>
-        <button class="ghost" onclick="clearAlerts()">dismiss</button></div>
-      <div id="alertlist"></div>
+        <div id="bnums" class="row" style="margin-top:14px;gap:12px;align-items:stretch"></div>
+        <div id="bchartwrap" class="card" style="margin-top:14px;display:none">
+          <div class="row"><span class="sect">Words per second, as it writes</span>
+            <span id="bchartnote" class="faint" style="margin-left:auto"></span></div>
+          <div id="bchart" style="display:flex;align-items:flex-end;gap:2px;height:130px;margin-top:12px"></div>
+        </div>
+        <div id="bwhere" style="margin-top:14px"></div>
+        <div id="bruns_out" style="margin-top:14px"></div>
+        <div id="bgrade" style="margin-top:14px"></div>
+      </div>
     </div>
-    <h2>Engines</h2><div id="engines" class="eng">…</div>
-    <h2>Names <span id="namesfor" class="tag"></span></h2>
-    <div class="tag" style="margin:-4px 0 6px;line-height:1.45">
-      A loaded model answers to its own <b>model id</b> AND to every <b>nickname</b> on it.
-      Click a loaded model in Engines above, then click one of its names here to open
-      that name's project editor — one model, several purposes.</div>
-    <div id="namelist"></div>
-  </section>
-</main>
-<div id="netmap" style="display:none;position:fixed;inset:3% 4%;z-index:60;background:var(--panel);border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;overflow:hidden">
-  <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--edge)">
-    <h1 style="font-size:16px">🕸 <span id="netfor"></span></h1>
-    <span class="tag">uses project</span>
-    <select id="netprojsel" onchange="setBinding()"><option value="">— none (no project) —</option></select>
-    <button class="ghost" onclick="netNewProject()">+ New</button>
-    <span class="tag" id="netproj"></span>
-    <span class="tag">drag nodes · click to edit · right-click to delete · red = missing (click to create it)</span>
-    <button class="ghost" style="margin-left:auto" onclick="netNew()">+ new reference</button>
-    <button class="ghost" onclick="$('netmap').style.display='none'">✕ close</button></div>
-  <div id="netwrap" style="position:absolute;inset:58px 460px 0 0;overflow:auto">
-    <div id="netfield" style="position:relative;width:1600px;height:1200px">
-      <svg id="netsvg" width="1600" height="1200" style="position:absolute;inset:0;pointer-events:none"></svg>
-    </div></div>
-  <div id="netedit" style="position:absolute;top:58px;right:0;bottom:0;width:460px;border-left:1px solid var(--edge);padding:10px;display:flex;flex-direction:column;gap:6px;overflow:auto">
-    <input id="netname" placeholder="reference name">
-    <textarea id="netbody" style="flex:1;resize:none" placeholder="content — [[other-refs]] become lines on the map"></textarea>
-    <div class="row"><button onclick="netSave()">Save</button>
-      <button class="ghost" onclick="netInsert()">⇤ insert into prompt</button></div>
-    <div id="netstatus" class="tag"></div>
-    <details id="netparamswrap">
-      <summary style="cursor:pointer;font-size:12px">Parameters <span class="tag">this project's sampler defaults</span></summary>
-      <div class="tag" style="margin:4px 0;line-height:1.4">Blank = no opinion, the server's own default stands.
-        An explicit value in a request always wins over these.</div>
-      <div id="netparams" style="display:grid;grid-template-columns:1fr 1fr;gap:3px"></div>
-      <div class="row" style="margin-top:5px"><button class="ghost" onclick="netSaveParams()">Save parameters</button>
-        <span id="netparamstate" class="tag"></span></div></details>
-    <div style="border-top:1px solid var(--edge);margin:4px 0"></div>
-    <!-- Everything that used to sit in the right column lives here now: the
-         operator's call -- the editor window is where a project is edited, so
-         the prompt, its references and the knobs belong in it, not beside it.
-         Element ids are unchanged, so every handler that already worked still
-         works; only the place they are rendered moved. -->
-    <select id="proj" onchange="pickProject()" style="display:none">
-      <option value="">— no project —</option></select>
-    <div class="tag" style="margin:2px 0">system prompt</div>
-    <textarea id="sys" rows="4" placeholder="You are AdonisLLM… (use [[ref-name]] anywhere)"
-      onblur="saveProjSystem()" onfocus="LAST_TA=this" style="width:100%"></textarea>
-    <div id="refpills"></div>
-    <div class="row"><button class="ghost" onclick="toggleRefPanel()">+ Ref</button></div>
-    <div id="refpanel" style="display:none;border:1px solid var(--edge);border-radius:8px;padding:8px;margin:6px 0">
-      <div id="reflist" style="margin-bottom:6px"></div>
-      <input id="refname" placeholder="new reference name…" style="width:100%;margin-bottom:4px">
-      <textarea id="refbody" rows="3" placeholder="reference content… (may itself contain [[other-refs]])" style="width:100%"></textarea>
-      <div class="row"><button onclick="saveRef()">Save &amp; insert</button>
-        <button class="ghost" onclick="toggleRefPanel()">close</button></div>
-    </div>
-    <details id="netsampwrap"><summary style="cursor:pointer;font-size:12px">Sampling <span class="tag">this request</span></summary>
-      <div id="knobs"></div>
-      <details><summary>Advanced (DRY · XTC · Mirostat)</summary><div id="knobs2"></div></details>
-      <details><summary>Structured output</summary>
-        <div class="knob"><label>GBNF grammar</label></div><textarea id="grammar" rows="3" style="width:100%"></textarea>
-        <div class="knob"><label>JSON schema</label></div><textarea id="jschema" rows="3" style="width:100%"></textarea>
-      </details></details>
-  </div>
+  </main>
 </div>
+
+<!-- ============ LOAD DIALOG ============ -->
+<div class="sheet" id="loadsheet"><div class="sheetbox" style="padding:24px 28px">
+  <h1 id="loadtitle" style="font-size:22px">Start a model</h1>
+  <p class="dim" style="font-size:13.5px;margin-top:7px">
+    These are this model's preferences. Tick a box to keep it for next time.</p>
+
+  <div style="margin-top:20px">
+    <label for="lid" style="font-weight:600">Model ID</label>
+    <p class="faint" style="margin:4px 0 8px">The name your apps ask for. Leave blank and the file name is used.</p>
+    <input id="lid" style="width:100%" oninput="idCheck()" placeholder="(blank — use the file name)">
+    <div id="idwarn" style="margin-top:8px"></div>
+    <label class="row" style="margin-top:9px;cursor:pointer">
+      <input type="checkbox" id="rid" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
+  </div>
+
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
+    <label for="lpros" style="font-weight:600">ProSys</label>
+    <p class="faint" style="margin:4px 0 8px">Standing instructions. Starts on None. Other models may use the same one at once.</p>
+    <div class="row" style="flex-wrap:nowrap">
+      <select id="lpros" style="flex:1 1 auto"></select>
+      <button class="sm" onclick="editProSysFromLoad()">Edit</button>
+      <button class="sm" onclick="newProSys(true)">New</button>
+    </div>
+    <label class="row" style="margin-top:9px;cursor:pointer">
+      <input type="checkbox" id="rpros" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
+  </div>
+
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
+    <label for="lmem" style="font-weight:600">Memory</label>
+    <select id="lmem" style="width:100%;margin-top:8px"></select>
+    <label class="row" style="margin-top:9px;cursor:pointer">
+      <input type="checkbox" id="rmem" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
+  </div>
+
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
+    <label class="row" style="cursor:pointer;font-weight:600">
+      <input type="checkbox" id="lmanage" style="width:15px;height:15px;accent-color:var(--blue)"
+        onchange="manageToggle()"> Manage context automatically</label>
+    <div class="faint" style="margin-top:5px">Keeps this model inside its window instead of
+      refusing when the conversation fills it. Its instructions are pinned and never rolled away;
+      the older part of the conversation is shortened as needed.</div>
+    <div id="managebox" style="margin-top:10px;display:none">
+      <label for="lreserve">Reserve for instructions</label>
+      <input id="lreserve" placeholder="auto" style="width:100%;margin-top:6px">
+      <div class="faint" style="margin-top:5px">Leave on <b>auto</b> and it measures them —
+        the system prompt plus every tool the app sends, as the model really sees them.
+        A number here overrides that. It can never be more than half the window.</div>
+    </div>
+    <label class="row" style="margin-top:9px;cursor:pointer">
+      <input type="checkbox" id="rmanage" style="width:15px;height:15px;accent-color:var(--blue)">
+      Remember for next load</label>
+  </div>
+
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
+    <div style="font-weight:600;margin-bottom:10px">How it runs</div>
+    <div class="row" style="flex-wrap:nowrap;gap:12px">
+      <div style="flex:1 1 0"><label for="lctx" class="faint">Remembers</label>
+        <input id="lctx" type="number" step="1024" style="width:100%;margin-top:5px"></div>
+      <div style="flex:1 1 0"><label for="lengine" class="faint">Runs on</label>
+        <select id="lengine" style="width:100%;margin-top:5px">
+          <option value="auto">let it choose</option>
+          <option value="kaimera">both halves (kaimera)</option>
+          <option value="llamacpp_sycl">sycl</option>
+          <option value="llamacpp_vulkan">vulkan</option>
+          <option value="llamacpp_cpu">processor</option></select></div>
+      <div style="flex:1 1 0"><label for="lthink" class="faint">Thinks first</label>
+        <select id="lthink" style="width:100%;margin-top:5px">
+          <option value="auto">auto</option><option value="off">no</option><option value="on">yes</option></select></div>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:22px">
+    <span id="loadmsg" class="faint"></span>
+    <span style="margin-left:auto"></span>
+    <button onclick="closeSheet('loadsheet')">Cancel</button>
+    <button id="loadgo" class="primary" onclick="doLoad()">Start</button>
+  </div>
+</div></div>
+
+<!-- ============ NEW PROSYS ============ -->
+<div class="sheet" id="newsheet"><div class="sheetbox" style="padding:24px 28px">
+  <h1 style="font-size:20px">New ProSys</h1>
+  <p class="dim" style="font-size:13.5px;margin-top:7px">
+    One box to begin with. You can't add pieces until the starter is saved, so there's always
+    something for them to hang off.</p>
+  <label for="npname" style="font-weight:600;display:block;margin-top:18px">Name</label>
+  <input id="npname" style="width:100%;margin-top:6px" placeholder="what this set of instructions is for">
+  <label for="npsys" style="font-weight:600;display:block;margin-top:14px">System Prompt</label>
+  <textarea id="npsys" rows="7" style="width:100%;margin-top:6px" placeholder="You are…"></textarea>
+  <div class="row" style="margin-top:14px">
+    <button class="primary" onclick="saveNewProSys()">Save</button>
+    <button id="npaddref" disabled onclick="netAddHere()">Add Ref</button>
+    <span id="npmsg" class="faint"></span>
+    <span style="margin-left:auto"></span>
+    <button onclick="closeSheet('newsheet')">Close</button>
+  </div>
+  <div class="faint" style="margin-top:9px">Add Ref stays greyed until you save.</div>
+</div></div>
+
+<!-- ============ ADD REF ============ -->
+<div class="sheet" id="refsheet"><div class="sheetbox" style="padding:24px 28px">
+  <h1 style="font-size:20px">Add a piece</h1>
+  <p class="dim" style="font-size:13.5px;margin-top:7px">
+    Hanging off <b id="refparent" style="color:var(--violetLt)">SYSTEM</b> — where you were standing when
+    you pressed Add Ref. Save writes the link into it for you.</p>
+  <label for="rfname" style="font-weight:600;display:block;margin-top:16px">Name</label>
+  <input id="rfname" style="width:100%;margin-top:6px">
+  <label for="rfdef" style="font-weight:600;display:block;margin-top:14px">Def</label>
+  <input id="rfdef" style="width:100%;margin-top:6px" placeholder="one line — what's in here">
+  <div class="faint" style="margin-top:5px">Rides beside the link so you know what a piece is without opening it.</div>
+  <label for="rfbody" style="font-weight:600;display:block;margin-top:14px">The detail</label>
+  <textarea id="rfbody" rows="7" style="width:100%;margin-top:6px" placeholder="The actual instructions…"></textarea>
+  <div class="row" style="margin-top:16px">
+    <button class="primary" onclick="saveRef()">Save</button>
+    <span id="refmsg" class="faint"></span>
+    <span style="margin-left:auto"></span>
+    <button onclick="closeSheet('refsheet')">Cancel</button>
+  </div>
+</div></div>
+
+<!-- ============ SETTINGS ============ -->
+<div class="sheet" id="setsheet"><div class="sheetbox wide" style="padding:24px 28px">
+  <div class="row"><h1 id="settitle" style="font-size:21px">Settings</h1>
+    <span style="margin-left:auto"></span>
+    <button onclick="closeSheet('setsheet')">Close</button></div>
+  <div id="setprov" style="margin-top:14px"></div>
+  <div class="row" style="margin-top:16px">
+    <span class="sect">Presets</span><span id="presets" class="row" style="gap:7px"></span></div>
+  <div id="setbody" style="margin-top:16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px"></div>
+  <div class="row" style="margin-top:18px;padding-top:15px;border-top:1px solid var(--edge)">
+    <label class="row" style="cursor:pointer"><input type="checkbox" id="setremember" checked
+      style="width:16px;height:16px;accent-color:var(--blue)"> Remember for next load</label>
+    <span class="faint">Saved to this model. Nothing else is affected.</span>
+    <span style="margin-left:auto"></span>
+    <button class="primary" onclick="saveSettings()">Save</button></div>
+</div></div>
+
+<!-- ============ PALETTE ============ -->
+<div class="sheet" id="palette" style="align-items:flex-start;padding-top:14vh">
+  <div class="sheetbox" style="width:min(560px,94vw);padding:0;overflow:hidden">
+    <input id="palq" placeholder="Type a command…" oninput="paintPalette()"
+           style="width:100%;border:none;border-radius:0;border-bottom:1px solid var(--edge);padding:15px 18px;font-size:15px">
+    <div id="palist" style="max-height:52vh;overflow-y:auto;padding:6px"></div>
+  </div></div>
+
+<div id="tip"></div>
 <script>
+/* =====================================================================
+   AdonisLLM console. HOUSE LAW: no regex anywhere in product code.
+   NO BINDINGS (operator law 2026-09-19): a model carries its own
+   preferences and one of them is the Model ID apps ask for.
+   ===================================================================== */
 const $=id=>document.getElementById(id);
-let MODEL=null, LOADED_ON=null, MSGS=[];
+const h=s=>String(s??"").split("&").join("&amp;").split("<").join("&lt;")
+                        .split(">").join("&gt;").split('"').join("&quot;");
+const a=s=>h(String(s??"").split("\\").join("\\\\").split("'").join("\\'"));
 
-const KNOBS=[["temperature",0.8],["top_k",40],["top_p",0.95],["min_p",0.05],
-  ["typical_p",1.0],["repeat_penalty",1.0],["presence_penalty",0],["frequency_penalty",0],
-  ["max_tokens",512],["seed",-1]];
-const KNOBS2=[["dry_multiplier",0],["dry_base",1.75],["dry_allowed_length",2],
-  ["xtc_probability",0],["xtc_threshold",0.1],["mirostat",0],["mirostat_tau",5],
-  ["mirostat_eta",0.1],["top_n_sigma",-1],["dynatemp_range",0]];
-function knobRow(host,[k,v]){host.insertAdjacentHTML("beforeend",
-  `<div class="knob"><label>${k}</label><input id="k_${k}" value="${v}"></div>`)}
-KNOBS.forEach(k=>knobRow($("knobs"),k)); KNOBS2.forEach(k=>knobRow($("knobs2"),k));
-function knobVals(){const o={};[...KNOBS,...KNOBS2].forEach(([k])=>{
-  const v=$("k_"+k).value.trim(); if(v!=="")o[k]=isNaN(+v)?v:+v});return o}
-
-function fmtDetail(e){
-  const d=e&&e.detail;
+function detail(e){const d=e&&e.detail;
   if(typeof d==="string")return d;
-  if(Array.isArray(d))return d.map(x=>(Array.isArray(x.loc)?x.loc.join(".")+": ":"")+(x.msg||JSON.stringify(x))).join("; ");
-  if(d)return typeof d==="object"?JSON.stringify(d):String(d);
-  return (e&&Object.keys(e).length)?JSON.stringify(e):"request failed";
-}
-async function j(url,opts){const r=await fetch(url,opts);
-  if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}throw new Error(fmtDetail(e)||("HTTP "+r.status))}
+  if(Array.isArray(d))return d.map(x=>x.msg||JSON.stringify(x)).join("; ");
+  return d?JSON.stringify(d):"request failed"}
+async function J(url,opt){const r=await fetch(url,opt);
+  if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}const err=new Error(detail(e)||("HTTP "+r.status));
+    err.status=r.status;throw err}
   return r.json()}
-const P=(url,body)=>j(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-const esc=s=>s.split("'").join("\\'");   // no regex — house law
+const POST=(u,b)=>J(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});
+const DEL=u=>J(u,{method:"DELETE"});
+function status(m){const e=$("status");if(e)e.textContent=m||""}
+
+let MODELS=[],ENGINES=[],PROS=[],STORES=[],META=null,FAVS=[],MSGS=[],
+    CUR=null,PICK=null,SENDING=false,ABORT=null;
+try{FAVS=JSON.parse(localStorage.getItem("adonis.favs")||"[]")}catch(e){FAVS=[]}
+
+/* ---------- nav ---------- */
+let TAB=localStorage.getItem("adonis.tab")||"chat";
+function go(k){TAB=k;try{localStorage.setItem("adonis.tab",k)}catch(e){}
+  ["chat","models","prosys","activity","speed"].forEach(n=>{
+    $("pane-"+n).classList.toggle("on",n===k);
+    const nav=document.querySelector('[data-go="'+n+'"]');if(nav)nav.classList.toggle("on",n===k)});
+  if(k==="models")renderModels();
+  if(k==="prosys")enterProSys();
+  if(k==="chat")renderInForce();
+  if(k==="activity")logRender();
+  if(k==="speed")boxLoad()}
+
+function closeSheet(id){$(id).classList.remove("on")}
+function openSheet(id){$(id).classList.add("on")}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")document.querySelectorAll(".sheet.on").forEach(s=>s.classList.remove("on"));
+  if((e.metaKey||e.ctrlKey)&&e.key==="k"){e.preventDefault();openPalette()}});
+document.querySelectorAll(".sheet").forEach(s=>s.addEventListener("mousedown",e=>{
+  if(e.target===s)s.classList.remove("on")}));
 
 /* ---------- server banner ---------- */
-async function refreshServer(){try{const d=await j("/admin/server");
-  const loaded=Object.entries(d.loaded||{});
-  $("srv").innerHTML=[
-    `<span class="kv">OpenAI API <b>${d.openai_base_url}</b> <button class="ghost" style="padding:2px 8px;font-size:11px" onclick="toggleEndpoints()">More Endpoints</button></span>`,
-    `<span class="kv">key <b class="${d.api_key_required?'warn':'on'}">${d.api_key_required?'required':'none'}</b></span>`,
-    `<span class="kv">GPU <b>${d.gpu??'—'}</b> <b>${d.vram_mb??'?'} MB</b></span>`,
-    `<span class="kv">models dir <b>${d.models_dir}</b></span>`,
-    `<span class="kv">loaded <b class="${loaded.length?'on':''}">${loaded.length?loaded.map(([e,p])=>p.split('/').pop()+' @ '+e).join(', '):'none'}</b></span>`,
-  ].join("");
-  $("tokstate").textContent=d.hf_token_set?"token saved ✓ (downloads authenticated)":"no token — public repos only";
-}catch(e){$("srv").textContent="server unreachable: "+e.message}}
+async function refreshServer(){
+  try{const d=await J("/admin/server");
+    const up=Object.entries(d.loaded||{});
+    $("srv").innerHTML=[
+      `<span>API <b>${h(d.openai_base_url)}</b></span>`,
+      `<span>${h(d.gpu||"no GPU")} <b>${d.vram_mb??"?"} MB</b></span>`,
+      `<span>running <b>${up.length?up.map(([e,p])=>h(p.split("/").pop())).join(", "):"nothing"}</b></span>`
+    ].join("")}catch(e){$("srv").textContent="server unreachable"}}
 
-/* ---------- shutdown ---------- */
-async function restartServer(){
-  if(!confirm("Restart the AdonisLLM server?\n\nLoaded models are unloaded; the server comes back on its own in a few seconds."))return;
-  if(typeof POLL!=="undefined")clearInterval(POLL);
-  try{await P("/admin/server/restart",{});}catch(_){}
-  document.body.style.opacity="0.55";
-  status("restarting\u2026 waiting for the server to come back");
-  let tries=0;
-  const iv=setInterval(async()=>{
-    tries++;
-    try{const r=await fetch("/v1/models",{cache:"no-store"});
-        if(r.ok){clearInterval(iv);location.reload();return;}}catch(_){}
-    if(tries>90){clearInterval(iv);document.body.style.opacity="1";
-      status("\u2717 server did not come back after 90s \u2014 check the terminal");}
-  },1000);
-}
-async function shutdownServer(){
-  let loaded=[];
-  try{const d=await j("/admin/server");
-      loaded=Object.entries(d.loaded||{}).map(([e,path])=>path.split("/").pop()+" @ "+e);}catch(_){}
-  const warn=loaded.length?"\n\nThis also unloads: "+loaded.join(", "):"";
-  if(!confirm("Shut down the AdonisLLM server?"+warn+
-     "\n\nThe console will stop responding and it STAYS down (systemd will not resurrect it). Bring it back by running:  adonisllm\n\nJust want it to come back now? Use \u27f3 Restart instead."))return;
-  if(typeof POLL!=="undefined")clearInterval(POLL);   // stop the 8s poll or the
-  let msg="AdonisLLM has shut down.";                 // dead page spams errors
-  try{const r=await P("/admin/shutdown",{});
-      if(r.unloading&&r.unloading.length)msg+=" Unloaded: "+r.unloading.join(", ")+".";}
-  catch(_){msg="Shutdown sent \u2014 the server stopped answering (expected).";}
-  document.body.innerHTML=
-    '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;'+
-    'height:100vh;gap:14px;text-align:center;padding:24px;font:15px/1.6 system-ui,sans-serif;color:#8b93a7">'+
-    '<div style="font-size:36px">\u23fb</div>'+
-    '<div style="color:#e6e9ef;font-size:18px">'+msg+'</div>'+
-    '<div>Bring it back by running '+
-    '<code style="background:#1c2233;padding:2px 8px;border-radius:5px;color:#e6e9ef">adonisllm</code></div></div>';
-}
+async function refreshEngines(){try{ENGINES=(await J("/admin/engines")).engines||[]}catch(e){}}
+function engineOf(n){return ENGINES.find(e=>e.name===n)}
+function loadedEngines(){return ENGINES.filter(e=>e.loaded_model)}
+function servingId(e){return e.serving_id||(e.loaded_model||"").split("/").pop().replace(".gguf","")}
 
-/* ---------- engines ---------- */
-let ENGINES=[];
-function pickByPath(path){
-  const m=(MODELS||[]).find(x=>x.path===path);
-  if(m){pick(m.id);document.getElementById("modelcard")?.scrollIntoView({behavior:"smooth",block:"nearest"});}
-  else status("that model is not in the on-disk list (loaded from outside models dir?)");
-}
-async function refreshEngines(){try{const d=await j("/admin/engines");
-  ENGINES=d.engines||[];
-  $("engines").innerHTML=d.engines.map(e=>{
-    let s=`<div style="margin:3px 0">${e.name}: <b class="${e.available?'on':'off'}">${e.available?"ready":"not built"}</b>`;
-    if(e.loading)s+=` · <span style="color:var(--warn)">loading…</span> <button class="ghost" onclick="cancelLoad('${esc(e.name)}')">Cancel</button>`;
-    if(e.loaded_model){
-      // A load that fell back to the CPU is NOT a healthy load. 2026-09-06 a
-      // SYCL child reported success and served from the CPU with nothing on
-      // screen saying so; only the token rate ever told us.
-      const gpu = e.gpu_active===true
-        ? `<span class="tag" style="color:var(--ok)" title="weights are on the Arc">GPU</span>`
-        : (e.gpu_active===false
-            ? `<span class="tag" style="color:var(--bad)" title="llama.cpp could not reach the GPU and is serving from the CPU — expect a crawl">⚠ CPU FALLBACK</span>`
-            : `<span class="tag" title="not determined">device ?</span>`);
-      const rc = e.loaded_ctx
-        ? ` <span class="tag" style="color:var(--ok)" title="context the running child was started with">ctx ${e.loaded_ctx.toLocaleString()}</span>` : "";
-      // Clicking the loaded model fills the information card. loaded_model is
-      // a PATH; MODELS carries id+path, so resolve through that rather than
-      // guessing an id from the filename.
-      s+=` · <span class="tok clickable" title="show this model's card" onclick="pickByPath('${esc(e.loaded_model)}')">${e.loaded_model.split('/').pop()}</span> ${gpu}${rc}${e.vram_used_mb?` <span class="tag" title="real Arc VRAM held by this model (from /proc fdinfo)">${(e.vram_used_mb/1024).toFixed(1)} GB VRAM</span>`:''} <button class="danger" onclick="unloadModel('${esc(e.name)}')">Unload</button>`;
-    }
-    if(e.last_error)s+=`<div class="tag" style="color:var(--bad)">last error: ${e.last_error}</div>`;
-    return s+"</div>"}).join("");paintRunningCtx()}catch(e){}}
-// ---- context sizer -------------------------------------------------------
-// The numbers are MEASURED, not derived: the textbook KV formula overestimates
-// this fleet ~3.7x (it would refuse a 262k context that actually fits in
-// 12.3 GB). The server records what each real load cost and interpolates.
-let SIZER_MAX=262144;
-function sizerNum(){const n=$("ctxnum");let v=Math.max(1024,parseInt(n.value||"0",10)||1024);
-  $("ctxrange").value=Math.min(v,SIZER_MAX);sizerPaint(v)}
-function sizerMove(){const v=parseInt($("ctxrange").value,10);$("ctxnum").value=v;sizerPaint(v)}
-let _sizerT=null;
-function sizerPaint(v){clearTimeout(_sizerT);_sizerT=setTimeout(()=>sizerFetch(v),120)}
-function paintRunningCtx(){
-  // The slider shows a PROPOSAL. Without this line the default 32768 reads
-  // like the live value and is not — the operator called that out.
-  const el=$("sizernow"); if(!el) return;
-  const e=(ENGINES||[]).find(x=>x.loaded_model&&x.loaded_ctx);
-  if(!e){el.innerHTML=`<span style="opacity:.7">nothing loaded — the slider below is a proposal</span>`;return}
-  const cur=$("ctxnum")?parseInt($("ctxnum").value,10):null;
-  el.innerHTML=`running now: <b style="color:var(--ok)">${e.loaded_ctx.toLocaleString()}</b> tokens on ${esc(e.name)}`
-    +(cur&&cur!==e.loaded_ctx?` · <span style="color:var(--warn)">slider proposes ${cur.toLocaleString()} — reload to apply</span>`:"");
-}
-async function sizerFetch(ctx){
-  paintRunningCtx();
-  if(!MODEL){$("sizertext").textContent="pick a model…";return}
-  try{
-    const d=await j(`/admin/models/vram?model_id=${encodeURIComponent(MODEL)}&ctx=${ctx}`);
-    const total=d.vram_total_mb||0, used=d.vram_mb;
-    if(d.basis==="unknown"||!used){
-      $("sizerfill").style.width="0%";
-      $("sizertext").innerHTML=`<span style="color:var(--warn)">no measurement yet for this model — load it once and this becomes exact.</span>`
-        +(d.formula_mb?` <span class="tag">textbook upper bound ${(d.formula_mb/1024).toFixed(1)} GB (runs high)</span>`:"");
-      return;
-    }
-    const pct=total?Math.min(100,used/total*100):0, fits=total?used<total:true;
-    $("sizerfill").style.width=pct.toFixed(1)+"%";
-    $("sizerfill").style.background=fits?"var(--ok)":"var(--bad)";
-    $("sizertext").innerHTML=
-      `<b>${(used/1024).toFixed(1)} GB</b> of ${(total/1024).toFixed(1)} GB`
-      +` · weights ${(d.weights_mb/1024).toFixed(1)} GB`
-      +` · ${d.per_token_kb} KB/token`
-      +` <span class="tag" title="${d.samples.length} real load(s) recorded">${d.basis}</span>`
-      +(fits?"":` <span style="color:var(--bad)">— will not fit</span>`)
-      +(d.max_ctx&&ctx>d.max_ctx?` <span style="color:var(--warn)">— above the model's ${d.max_ctx} limit</span>`:"");
-  }catch(e){$("sizertext").textContent="sizer: "+e.message}
-}
-/* ---------- live log ----------------------------------------------------
-   Diagnostics belong in the app: the operator should not need a second
-   terminal running journalctl to see why a load failed. `server` is this
-   process (uvicorn access lines included); the child sources are where
-   llama.cpp says things like "no usable GPU" that never reach our logger. */
-let LOG_SRC="server", LOG_SEQ=0, LOG_PAUSED=false, LOG_ROWS=[], LOG_TIMER=null;
-const LOG_MAX=1500;
-function logLine(r){
-  const t=r.t?new Date(r.t*1000).toLocaleTimeString():"";
-  let col=r.level==="ERROR"?"var(--bad)":r.level==="WARNING"?"var(--warn)"
-         :r.level==="CHILD"?"var(--dim)":"inherit";
-  const m=r.msg||"";
-  if(m.startsWith("▶ IN"))      col="var(--acc)";
-  else if(m.startsWith("… THINK")) col="var(--dim)";
-  else if(m.startsWith("◀ SAY"))   col="var(--good)";
-  else if(m.startsWith("⚙ CALL"))  col="var(--warn)";
-  return `<div style="color:${col};white-space:pre-wrap;word-break:break-word">`
-        +`<span style="opacity:.55">${t}</span> ${esc(r.msg)}</div>`;
-}
-function logRender(){
-  const b=$("logbody"); if(!b) return;
-  const stuck = b.scrollTop + b.clientHeight >= b.scrollHeight - 24;  // autoscroll only if already at the bottom
-  b.innerHTML=LOG_ROWS.slice(-LOG_MAX).map(logLine).join("")
-    || `<div class="modempty">no log lines yet</div>`;
-  if(stuck) b.scrollTop=b.scrollHeight;
-  $("logstate").textContent=`${LOG_ROWS.length} line${LOG_ROWS.length===1?"":"s"}`
-    +(LOG_PAUSED?" · paused":"");
-}
-async function logPoll(){
-  if(!LOG_PAUSED){
-    // Remember which source this request was FOR. Switching sources while a
-    // fetch is in flight otherwise lands server lines in the child view.
-    const want=LOG_SRC;
-    try{
-      const incremental = (want==="server"||want==="model");
-      const q=incremental
-        ? `/admin/logs?source=${want}&after=${LOG_SEQ}&limit=400`
-        : `/admin/logs?source=${encodeURIComponent(want)}&limit=400`;
-      const d=await j(q);
-      if(want===LOG_SRC){                       // still the view we asked for
-        if(incremental){
-          if(d.lines&&d.lines.length){LOG_ROWS=LOG_ROWS.concat(d.lines).slice(-LOG_MAX);
-            LOG_SEQ=d.last_seq||LOG_SEQ; logRender();}
-        }else{ // child logs are a whole-file tail, so replace rather than append
-          LOG_ROWS=d.lines||[];
-          if(d.note&&!LOG_ROWS.length) LOG_ROWS=[{t:0,level:"CHILD",msg:d.note}];
-          logRender();
-        }
-      }
-    }catch(e){}
-  }
-  LOG_TIMER=setTimeout(logPoll, LOG_SRC==="server"?1500:3000);
-}
-function logSwitch(){
-  clearTimeout(LOG_TIMER);            // drop the pending tick for the old source
-  LOG_SRC=$("logsrc").value; LOG_SEQ=0; LOG_ROWS=[]; logRender();
-  logPoll();                          // repaint immediately, do not wait a cycle
-}
-function logToggle(){LOG_PAUSED=!LOG_PAUSED;$("logpausetxt").textContent=LOG_PAUSED?"resume":"pause";logRender();}
-function logClear(){LOG_ROWS=[];logRender();}
-function logCollapse(){
-  const c=$("logcard"); c.classList.toggle("collapsed");
-  c.querySelector("h2 span").textContent=c.classList.contains("collapsed")?"▸":"▾";
-}
-function logExport(){
-  // Export what you are LOOKING AT, not a fresh server tail — if you paused to
-  // read something, that is the thing you want in the file.
-  const txt=LOG_ROWS.map(r=>{
-    const t=r.t?new Date(r.t*1000).toISOString():"";
-    return `${t} ${(r.level||"").padEnd(8)} ${r.msg}`;
-  }).join("\n");
-  const stamp=new Date().toISOString().replace(/[:.]/g,"-").slice(0,19);
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(new Blob([txt],{type:"text/plain"}));
-  a.download=`adonisllm-${LOG_SRC}-${stamp}.log`;
-  document.body.appendChild(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-  status(`exported ${LOG_ROWS.length} log lines`);
-}
-async function refreshKeys(){
-  try{const d=await j("/admin/api_keys");
-    $("keystate").innerHTML = d.enabled
-      ? `<b style="color:var(--warn)">ON</b> — clients must send this on /v1/*:<br>`
-        +`<code style="user-select:all">${esc(d.keys[0])}</code>`
-        +`<br><span style="opacity:.7">put it in Zoo Code's API Key field, or /v1 calls will 401</span>`
-      : `<span style="opacity:.7">off — /v1 is open to anything that can reach this port</span>`;
-  }catch(e){}
-}
-async function keyGen(){
-  if(!confirm("Create an API key?\n\nEvery client hitting /v1/* — including Zoo Code — will "
-             +"immediately need it or get 401. The key is shown so you can copy it in."))return;
-  const d=await P("/admin/api_keys",{generate:true});
-  await refreshKeys(); status("API key created — copy it into your clients now");
-}
-async function keyClear(){
-  if(!confirm("Turn the API key off? /v1 becomes open to anything that can reach this port."))return;
-  await P("/admin/api_keys",{key:""});
-  await refreshKeys(); status("API key cleared — /v1 is open again");
-}
-async function refreshAlerts(){try{
-  const d=await j("/admin/alerts"); const a=d.alerts||[];
-  $("alerts").style.display=a.length?"block":"none";
-  $("alertlist").innerHTML=a.slice().reverse().map(x=>
-    `<div class="tag" style="margin:3px 0">${esc(x.text)}`
-    +(x.count>1?` <b>(x${x.count})</b>`:"")+`</div>`).join("");
-}catch(e){}}
-async function clearAlerts(){await j("/admin/alerts",{method:"DELETE"});refreshAlerts()}
-async function cancelLoad(engine){await P("/admin/engines/cancel",{engine:engine||null});
-  await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);if(MODEL)pick(MODEL)}
+/* ---------- favorites ---------- */
+function isFav(id){return FAVS.indexOf(id)>=0}
+function toggleFav(id){const i=FAVS.indexOf(id);i<0?FAVS.push(id):FAVS.splice(i,1);
+  try{localStorage.setItem("adonis.favs",JSON.stringify(FAVS))}catch(e){}
+  renderFavs();renderModels()}
+function renderFavs(){
+  const host=$("favs");
+  const rows=FAVS.map(id=>MODELS.find(m=>m.id===id)).filter(Boolean);
+  host.innerHTML=rows.length?rows.map(m=>{
+    const up=m.loaded_on?ENGINES.find(e=>e.name===m.loaded_on):null;
+    return `<div class="fav" onclick="go('models');highlight('${a(m.id)}')">
+      <span class="dot ${m.loaded_on?"up":""}"></span>
+      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(short(m.id))}</span>
+      ${up?`<span class="faint">${h(servingId(up))}</span>`:""}</div>`}).join("")
+    : `<div class="faint" style="padding:4px 8px;line-height:1.5">Star a model to keep it here.</div>`}
+const short=id=>String(id).split("/").pop();
+function highlight(id){$("modelq").value=short(id);renderModels()}
 
-/* ---------- local models + card + load ---------- */
-async function refreshModels(force){try{const d=await j("/admin/models"+(force?"?refresh=true":""));
-  $("models").innerHTML=d.models.map(m=>`<div class="card ${MODEL===m.id?'sel':''}" onclick="pick('${esc(m.id)}')">
-    <div class="id">${m.id}</div>
-    <div class="meta">${m.architecture||m.family} · ${m.quant||"?"} · ${(m.size_bytes/1e9).toFixed(1)} GB
-      ${m.is_embedder?`<span class="pill" style="background:#2c2440;color:#c4a8e8">embedder</span>`:""}
-      ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8">“${a}”</span>`).join("")}
-      <span class="pill ${m.loaded_on?'loaded':'unloaded'}">${m.loaded_on?('loaded @ '+m.loaded_on):'not loaded'}</span>
-      <span class="pill ${m.fits_vram?'fit':'tight'}">${m.fits_vram?'fits VRAM':'tight'}</span></div></div>`).join("")
-    || `<div class="modempty">no models in the models dir yet — search above and download one</div>`;
-  $("diskcount").textContent=(d.models||[]).length+" on disk";
-  MODELS=d.models||[];renderNames();if(!MODEL){const _ld=MODELS.find(m=>m.loaded_on);if(_ld)pick(_ld.id);}}catch(e){}}
+/* ---------- models ---------- */
+async function refreshModels(force){
+  try{MODELS=(await J("/admin/models"+(force?"?refresh=true":""))).models||[]}catch(e){}
+  renderFavs();renderModels()}
 
-let BINDINGS={}, MODELS=[], EDITNAME="", NETPARAMKEYS=[], LOADINGNAME="";
-async function loadBindings(){
-  BINDINGS=(await (await fetch("/admin/projects/bindings")).json()).bindings||{};
-  renderProjSel(); renderNames();
-}
-function renderNames(){
-  // HIS DESIGN (2026-09-10): click the loaded model at the top right, and the
-  // module underneath lists its NAMES -- the model id plus every nickname on
-  // it. Click a name and the project editor window opens on THAT name. The
-  // name is the unit a project binds to, which is what lets one loaded model
-  // serve several purposes at once.
-  const host = $("namelist"); if(!host) return;
-  const m = MODELS.find(x => x.id === MODEL && x.loaded_on) || MODELS.find(x => x.loaded_on);
-  if(!m){
-    $("namesfor").textContent = "";
-    host.innerHTML = '<span class="tag">no model loaded — load one, then click it in Engines above</span>';
-    return;
-  }
-  $("namesfor").textContent = "· " + m.id.split("/").pop() + " @ " + m.loaded_on;
-  const names = [{name:m.id, kind:"model id"}]
-    .concat((m.aliases||[]).map(a => ({name:a, kind:"nickname"})));
-  host.innerHTML = names.map(n => {
-    const proj = BINDINGS[n.name];
-    return `<div class="row" style="align-items:center;gap:8px;padding:5px 8px;margin:3px 0;cursor:pointer;
-        border:1px solid ${EDITNAME===n.name?"var(--acc)":"var(--edge)"};border-radius:8px"
-        title="open the project editor for this name" onclick="openProjectEditor('${esc(n.name)}')">
-      <b class="tok">${LOADINGNAME===n.name ? "loading…" : esc(n.name)}</b><span class="tag">${n.kind}</span>
-      <span class="tag" style="margin-left:auto;color:${proj?"var(--ok)":"var(--dim)"}">${
-        proj ? "project: " + esc(proj) : "no project"}</span></div>`;
-  }).join("");
-  // Say which way this model's prompts load. The rule is the model's, not the
-  // project's: several names means several roles, so the whole prompt system
-  // is inlined and each role's state is held in the prompt cache instead of
-  // every turn paying a probe generation to ask whether it wants a ref.
-  const many = names.length > 1;
-  host.insertAdjacentHTML("beforeend",
-    `<div class="tag" style="margin-top:6px;line-height:1.4;color:${many?"var(--ok)":"var(--dim)"}">
-       ${many
-         ? `${names.length} names → the <b>whole prompt system</b> loads for this model:
-            every [[reference]] is inlined, no per-turn probe.`
-         : `1 name → references load <b>on demand</b>. Add a second name and the whole
-            prompt system loads instead.`}</div>`);
-}
-function renderProjSel(){
-  // the project picker INSIDE the editor window mirrors the project library
-  const sel = $("netprojsel"); if(!sel) return;
-  sel.innerHTML = ['<option value="">— none (no project) —</option>']
-    .concat([...document.querySelectorAll("#proj option")].slice(1)
-      .map(o => `<option value="${o.value}">${o.textContent}</option>`)).join("");
-  sel.value = (EDITNAME && BINDINGS[EDITNAME]) || PROJ || "";
-}
-function netStatus(t){ const e = $("netstatus"); if(e) e.textContent = t; status(t); }
-async function setBinding(){
-  // Assignment happens inside the editor window now: the name was already
-  // chosen by clicking it, so the only question left is which project it
-  // answers with. With no name (the 🕸 button) this just switches which
-  // project the window is editing, binding nothing.
-  const project = $("netprojsel").value || null;
-  if(!EDITNAME){
-    PROJ = project || ""; $("proj").value = PROJ;
-    if(PROJ) await pickProject();
-    await netPaint(); return;
-  }
-  const r = await fetch("/admin/projects/bindings", {method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({nickname: EDITNAME, project})});
-  if(!r.ok){
-    const e = await r.json().catch(()=>({}));
-    netStatus("✗ " + (e.detail || ("assign failed (" + r.status + ")")));
-    return;
-  }
-  BINDINGS = (await (await fetch("/admin/projects/bindings")).json()).bindings || {};
-  PROJ = project || ""; $("proj").value = PROJ;
-  if(PROJ) await pickProject();
-  renderNames(); await netPaint();
-  netStatus(project ? `“${EDITNAME}” now uses project “${project}”`
-                    : `“${EDITNAME}” uses no project (none law)`);
-}
-async function autoParams(id){
-  try{
-    const d=await (await fetch("/admin/models/params?model_id="+encodeURIComponent(id))).json();
-    if(d.params&&Object.keys(d.params).length){
-      for(const [k,v] of Object.entries(d.params)){
-        const el=$("k_"+k); if(el)el.value=(typeof v==="number")?+v.toFixed(3):v;
-      }
-      status(`params auto-set: ${Object.keys(d.params).join(", ")} — ${d.source}`);
-    }else status(d.source);
-  }catch(e){}
-}
-async function pick(id){MODEL=id;refreshModels();
-  autoParams(id);
-  if(BINDINGS[id]){$("proj").value=BINDINGS[id];await pickProject();}
-  renderNames();renderProjSel();
-  try{const m=await j("/admin/models/card?id="+encodeURIComponent(id));
-    LOADED_ON=m.loaded_on;
-    $("curmodel").textContent="· "+id+(m.loaded_on?" (loaded @ "+m.loaded_on+")":" (not loaded)");
-    $("send").disabled=!m.loaded_on;
-    $("modelcard").style.display="block";
-    $("modelcard").innerHTML=`<table>
-      <tr><td>model</td><td>${m.id}</td></tr>
-      <tr><td>architecture</td><td>${m.architecture||"unknown"} (family: ${m.family})</td></tr>
-      <tr><td>quant</td><td>${m.quant||"?"} · ${(m.size_bytes/1e9).toFixed(2)} GB</td></tr>
-      <tr><td>context</td><td>${m.context_length?m.context_length.toLocaleString():"?"}</td></tr>
-      <tr><td>type</td><td>${m.is_embedder?"embedding model (encoder) — /v1/embeddings only, cannot chat":"generative (chat + embeddings)"}</td></tr>
-      <tr><td>vision</td><td>${m.has_mmproj?"mmproj present":"no"}</td></tr>
-      <tr><td>VRAM fit</td><td>${m.fits_vram?"fits":"tight / partial offload"}</td></tr>
-      <tr><td>chat template</td><td>${m.has_chat_template?"embedded in GGUF":"<b style='color:var(--warn)'>missing — auto-selected from library on load</b>"}</td></tr>
-      <tr><td>router says</td><td><b>${m.recommended_engine||"?"}</b> — ${m.recommended_reason||""}</td></tr>
-      <tr><td>path</td><td>${m.path}</td></tr>
-      <tr><td>state</td><td>${m.loaded_on?("<span class='tok'>loaded on "+m.loaded_on+"</span>"+(()=>{const e=(ENGINES||[]).find(x=>x.name===m.loaded_on);return e&&e.loaded_ctx?" <span class='tag'>context "+e.loaded_ctx.toLocaleString()+"</span>":""})()):"not loaded"}</td></tr></table>
-    <div class="row" style="margin-top:8px">
-      <select id="engsel"><option value="auto">engine: auto</option>
-        <option value="llamacpp_sycl">llamacpp_sycl</option>
-        <option value="llamacpp_vulkan">llamacpp_vulkan</option>
-        <option value="kaimera">kaimera (SYCL prefill + Vulkan decode)</option>
-          <option value="llamacpp_cpu">llamacpp_cpu (processor — leaves the Arc free)</option></select>
+function renderModels(){
+  const q=($("modelq").value||"").trim().toLowerCase();
+  $("diskcount").textContent=MODELS.length+" on disk";
+  $("engines").innerHTML=loadedEngines().map(e=>{
+    const gpu=e.gpu_active===false?`<span class="pill off" style="color:#E98A9C">on the processor</span>`:"";
+    return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px">
+      <span class="dot up"></span>
+      <div style="min-width:0">
+        <div style="font-weight:600">${h(servingId(e))}</div>
+        <div class="faint">${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()} ${gpu}</div>
+        ${e.manage_context?`<div class="faint" style="margin-top:3px">
+          Managing its own context · ${(e.reserve_tokens||0).toLocaleString()} tokens pinned for its
+          instructions · rolling: ${h(e.context_shift||"unknown")}${e.slots>1?" · "+e.slots+" at once":""}
+          ${e.reserve_note?`<div style="color:#E0A34A;margin-top:3px">${h(e.reserve_note)}</div>`:""}</div>`:""}
+      </div>
+      <span style="margin-left:auto"></span>
+      <button class="sm" onclick="chatWith('${a(servingId(e))}')">Chat</button>
+      <button class="sm" onclick="clearContext('${a(e.name)}')">Clear context</button>
+      <button class="sm danger" onclick="unload('${a(e.name)}')">Stop</button></div>`}).join("")
+    ||`<div class="note caution" style="margin-bottom:10px">Nothing is running. Pick a model below and press Start.</div>`;
+
+  const rows=MODELS.filter(m=>!q||m.id.toLowerCase().indexOf(q)>=0);
+  $("models").innerHTML=rows.map(m=>`<div class="card" style="margin-bottom:9px;display:flex;align-items:center;gap:13px">
+      <button class="sm" title="favourite" onclick="toggleFav('${a(m.id)}')"
+        style="border:none;color:${isFav(m.id)?"var(--gold)":"var(--faint)"};padding:4px 6px">★</button>
+      <div style="min-width:0;flex:1 1 auto">
+        <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(short(m.id))}</div>
+        <div class="faint">${h(m.architecture||m.family)} · ${(m.size_bytes/1e9).toFixed(1)} GB ·
+          remembers ${m.context_length?m.context_length.toLocaleString():"?"}
+          ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingId(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
+      </div>
+      ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
+      <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')">${m.loaded_on?"Reload":"Start"}</button>
+    </div>`).join("")||`<div class="faint">nothing matches</div>`}
+
+async function unload(engine){try{await POST("/admin/models/unload",{engine})}catch(e){return status("✗ "+e.message)}
+  await refreshAll();status("stopped "+engine)}
+
+async function clearContext(engine){
+  const e=engine||(loadedEngines()[0]||{}).name;
+  if(!e)return status("nothing is running");
+  try{const r=await POST(`/admin/engines/${encodeURIComponent(e)}/clear_context`);
+    status(`context cleared on ${e} — the model stayed up`);MSGS=[];$("chatscroll").innerHTML="";
+    renderInForce()}catch(err){status("✗ "+err.message)}}
+
+/* ---------- the load dialog ---------- */
+function openLoad(id){
+  PICK=MODELS.find(m=>m.id===id);if(!PICK)return;
+  $("loadtitle").textContent=(PICK.loaded_on?"Reload ":"Start ")+short(PICK.id);
+  const saved=PICK.prefs||{};
+  $("lid").value=saved.model_id_as||"";
+  $("rid").checked=!!saved.model_id_as;
+  fillSelect($("lpros"),PROS.map(p=>p.name),saved.prosys||"");
+  $("rpros").checked=!!saved.prosys;
+  fillSelect($("lmem"),STORES.map(s=>s.name+" — "+s.count+" remembered"),saved.memory||"",
+             STORES.map(s=>s.name));
+  $("rmem").checked=!!saved.memory;
+  $("lmanage").checked=saved.manage_context==="1";
+  $("lreserve").value=saved.reserve_tokens||"";
+  $("rmanage").checked=!!(saved.manage_context||saved.reserve_tokens);
+  manageToggle();
+  $("lctx").value=PICK.context_length||32768;
+  $("lengine").value=PICK.loaded_on||"auto";
+  $("lthink").value="auto";
+  $("loadmsg").textContent="";idCheck();openSheet("loadsheet")}
+
+function manageToggle(){
+  $("managebox").style.display=$("lmanage").checked?"block":"none"}
+
+function fillSelect(sel,labels,chosen,values){
+  const vals=values||labels;
+  sel.innerHTML='<option value="">None</option>'+labels.map((l,i)=>
+    `<option value="${h(vals[i])}"${vals[i]===chosen?" selected":""}>${h(l)}</option>`).join("")}
+
+function idCheck(){
+  const want=($("lid").value||"").trim();
+  const box=$("idwarn"),go=$("loadgo");
+  const holder=loadedEngines().find(e=>servingId(e)===want
+                 && e.loaded_model!==(PICK&&PICK.path));
+  if(want&&holder){
+    box.innerHTML=`<div class="warn"><div>
+      <div style="font-weight:600">Unique ID already loaded.</div>
+      <div style="margin-top:3px">Please choose another ID or leave blank to load.</div>
+      <div class="faint" style="margin-top:6px">${h(short(holder.loaded_model))} is using
+        <b style="color:var(--fg)">${h(want)}</b> right now.</div></div></div>`;
+    $("lid").style.borderColor="#C4566A";go.disabled=true}
+  else{box.innerHTML="";$("lid").style.borderColor="";go.disabled=false}}
+
+async function doLoad(){
+  if(!PICK)return;
+  $("loadmsg").textContent="starting… first load reads the whole file";
+  $("loadgo").disabled=true;
+  const body={model_id:PICK.id,engine:$("lengine").value,
+    ctx:parseInt($("lctx").value,10)||null,
+    reasoning:$("lthink").value,
+    model_id_as:($("lid").value||"").trim()||null,
+    prosys:$("lpros").value||"none",
+    memory:$("lmem").value||"none",
+    manage_context:$("lmanage").checked,
+    reserve_tokens:($("lreserve").value||"").trim()||null,
+    remember:{model_id_as:$("rid").checked,prosys:$("rpros").checked,memory:$("rmem").checked,
+              manage_context:$("rmanage").checked,reserve_tokens:$("rmanage").checked}};
+  try{const r=await POST("/admin/models/load",body);
+    closeSheet("loadsheet");await refreshAll();
+    status("started "+short(r.loaded)+" on "+r.engine);
+    chatWith(($("lid").value||"").trim()||short(r.loaded))}
+  catch(e){$("loadmsg").innerHTML=`<span style="color:#E98A9C">${h(e.message)}</span>`}
+  finally{$("loadgo").disabled=false}}
+
+/* ---------- ProSys ---------- */
+async function refreshProSys(){
+  try{PROS=(await J("/admin/projects")).projects||[]}catch(e){PROS=[]}
+  try{STORES=(await J("/admin/stores")).stores||[]}catch(e){STORES=[]}
+  renderProList()}
+
+function renderProList(){
+  $("proslist").innerHTML=PROS.map(p=>`<div class="fav" style="padding:9px 11px"
+      onclick="openProSys('${a(p.name)}')">
+      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+        ${CURPRO===p.name?"font-weight:600":""}">${h(p.name)}</span>
+      <span class="faint">${p.refs.length}</span></div>`).join("")
+    ||`<div class="faint" style="padding:4px 6px">none yet</div>`}
+
+let CURPRO="",DOC=null,NET={pos:{},sel:null},NEWPRO=false;
+function enterProSys(){if(!CURPRO&&PROS.length)openProSys(PROS[0].name);else paintNet()}
+
+async function openProSys(name){
+  CURPRO=name;go("prosys");
+  try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){DOC=null}
+  NET.pos={};NET.sel=null;renderProList();paintNet()}
+
+function newProSys(fromLoad){
+  NEWPRO=!!fromLoad;$("npname").value="";$("npsys").value="";
+  $("npaddref").disabled=true;$("npmsg").textContent="";openSheet("newsheet")}
+
+async function saveNewProSys(){
+  const name=($("npname").value||"").trim(),text=$("npsys").value;
+  if(!name)return void($("npmsg").textContent="name it first");
+  if(!text.trim())return void($("npmsg").textContent="write the starter first");
+  try{await POST("/admin/projects",{name});
+      await POST("/admin/projects/"+encodeURIComponent(name)+"/system",{text})}
+  catch(e){return void($("npmsg").textContent="✗ "+e.message)}
+  await refreshProSys();CURPRO=name;
+  try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){}
+  $("npaddref").disabled=false;
+  $("npmsg").innerHTML=`<span style="color:var(--greenLt)">saved — now you can hang pieces off it</span>`;
+  if(NEWPRO){fillSelect($("lpros"),PROS.map(p=>p.name),name);$("rpros").checked=true}
+  paintNet()}
+
+function netAddHere(){
+  if(!CURPRO)return status("pick or create a ProSys first");
+  const parent=NET.sel||"SYSTEM";
+  $("refparent").textContent=parent;
+  $("rfname").value="";$("rfdef").value="";$("rfbody").value="";$("refmsg").textContent="";
+  openSheet("refsheet");$("rfname").focus()}
+
+async function saveRef(){
+  const name=($("rfname").value||"").trim();
+  if(!name)return void($("refmsg").textContent="name it");
+  const body={name,content:$("rfbody").value,definition:($("rfdef").value||"").trim(),
+              parent:$("refparent").textContent};
+  try{const r=await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",body);
+    closeSheet("refsheet");closeSheet("newsheet");
+    DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));
+    await refreshProSys();NET.sel=name;paintNet();
+    status(`[[${name}]] saved and linked into ${r.linked_to||"nothing"}`)}
+  catch(e){$("refmsg").textContent="✗ "+e.message}}
+
+/* the web ------------------------------------------------------------- */
+function edges(txt){const out=[];let p=0;const s=String(txt||"");
+  for(;;){const i=s.indexOf("[[",p);if(i<0)break;const j=s.indexOf("]]",i+2);if(j<0)break;
+    out.push(s.slice(i+2,j).trim());p=j+2}return out}
+
+function nodes(){
+  if(!DOC)return {};
+  const n={SYSTEM:{content:DOC.system||"",sys:true}};
+  for(const k in (DOC.refs||{}))n[k]={content:DOC.refs[k]};
+  for(const k in {...n})for(const e of edges(n[k].content))if(!n[e])n[e]={content:"",ghost:true};
+  return n}
+
+function layout(N){
+  const depth={SYSTEM:0},q=["SYSTEM"];
+  while(q.length){const k=q.shift();
+    for(const e of edges((N[k]||{}).content))if(N[e]&&depth[e]===undefined){depth[e]=depth[k]+1;q.push(e)}}
+  let max=0;for(const k in depth)max=Math.max(max,depth[k]);
+  for(const k in N)if(depth[k]===undefined)depth[k]=max+1;
+  const rows={};for(const k in depth)(rows[depth[k]]=rows[depth[k]]||[]).push(k);
+  const W=200,H=132,wrapW=($("netfield").parentElement||{}).clientWidth||900;
+  const per=Math.max(2,Math.floor((wrapW-70)/W));
+  let y=40,maxX=0;
+  Object.keys(rows).map(Number).sort((x,z)=>x-z).forEach(d=>{
+    rows[d].forEach((k,i)=>{const col=i%per;if(i&&col===0)y+=H;
+      if(!NET.pos[k])NET.pos[k]={x:50+col*W,y};maxX=Math.max(maxX,NET.pos[k].x+W)});
+    y+=H});
+  const f=$("netfield");f.style.width=Math.max(maxX+60,wrapW)+"px";f.style.height=(y+80)+"px";
+  const svg=$("netsvg");svg.setAttribute("width",f.style.width);svg.setAttribute("height",f.style.height)}
+
+function paintNet(){
+  $("prostitle").textContent=CURPRO||"no ProSys";
+  const using=loadedEngines().filter(e=>e.prosys===CURPRO).map(e=>servingId(e));
+  $("prossub").innerHTML=CURPRO
+    ?(using.length?`· in use by <b style="color:var(--greenLt)">${using.map(h).join(", ")}</b>`
+                  :`· not in use right now`):"";
+  const N=nodes();layout(N);
+  const f=$("netfield");
+  [...f.querySelectorAll(".node")].forEach(n=>n.remove());
+  let svg="";
+  for(const k in N)for(const e of edges(N[k].content)){
+    const A=NET.pos[k],B=NET.pos[e];if(!A||!B)continue;
+    const g=N[e].ghost;
+    svg+=`<path d="M${A.x+86},${A.y+46} C${A.x+86},${A.y+96} ${B.x+86},${B.y-40} ${B.x+86},${B.y}"
+      fill="none" stroke="${g?"#C4566A":"#8C6FD6"}" stroke-width="2"
+      ${g?'stroke-dasharray="6 5"':""} opacity=".8"/>`}
+  $("netsvg").innerHTML=svg;
+  for(const k in N){const p=NET.pos[k];if(!p)continue;const n=N[k];
+    const el=document.createElement("div");
+    el.className="node"+(n.sys?" sys":"")+(n.ghost?" ghost":"")+(NET.sel===k?" sel":"");
+    el.style.left=p.x+"px";el.style.top=p.y+"px";
+    const first=(n.content||"").split("\n").filter(x=>x.trim())[0]||"";
+    el.innerHTML=`<b>${n.sys?"⌂ SYSTEM":h(k)}</b><span>${n.ghost?"linked but never written":h(first.slice(0,46))}</span>`;
+    el.onclick=()=>{NET.sel=n.sys?"SYSTEM":k;paintNet();editNode(k,n)};
+    el.oncontextmenu=ev=>{ev.preventDefault();
+      if(n.sys)return status("SYSTEM is the starter — it cannot be deleted");
+      if(n.ghost)return status(`[[${k}]] does not exist yet — click it to write it`);
+      delRef(k)};
+    f.appendChild(el)}
+  if(NET.sel&&N[NET.sel])editNode(NET.sel,N[NET.sel]);else $("netedit").innerHTML=
+    `<div class="faint">Click a piece to edit it, or <b>＋ Add Ref here</b> to hang a new one off it.</div>`}
+
+function editNode(k,n){
+  const sys=!!n.sys;
+  $("netedit").innerHTML=`
+    <div class="sect">${sys?"The starter":"A piece of "+h(CURPRO)}</div>
+    <label for="enname" style="display:block;margin:12px 0 5px;font-weight:600">Name</label>
+    <input id="enname" style="width:100%" value="${h(sys?"SYSTEM":k)}" ${sys?"disabled":""}>
+    <label for="enbody" style="display:block;margin:12px 0 5px;font-weight:600">${sys?"System Prompt":"The detail"}</label>
+    <textarea id="enbody" rows="14" style="width:100%">${h(n.content||"")}</textarea>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" onclick="saveNode(${sys?"true":"false"},'${a(k)}')">Save</button>
+      <button onclick="netAddHere()">＋ Add Ref here</button>
+      ${sys?"":`<button class="danger sm" onclick="delRef('${a(k)}')">Delete</button>`}
     </div>
-      <div class="row" style="margin-top:6px;align-items:center;gap:6px;flex-wrap:wrap">
-        <span class="tag" title="whether this model thinks before it answers">thinking</span>
-        <select id="reasel" style="width:auto">
-          <option value="auto">auto — the template decides</option>
-          <option value="on">on</option>
-          <option value="off">off</option></select>
-        <span class="tag" title="how hard it thinks — the template's own effort level">effort</span>
-        <select id="reaeffort" style="width:auto">
-          <option value="">default</option>
-          <option value="minimal">minimal</option>
-          <option value="low">low</option>
-          <option value="medium">medium</option>
-          <option value="high">high</option>
-          <option value="xhigh">xhigh</option>
-          <option value="max">max</option></select>
-        <span class="tag" title="thinking token budget: empty = unrestricted, 0 = end thinking immediately">budget</span>
-        <input id="reabudget" type="number" min="-1" step="64" placeholder="—" style="width:88px">
-      </div>
-      <div class="tag" style="margin-top:3px;line-height:1.4">These take effect on <b>Load</b> —
-        they are the child's own flags, not per-request. A model that thinks past its
-        output budget answers with nothing at all.</div>
-    <div id="sizer" style="margin-top:8px;border:1px solid var(--edge);border-radius:8px;padding:8px">
-      <div class="row" style="align-items:center;gap:8px">
-        <span class="tag">context</span>
-        <input id="ctxrange" type="range" min="4096" max="262144" step="4096" value="32768"
-               oninput="sizerMove()" onchange="sizerMove()" style="flex:1">
-        <input id="ctxnum" type="number" min="1024" step="1024" value="32768"
-               oninput="sizerNum()" style="width:96px">
-      </div>
-      <div id="sizerbar" style="height:12px;border-radius:6px;background:var(--edge);overflow:hidden;margin:6px 0">
-        <div id="sizerfill" style="height:100%;width:0%;background:var(--ok);transition:width .15s"></div>
-      </div>
-      <div id="sizernow" class="tag" style="margin-bottom:2px"></div>
-      <div id="sizertext" class="tag">pick a model…</div>
-    </div>
-      <button onclick="loadModel()">${m.loaded_on?"Reload":"Load"}</button>
-      <button class="ghost" onclick="openHfCard()" title="the author's own model card from HuggingFace">Full Card</button>
-      ${m.loaded_on?`<button class="danger" onclick="unloadModel('${esc(m.loaded_on)}')">Unload</button>`:""}
-      <span id="loadstate" class="tag"></span></div>
-    <div class="row" style="margin-top:6px">
-      <input id="nick" placeholder="nickname… (e.g. coder, rozi-main)" style="max-width:230px">
-      <button class="ghost" onclick="addNick()">Set nickname</button><span class="qm" data-tip="nickname">?</span>
-      ${(m.aliases||[]).map(a=>`<span class="pill" style="background:#233047;color:#8fb4e8"><b style="cursor:pointer" title="click to rename" onclick="renameNick('${esc(a)}')">“${a}”</b> <b style="cursor:pointer" onclick="rmNick('${esc(a)}')">✕</b></span>`).join("")}
-    </div>`;
-    // Seed the thinking controls from the flags the RUNNING CHILD actually got,
-    // never from whatever was last clicked. A console that shows the box you
-    // ticked rather than the flag in force is a console that lies.
-    (()=>{
-      const e=(ENGINES||[]).find(x=>x.name===m.loaded_on);
-      if(!e)return;
-      if($("reasel"))    $("reasel").value    = e.loaded_reasoning || "auto";
-      if($("reaeffort")) $("reaeffort").value = e.loaded_reasoning_effort || "";
-      if($("reabudget")) $("reabudget").value = (e.loaded_reasoning_budget ?? "");
-    })();
-    sizerInit(m);      // the sizer lives INSIDE this card, so seed it after render
-  }catch(e){$("modelcard").style.display="none"}}
+    <div class="faint" style="margin-top:10px;line-height:1.5">
+      A new piece hangs off <b style="color:var(--violetLt)">${h(sys?"SYSTEM":k)}</b> — whatever is selected —
+      not always the starter.</div>`}
 
-function sizerInit(m){
-  // Seed the slider from the context that is RUNNING for this model, not from
-  // a hardcoded default. The card is rebuilt on every pick(), so this has to
-  // happen after innerHTML or it gets wiped -- which is exactly the bug the
-  // operator caught: the box read 32768 while the child ran at 98,304.
-  if(!m||!m.context_length) return;
-  SIZER_MAX=m.context_length;
-  const r=$("ctxrange"), n=$("ctxnum");
-  if(!r||!n) return;
-  r.max=SIZER_MAX;
-  const live=(ENGINES||[]).find(x=>x.name===m.loaded_on&&x.loaded_ctx);
-  const cur=Math.min(live?live.loaded_ctx:(parseInt(n.value,10)||32768),SIZER_MAX);
-  r.value=cur; n.value=cur;
-  sizerFetch(cur);
-}
+async function saveNode(sys,k){
+  const body=$("enbody").value;
+  try{
+    if(sys)await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/system",{text:body});
+    else await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",{name:k,content:body});
+    DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));paintNet();status("saved")}
+  catch(e){status("✗ "+e.message)}}
 
-async function addNick(){const a=$("nick").value.trim();if(!a||!MODEL)return;
-  try{await P("/admin/aliases",{alias:a,model_id:MODEL});$("nick").value="";
-    await refreshModels();pick(MODEL)}catch(e){$("loadstate").textContent="✗ "+e.message}}
-async function renameNick(a){const n=prompt("Rename nickname “"+a+"” to:",a);
-  if(!n||n===a)return;
-  try{await j("/admin/aliases/"+encodeURIComponent(a),{method:"PATCH",
-    headers:{"Content-Type":"application/json"},body:JSON.stringify({new_alias:n})});
-    await refreshModels();pick(MODEL)}catch(e){$("loadstate").textContent="✗ "+e.message}}
-async function rmNick(a){await j("/admin/aliases/"+encodeURIComponent(a),{method:"DELETE"});
-  await refreshModels();pick(MODEL)}
-async function restoreLast(){
-  status("restoring last session…");
-  try{const r=await P("/admin/models/load",{model_id:"last"});
-    status("restored "+(r.loaded||"").split("/").pop()+" on "+r.engine);
-    await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);if(r.loaded)pick(r.loaded);
-  }catch(e){status("✗ "+e.message)}}
-async function loadModel(){if(!MODEL)return;
-  $("loadstate").innerHTML=`loading… (first load reads the whole file) <button class="ghost" onclick="cancelLoad(null)">Cancel</button>`;
-  const _ctx=parseInt($("ctxnum")?.value||"0",10)||null;
-  const _rea=($("reasel")||{}).value||"auto";
-  const _eff=($("reaeffort")||{}).value||"";
-  const _budRaw=(($("reabudget")||{}).value||"").trim();
-  const _bud=_budRaw===""?null:parseInt(_budRaw,10);
-  try{const r=await P("/admin/models/load",{model_id:MODEL,engine:$("engsel").value,ctx:_ctx,
-      reasoning:_rea, reasoning_effort:_eff||null,
-      reasoning_budget:(_bud===null||isNaN(_bud))?null:_bud});
-    $("loadstate").textContent="loaded on "+r.engine;
-    await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);pick(MODEL);
-  }catch(e){$("loadstate").textContent="✗ "+e.message}}
-async function unloadModel(engine){await P("/admin/models/unload",{engine});
-  await Promise.all([refreshServer(),refreshEngines(),refreshModels()]);pick(MODEL)}
+async function delRef(k){
+  if(!confirm(`Delete [[${k}]] from “${CURPRO}”?\n\nIt moves to .trash and is recoverable.`))return;
+  try{await DEL("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs/"+encodeURIComponent(k));
+    if(NET.sel===k)NET.sel=null;delete NET.pos[k];
+    DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));await refreshProSys();paintNet();
+    status(`[[${k}]] deleted (recoverable)`)}catch(e){status("✗ "+e.message)}}
 
-/* ---------- HF browse & download ---------- */
-async function saveToken(){const t=$("hftoken").value.trim();
-  await P("/admin/settings",{hf_token:t});$("hftoken").value="";refreshServer()}
-async function hfSearch(){const q=$("hfq").value.trim();if(!q)return;
-  $("hfresults").innerHTML="<div class='tag'>searching…</div>";$("hffiles").innerHTML="";
-  try{const d=await P("/admin/models/search",{query:q,gguf_only:true,limit:12});
-    $("hfresults").innerHTML=d.results.map(r=>`<div class="card" onclick="hfFiles('${esc(r.id)}')">
-      <div class="id">${r.id}</div>
-      <div class="meta">${(r.downloads??0).toLocaleString()} downloads · click to browse files</div></div>`).join("")||"<div class='tag'>no results</div>"}
-  catch(e){$("hfresults").innerHTML=`<div class='tag'>error: ${e.message}</div>`}}
-async function hfFiles(repo){$("hffiles").innerHTML="<div class='tag'>listing files…</div>";
-  try{const d=await P("/admin/models/files",{repo_id:repo});
-    const gg=d.files.filter(f=>f.filename.toLowerCase().endsWith(".gguf"));
-    $("hffiles").innerHTML=`<div class="card" style="cursor:default"><div class="id">${repo} — pick a quant</div>`+
-      gg.map(f=>`<div class="filerow"><span>${f.filename}</span>
-        <span>${f.size?(f.size/1e9).toFixed(1)+" GB":""}
-        <button class="ghost" onclick="dl('${esc(repo)}','${esc(f.filename)}')">Get</button></span></div>`).join("")+
-      `</div>`}
-  catch(e){$("hffiles").innerHTML=`<div class='tag'>error: ${e.message}</div>`}}
-function seedEmptyPanels(){
-  if($("hfresults")&&!$("hfresults").innerHTML.trim())
-    $("hfresults").innerHTML=`<div class="modempty">search above to browse HuggingFace</div>`;
-  if($("dljobs")&&!$("dljobs").innerHTML.trim())
-    $("dljobs").innerHTML=`<div class="modempty">nothing downloading</div>`;
-}
-async function dlForget(repo,filename,busy){
-  if(busy && !confirm("Cancel this download?\n\nThe transfer is killed and the partial "
-      +"file is deleted. Files that already finished downloading are never touched."))return;
-  const q=`/admin/models/downloads?repo_id=${encodeURIComponent(repo)}`
-        +(filename?`&filename=${encodeURIComponent(filename)}`:"");
-  try{const d=await j(q,{method:"DELETE"});
-    status(d.note||"download removed from the list");
-  }catch(e){status("✗ "+e.message)}
-  pollJobs();
-}
-async function dl(repo,filename){await P("/admin/models/download",{repo_id:repo,filename});pollJobs()}
-// True while a poll chain is already running, so the heartbeat below does not
-// start a second one racing the first.
-let JOBCHAIN=false;
-async function pollJobs(){const d=await j("/admin/models/downloads");
-  const jobs=d.jobs||[];
-  const live=jobs.filter(x=>x.status==="queued"||x.status==="downloading");
-  $("dljobs").innerHTML=jobs.map(x=>{
-      const gb=b=>(b/1e9).toFixed(2)+" GB";
-      const done=x.done_bytes||0, tot=x.total_bytes||0;
-      const pct = tot ? Math.min(100,Math.round(done/tot*100))
-                      : (x.status==="done"?100:null);
-      const busy = x.status==="downloading"||x.status==="queued";
-      // Unknown total -> an indeterminate stripe, never a made-up percentage.
-      const bar = (pct!=null)
-        ? `<div style="height:8px;border-radius:4px;background:var(--edge);margin-top:6px;overflow:hidden">
-             <div style="height:100%;width:${pct}%;background:${x.status==="error"?"var(--bad)":"var(--acc)"};transition:width .4s"></div></div>`
-        : (busy?`<div style="height:8px;border-radius:4px;margin-top:6px;overflow:hidden;
-             background:repeating-linear-gradient(90deg,var(--edge) 0 10px,var(--panel) 10px 20px)"></div>`:"");
-      const size = tot ? `${gb(done)} / ${gb(tot)}` : (done?gb(done):"");
-      return `<div class="card" style="cursor:default;position:relative">
-        <b style="position:absolute;top:6px;right:9px;cursor:pointer;opacity:.65"
-           title="${busy?'stop tracking this download':'remove from the list'}"
-           onclick="dlForget('${esc(x.repo_id)}','${esc(x.filename||"")}',${busy})">✕</b>
-        <div class="id" style="padding-right:18px">${x.repo_id}${x.filename?" / "+x.filename:""}</div>
-        <div class="meta">${x.status}${pct!=null?" · <b>"+pct+"%</b>":""}${size?" · "+size:""}${x.error?" — "+x.error:""}</div>${bar}</div>`;
-    }).join("") || `<div class="modempty">nothing downloading</div>`;
-  $("dlcount").textContent=live.length?live.length+" active":"";
-  if(live.length){JOBCHAIN=true;setTimeout(pollJobs,1000);}
-  else {const was=JOBCHAIN;JOBCHAIN=false;if(was)refreshModels(true);}}
+function netTidy(){NET.pos={};paintNet()}
+function editProSysFromLoad(){const n=$("lpros").value;if(!n)return;closeSheet("loadsheet");openProSys(n)}
+
+/* ---------- settings: visible, explained, fenced ---------- */
+let SETVALS={},SETMODEL=null;
+async function loadMeta(model_id){
+  const q=model_id?("?model_id="+encodeURIComponent(model_id)):"";
+  try{META=await J("/admin/params/meta"+q)}catch(e){META=null}}
+
+async function reseedFor(id){
+  if(!id)return;
+  await loadMeta(id);
+  if(!META)return;
+  const declared=(META.model||{}).declared||{};
+  (META.params||[]).forEach(p=>{SETVALS[p.key]=(p.key in declared)?declared[p.key]:p.default});
+  renderKnobs()}
+
+async function openSettings(id){
+  SETMODEL=MODELS.find(m=>m.id===id)||PICK;if(!SETMODEL)return;
+  await loadMeta(SETMODEL.id);if(!META)return status("could not read the settings catalogue");
+  $("settitle").textContent=short(SETMODEL.id)+" — settings";
+  const mi=META.model||{};
+  SETVALS={};
+  (META.params||[]).forEach(p=>{SETVALS[p.key]=(mi.declared||{})[p.key]??p.default});
+  $("setprov").innerHTML=`
+    <div class="note good"><div>
+      <div style="font-weight:600;color:var(--fg)">These came from the model itself</div>
+      <div style="margin-top:3px">${h(mi.source||"no declared settings — using safe defaults")}.
+      Where the file said nothing, the closest known value for this model's family was used instead of a blank.</div>
+      ${(mi.repairs||[]).map(r=>`<div style="margin-top:5px;color:var(--gold)">${h(r)}</div>`).join("")}
+    </div></div>
+    ${mi.known_family===false?`<div class="note caution" style="margin-top:9px"><div>
+       <div style="font-weight:600;color:var(--fg)">We don't know this family</div>
+       <div style="margin-top:3px"><b>${h(SETMODEL.family)}</b> isn't one we have published settings for.
+       The values below are the safest general ones — they will work, but they are not tuned for this model.
+       If its page lists recommended settings, put them in and tick Remember.</div></div></div>`:""}
+    <div class="note caution" style="margin-top:9px"><div>
+      <div style="font-weight:600;color:var(--fg)">Change at your own risk</div>
+      <div style="margin-top:3px">The author tuned these. You can move anything, but a bad value shows up
+      as nonsense rather than an error.</div></div></div>`;
+  $("presets").innerHTML=Object.keys(META.presets||{}).map(f=>{
+    const mine=(mi.family||"").toLowerCase().indexOf(f)>=0;
+    return `<button class="sm${mine?" primary":""}" onclick="applyPreset('${a(f)}')">${h(f)}${mine?" ✓":""}</button>`}).join("");
+  paintSettings();openSheet("setsheet")}
+
+function paintSettings(){
+  const groups=["everyday","repetition","rare"];
+  $("setbody").innerHTML=groups.map(g=>{
+    const ps=(META.params||[]).filter(p=>p.group===g);
+    return `<div><div class="sect" style="margin-bottom:10px">${h(META.groups[g])}</div>
+      ${ps.map(p=>knobHTML(p)).join("")}</div>`}).join("")
+    +`<div style="grid-column:span 3">
+        <div class="note caution"><div>
+          <div style="font-weight:600;color:var(--fg)">These need the model to restart</div>
+          <div style="margin-top:3px">${(META.startup||[]).map(p=>h(p.label)).join(" · ")} —
+          change them on the Start dialog.</div></div></div>
+        <div class="faint" style="margin-top:10px">
+          <b style="color:var(--greenLt)">0 means off, safely:</b> ${(META.zero_is_off||[]).map(h).join(", ")}<br>
+          <b style="color:#E98A9C">0 breaks these — off is 1.0:</b> ${(META.zero_breaks||[]).map(h).join(", ")}</div></div>`}
+
+function knobHTML(p){
+  const v=SETVALS[p.key];
+  const lo=(p.lo===null||p.lo===undefined)?0:p.lo;
+  const hi=(p.hi===null||p.hi===undefined)?((Number(v)||1)*2||1):p.hi;
+  const show=(v===null||v===undefined)?"—":(p.integer?Math.round(v):v);
+  const pct=p.hi!==null&&p.hi!==undefined?((Number(v)-lo)/((hi-lo)||1))*100:0;
+  return `<div class="knob" data-tip="${h(p.key)}">
+    <div class="top"><span class="nm">${h(p.label)}</span>
+      <span class="val">${h(show)}</span></div>
+    ${p.hi!==null&&p.hi!==undefined?
+      `<input type="range" min="${lo}" max="${hi}" step="${p.step}" value="${Number(v)||lo}"
+        oninput="setKnob('${a(p.key)}',this.value,this)">
+       <div class="lim"><span>${h(fmt(lo))}</span><span>${h(fmt(hi))}</span></div>`
+      :`<input type="number" step="${p.step}" value="${Number(v)||0}"
+        style="width:100%;margin-top:8px" oninput="setKnob('${a(p.key)}',this.value,this)">`}
+    <div class="why">${h(p.what)}</div></div>`}
+const fmt=n=>{const f=Number(n);return f===Math.round(f)?String(Math.round(f)):String(f)};
+
+function setKnob(key,raw,el){
+  const p=(META.params||[]).find(x=>x.key===key);if(!p)return;
+  let v=Number(raw);
+  let note="";
+  if(p.lo!==null&&p.lo!==undefined&&v<p.lo){v=p.lo;note=`${p.label} cannot go below ${fmt(p.lo)}`}
+  if(p.hi!==null&&p.hi!==undefined&&v>p.hi){v=p.hi;note=`${p.label} stops at ${fmt(p.hi)}`}
+  if(p.zero_breaks&&v===0){v=p.off_value??1;note=`${p.label} would break at 0 — ${fmt(v)} is what turns it off`}
+  SETVALS[key]=p.integer?Math.round(v):v;
+  const box=el.closest(".knob");
+  box.querySelector(".val").textContent=fmt(SETVALS[key]);
+  if(note){box.classList.add("fix");box.querySelector(".why").textContent=note;
+           el.value=SETVALS[key]}
+  else box.classList.remove("fix")}
+
+function applyPreset(fam){
+  const pre=(META.presets||{})[fam];if(!pre)return;
+  for(const k in pre.params)if(k in SETVALS)SETVALS[k]=pre.params[k];
+  paintSettings();status(`loaded the ${fam} preset — ${h(pre.source||"")}`)}
+
+async function saveSettings(){
+  if(!SETMODEL)return;
+  if(!$("setremember").checked){closeSheet("setsheet");
+    return status("kept for this conversation only")}
+  try{await POST("/admin/projects/"+encodeURIComponent(currentProsys()||"")+"/params",{params:SETVALS})}
+  catch(e){/* no prosys bound: settings still apply per request */}
+  closeSheet("setsheet");status("settings saved")}
+function currentProsys(){const e=loadedEngines()[0];return e&&e.prosys}
+
+/* tooltips ------------------------------------------------------------ */
+document.addEventListener("mouseover",e=>{
+  const el=e.target.closest("[data-tip]");const tip=$("tip");
+  if(!el){tip.style.display="none";return}
+  const p=(META&&[...(META.params||[]),...(META.startup||[])].find(x=>x.key===el.dataset.tip));
+  if(!p)return;
+  tip.innerHTML=`<div class="t">${h(p.label)}</div>
+    <div class="w">${h(p.what)}</div>
+    <div class="a"><b style="color:#7FB4FF;font-size:11px;letter-spacing:.06em;text-transform:uppercase">Think of it like</b><br>${h(p.analogy)}</div>
+    <div class="l">
+      <span>Can be<b>${h(fmt(p.lo??"—"))} to ${p.hi===null||p.hi===undefined?"no limit":h(fmt(p.hi))}</b></span>
+      ${p.off_value!==null&&p.off_value!==undefined?`<span>Off at<b>${h(fmt(p.off_value))}</b></span>`:""}
+      ${p.zero_breaks?`<span style="color:#E98A9C">0<b style="color:#E98A9C">breaks it</b></span>`:""}
+    </div>${p.try_this?`<div class="w" style="color:var(--dim);font-size:12px;margin-top:9px">${h(p.try_this)}</div>`:""}`;
+  tip.style.display="block";
+  const r=el.getBoundingClientRect();
+  tip.style.left=Math.max(8,Math.min(r.left-372,innerWidth-372))+"px";
+  tip.style.top=Math.max(8,Math.min(r.top,innerHeight-tip.offsetHeight-8))+"px"});
 
 /* ---------- chat ---------- */
-function addMsg(role,text){const el=document.createElement("div");el.className="msg "+role;
-  el.textContent=text;$("chatlog").appendChild(el);el.scrollIntoView();return el}
-let SENDING=false;
+function chatWith(id){CUR=id;go("chat");renderInForce();reseedFor(currentModelId());$("prompt").focus()}
+function newChat(){MSGS=[];$("chatscroll").innerHTML="";status("new conversation")}
+
+function renderInForce(){
+  const up=loadedEngines();
+  if(!up.length){
+    $("inforce").innerHTML=`<span style="color:var(--gold)">Nothing is running —
+      <b style="cursor:pointer;text-decoration:underline" onclick="go('models')">start a model</b> to begin.</span>`;
+    $("send").disabled=true;return}
+  if(!CUR||!up.some(e=>servingId(e)===CUR))CUR=servingId(up[0]);
+  const e=up.find(x=>servingId(x)===CUR)||up[0];
+  $("send").disabled=false;
+  const opts=up.map(x=>`<option value="${h(servingId(x))}"${servingId(x)===CUR?" selected":""}>${h(servingId(x))}</option>`).join("");
+  $("inforce").innerHTML=`
+    <select onchange="CUR=this.value;renderInForce()" style="padding:6px 9px">${opts}</select>
+    <span class="faint">${h(short(e.loaded_model))} · ${h(e.name)}</span>
+    <span class="faint">ProSys <b style="color:${e.prosys?"var(--violetLt)":"var(--faint)"}">${h(e.prosys||"none")}</b></span>
+    <span class="faint">Memory <b style="color:${e.memory_store?"var(--greenLt)":"var(--faint)"}">${h(e.memory_store||"none")}</b></span>
+    <span style="margin-left:auto"></span>
+    <button class="sm" onclick="openSettings('${a((MODELS.find(m=>m.path===e.loaded_model)||{}).id||"")}')">Settings</button>`;
+  const used=MSGS.reduce((n,m)=>n+(m.content||"").length,0)/4;
+  $("ctxuse").textContent=e.loaded_ctx?`about ${Math.round(used).toLocaleString()} of ${e.loaded_ctx.toLocaleString()} used`:""}
+
+function bubble(cls,txt){const d=document.createElement("div");d.className="msg "+cls;
+  d.textContent=txt;$("chatscroll").appendChild(d);d.scrollIntoView({block:"end"});return d}
+
 async function send(){
   if(SENDING)return;
-  const text=$("prompt").value.trim();if(!text)return;
-  if(!MODEL){const ld=(MODELS||[]).find(m=>m.loaded_on);if(ld)MODEL=ld.id;}
-  if(!MODEL){addMsg("assistant","⚠ No model is active — load one from the left panel, then chat.");return;}
-  SENDING=true;$("prompt").value="";$("send").disabled=true;
-  MSGS.push({role:"user",content:text});addMsg("user",text);
-  const out=addMsg("assistant","");let full="";const t0=performance.now();let n=0;
-  const msgs=[];const sys=$("sys").value.trim();if(sys)msgs.push({role:"system",content:sys});
-  // project context: the server expands [[refs]] in every message
-  msgs.push(...MSGS);
-  const body={model:MODEL, x_adonis_project:(PROJ||((MODEL&&BINDINGS[MODEL])?"none":undefined)),messages:msgs,stream:true,...knobVals()};
-  const g=$("grammar").value.trim();if(g)body.grammar=g;
-  const js=$("jschema").value.trim();if(js){try{body.json_schema=JSON.parse(js)}catch(e){}}
+  const text=$("prompt").value.trim();if(!text||!CUR)return;
+  SENDING=true;ABORT=new AbortController();
+  $("prompt").value="";$("send").style.display="none";$("stop").style.display="";
+  MSGS.push({role:"user",content:text});bubble("me",text);
+  let think=null,out=null,full="",n=0;const t0=performance.now();
   try{
-    const r=await fetch("/v1/chat/completions",{method:"POST",
-      headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}throw new Error(fmtDetail(e))}
-    const rd=r.body.getReader();const dec=new TextDecoder();let buf="";
-    while(true){const{done,value}=await rd.read();if(done)break;
-      buf+=dec.decode(value,{stream:true});
-      let i;while((i=buf.indexOf("\n\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+2);
-        if(!line.startsWith("data:"))continue;const p=line.slice(5).trim();
-        if(p==="[DONE]")continue;
-        let o;try{o=JSON.parse(p)}catch(e){continue}
+    const r=await fetch("/v1/chat/completions",{method:"POST",signal:ABORT.signal,
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({model:CUR,messages:MSGS,stream:true,
+        stream_options:{include_usage:true},...knobVals()})});
+    if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}throw new Error(detail(e))}
+    const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
+    for(;;){const{done,value}=await rd.read();if(done)break;
+      buf+=dec.decode(value,{stream:true});let i;
+      while((i=buf.indexOf("\n\n"))>=0){
+        const line=buf.slice(0,i).trim();buf=buf.slice(i+2);
+        if(!line.startsWith("data:"))continue;
+        const p=line.slice(5).trim();if(p==="[DONE]")continue;
+        let o;try{o=JSON.parse(p)}catch(_){continue}
         if(o.error)throw new Error(o.error.message);
-        const d=o.choices?.[0]?.delta||{};
-        if(d.content){full+=d.content;n++;out.textContent=full;
-          $("status").innerHTML=`<span class="tok">${n} chunks · ${(n/((performance.now()-t0)/1000)).toFixed(1)}/s</span>`}}}
+        if(o.usage)window._lastUsage=o.usage;
+        const d=(o.choices&&o.choices[0]&&o.choices[0].delta)||{};
+        if(d.reasoning_content){
+          if(!think){think=document.createElement("details");think.className="think";
+            think.innerHTML='<summary>thinking…</summary><div class="body"></div>';
+            $("chatscroll").appendChild(think)}
+          think.querySelector(".body").textContent+=d.reasoning_content;
+          think.scrollIntoView({block:"end"})}
+        if(d.content){if(!out)out=bubble("",""); full+=d.content;n++;
+          out.textContent=full;out.scrollIntoView({block:"end"});
+          status(`${n} chunks · ${(n/((performance.now()-t0)/1000)).toFixed(1)}/s`)}}}
     MSGS.push({role:"assistant",content:full});
-  }catch(e){out.textContent="⚠ "+e.message}
-  SENDING=false;$("send").disabled=false}
-$("prompt").addEventListener("keydown",e=>{
-  // Enter sends; Shift+Enter or Ctrl+Enter inserts a newline (extra lines)
-  if(e.key!=="Enter")return;
-  if(e.shiftKey||e.ctrlKey){e.preventDefault();insertAtCursor("\n");return;}
-  e.preventDefault();send();
-});
-
-/* ---- UI text scaling: Ctrl and +/- to zoom, Ctrl+0 to reset (persisted) ---- */
-let UISCALE=parseFloat(localStorage.getItem("adonis_ui_scale"))||1;
-function applyScale(){document.documentElement.style.zoom=UISCALE;
-  localStorage.setItem("adonis_ui_scale",String(UISCALE));}
-applyScale();
-window.addEventListener("keydown",e=>{
-  if(!e.ctrlKey||e.altKey||e.metaKey)return;
-  const set=v=>{UISCALE=Math.round(Math.min(2.5,Math.max(0.5,v))*10)/10;applyScale();
-    status("UI scale "+Math.round(UISCALE*100)+"%  (Ctrl+0 resets)");};
-  if(e.key==="="||e.key==="+"){e.preventDefault();set(UISCALE+0.1);}
-  else if(e.key==="-"||e.key==="_"){e.preventDefault();set(UISCALE-0.1);}
-  else if(e.key==="0"){e.preventDefault();set(1);}
-});
-
-/* ---- PROJECT PROMPT REFERENCE SYSTEM (operator design) ---- */
-let PROJ="", PROJ_REFS=[], LAST_TA=null;
-function status(msg){const el=$("status");if(el){el.textContent=msg;}}
-async function loadProjects(){
-  const d=await (await fetch("/admin/projects")).json();
-  const sel=$("proj"); const cur=PROJ;
-  sel.innerHTML='<option value="">— no project —</option>'+
-    d.projects.map(p=>`<option value="${esc(p.name)}">${esc(p.name)}</option>`).join("");
-  sel.value=cur;
-}
-async function pickProject(){
-  PROJ=$("proj").value;
-  if(!PROJ){PROJ_REFS=[];renderRefPills();return}
-  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
-  $("sys").value=d.system||""; PROJ_REFS=Object.keys(d.refs); renderRefPills();
-  // Refs are per-project: if the manage panel is open, repaint it for THIS project.
-  // Without this the panel keeps the previous project's names, so the delete (X)
-  // buttons point at refs that do not exist here and every delete fails.
-  if($("refpanel") && $("refpanel").style.display==="block") await renderRefList();
-}
-async function newProject(){
-  const name=prompt("Project name:"); if(!name)return;
-  await fetch("/admin/projects",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({name})});
-  await loadProjects(); $("proj").value=name.trim(); await pickProject();
-}
-async function saveProjSystem(){
-  if(!PROJ)return;
-  await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/system",
-    {method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({text:$("sys").value})});
-}
-function renderRefPills(){
-  $("refpills").innerHTML=PROJ_REFS.map(r=>
-    `<span class="pill" style="cursor:pointer;background:#233047;color:#8fb4e8"
-       title="click to insert [[${esc(r)}]] at the cursor"
-       onclick="insertRef('${esc(r)}')">[[${esc(r)}]]</span>`).join(" ");
-}
-function toggleRefPanel(){
-  if(!PROJ){alert("Pick or create a Project first — references live inside a project.");return}
-  const el=$("refpanel");
-  el.style.display=el.style.display==="none"?"block":"none";
-  if(el.style.display==="block")renderRefList();
-}
-async function renderRefList(){
-  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
-  PROJ_REFS=Object.keys(d.refs); renderRefPills();
-  $("reflist").innerHTML=PROJ_REFS.length
-    ? "existing (click = insert · ✎ = edit · ✕ = delete): "+PROJ_REFS.map(r=>
-        `<span class="pill" style="cursor:pointer" onclick="insertRef('${esc(r)}')">${esc(r)}</span>`+
-        `<b style="cursor:pointer;color:var(--dim)" title="edit" onclick="editRef('${esc(r)}')">✎</b>`+
-        `<b style="cursor:pointer;color:var(--warn);margin-right:6px" title="delete" onclick="delRef('${esc(r)}')">✕</b>`).join(" ")
-    : '<span class="tag">no references in this project yet — create the first below</span>';
-  window._REFS_CACHE=d.refs;
-}
-function editRef(name){$("refname").value=name;$("refbody").value=(window._REFS_CACHE||{})[name]||""}
-async function delRef(name){
-  if(!PROJ)return;
-  if(!confirm(`Delete reference [[${name}]] from “${PROJ}”?  (moved to .trash — recoverable)`))return;
-  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs/"+encodeURIComponent(name),{method:"DELETE"});
-  if(!r.ok){const e=await r.json().catch(()=>({}));status("✗ "+(e.detail||"delete failed"));return}
-  if($("refname").value===name){$("refname").value="";$("refbody").value="";}
-  await renderRefList();
-  status(`reference [[${name}]] deleted (trashed, recoverable)`);
-}
-function insertAtCursor(txt){
-  const ta=LAST_TA||$("prompt");
-  const a=ta.selectionStart??ta.value.length, b=ta.selectionEnd??a;
-  ta.value=ta.value.slice(0,a)+txt+ta.value.slice(b);
-  ta.focus(); ta.selectionStart=ta.selectionEnd=a+txt.length;
-  if(ta.id==="sys")saveProjSystem();
-}
-function insertRef(name){insertAtCursor("[["+name+"]]")}
-async function saveRef(){
-  const name=$("refname").value.trim(), content=$("refbody").value;
-  if(!name){alert("name the reference");return}
-  await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs",
-    {method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({name,content})});
-  $("refname").value="";$("refbody").value="";
-  await renderRefList();
-  insertRef(name);           // the operator's spec: save = it enters the prompt
-}
-loadProjects().then(loadBindings);
-
-/* ---- PROJECT MAP: the project (system-prompt starter + refs) as a living graph ---- */
-const NET={nodes:{},pos:{},sel:null};
-function netEdges(content){          // [[name]] scanner — indexOf, no regex
-  const out=[];let p=0;
-  for(;;){const a=content.indexOf("[[",p);if(a<0)break;
-    const b=content.indexOf("]]",a+2);if(b<0)break;
-    out.push(content.slice(a+2,b).trim());p=b+2}
-  return out;
-}
-/* Render a HuggingFace card: markdown plus the loose HTML authors sprinkle in.
-   EVERYTHING is escaped first, then only tags WE generate are re-introduced —
-   so a model card cannot inject script into the operator's console. Images are
-   rewritten to absolute repo URLs because cards reference them relatively. */
-function mdRender(src, repo){
-  const esc0=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  const abs=u=>/^https?:|^data:/i.test(u)?u
-      :`https://huggingface.co/${repo}/resolve/main/${u.replace(/^\.?\//,"")}`;
-  // strip YAML front matter — it is metadata, not prose
-  src=src.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,"");
-  const code=[];                      // park fenced code so nothing rewrites it
-  src=src.replace(/```([\s\S]*?)```/g,(m,c)=>`\u0000${code.push(c)-1}\u0000`);
-  let h=esc0(src);
-  // author HTML we allow back, from the escaped text
-  h=h.replace(/&lt;\/?(b|strong)&gt;/gi,m=>m.includes("/")?"</strong>":"<strong>")
-     .replace(/&lt;\/?(i|em)&gt;/gi,m=>m.includes("/")?"</em>":"<em>")
-     .replace(/&lt;br\s*\/?&gt;/gi,"<br>")
-     .replace(/&lt;h([1-6])&gt;([\s\S]*?)&lt;\/h\1&gt;/gi,(m,n,t)=>`<h3>${t}</h3>`)
-     .replace(/&lt;img[^&]*?src=(?:&quot;|")([^"&]+)(?:&quot;|")[^&]*?&gt;/gi,
-              (m,u)=>`<img src="${abs(u)}" loading="lazy">`)
-     .replace(/&lt;\/?[a-z][^&]*?&gt;/gi,"");        // drop any other tag
-  // markdown
-  h=h.replace(/^######\s+(.*)$/gm,"<h4>$1</h4>")
-     .replace(/^#####\s+(.*)$/gm,"<h4>$1</h4>")
-     .replace(/^####\s+(.*)$/gm,"<h4>$1</h4>")
-     .replace(/^###\s+(.*)$/gm,"<h3>$1</h3>")
-     .replace(/^##\s+(.*)$/gm,"<h3>$1</h3>")
-     .replace(/^#\s+(.*)$/gm,"<h2>$1</h2>")
-     .replace(/^\s*([-*_])\1{2,}\s*$/gm,"<hr>")
-     .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g,(m,a,u)=>`<img src="${abs(u)}" alt="${a}" loading="lazy">`)
-     .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g,
-              '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-     .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
-     .replace(/`([^`\n]+)`/g,"<code>$1</code>")
-     .replace(/^\s*[-*+]\s+(.*)$/gm,"<li>$1</li>")
-     .replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g,"<ul>$1</ul>")
-     .replace(/(https?:\/\/[^\s<]+)/g,
-              '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
-  h=h.split(/\n{2,}/).map(b=>/^\s*<(h[234]|ul|hr|img|table)/.test(b.trim())?b
-                                :`<p>${b.replace(/\n/g,"<br>")}</p>`).join("");
-  return h.replace(/\u0000(\d+)\u0000/g,(m,i)=>
-    `<pre style="background:var(--bg);border:1px solid var(--edge);border-radius:6px;
-      padding:9px 11px;overflow:auto"><code>${esc0(code[+i])}</code></pre>`);
-}
-async function openHfCard(){
-  if(!MODEL){status("pick a model first");return}
-  const w=$("hfcard"), b=$("hfcardbody");
-  w.style.display="flex"; $("hfcardtitle").textContent="Model card — loading…";
-  b.textContent="fetching from HuggingFace…";
-  try{
-    const d=await j("/admin/models/hf_card?model_id="+encodeURIComponent(MODEL));
-    $("hfcardtitle").textContent="Model card — "+d.repo_id;
-    $("hfcardlink").href=d.url;
-    b.innerHTML=d.text?mdRender(d.text,d.repo_id):"<p>(the repo has no README.md)</p>";
-    b.querySelectorAll("img").forEach(i=>{i.style.maxWidth="100%";i.style.borderRadius="6px";
-      i.onerror=()=>{i.replaceWith(Object.assign(document.createElement("span"),
-        {className:"tag",textContent:"[image unavailable]"}))};});
-    b.scrollTop=0;
+    if(think)think.querySelector("summary").textContent=
+      `thought for ${((performance.now()-t0)/1000).toFixed(1)}s — click to read`;
+    receipt((performance.now()-t0)/1000);
   }catch(e){
-    $("hfcardtitle").textContent="Model card";
-    // say WHY, not "failed" — usually a local file with no hub origin
-    b.textContent="Could not load the card.\n\n"+e.message;
+    if(e.name==="AbortError")status("stopped");
+    else (out||bubble("","")).textContent="⚠ "+e.message}
+  SENDING=false;ABORT=null;$("send").style.display="";$("stop").style.display="none";
+  renderInForce();$("prompt").focus()}
+
+function receipt(secs){
+  const u=window._lastUsage||{};
+  const d=document.createElement("div");d.className="receipt";
+  d.innerHTML=`<span>Answered in <b>${secs.toFixed(1)} seconds</b>${
+    u.completion_tokens?` — ${u.completion_tokens} words at ${(u.completion_tokens/secs).toFixed(1)} a second`:""}.</span>
+    <span style="margin-left:auto"><button class="sm" onclick="go('activity')">See what it did</button></span>`;
+  $("chatscroll").appendChild(d);d.scrollIntoView({block:"end"})}
+
+function stopGen(){if(ABORT)ABORT.abort()}
+$("prompt").addEventListener("keydown",e=>{
+  if(e.key!=="Enter"||e.shiftKey||e.ctrlKey)return;e.preventDefault();send()});
+
+/* sampling rail -------------------------------------------------------- */
+function renderKnobs(){
+  if(!META)return;
+  const ps=(META.params||[]).filter(p=>p.group==="everyday");
+  $("knobs").innerHTML=ps.map(p=>knobHTML(p)).join("")
+    +`<button class="sm" style="width:100%;margin-top:6px"
+        onclick="openSettings(currentModelId())">All ${(META.params||[]).length} settings</button>`}
+function currentModelId(){const e=loadedEngines().find(x=>servingId(x)===CUR)||loadedEngines()[0];
+  return e?((MODELS.find(m=>m.path===e.loaded_model)||{}).id||""):""}
+function knobVals(){const o={};for(const k in SETVALS)if(SETVALS[k]!==null&&SETVALS[k]!==undefined)o[k]=SETVALS[k];return o}
+
+/* ---------- activity: the log, live ---------- */
+let LSRC="model",LSEQ=0,LPAUSE=false,LROWS=[],LTIMER=null;
+function logRender(){
+  const b=$("logbody");if(!b)return;
+  const stuck=b.scrollTop+b.clientHeight>=b.scrollHeight-30;
+  b.innerHTML=LROWS.slice(-900).map(r=>{
+    const m=r.msg||"";let col="inherit";
+    if(m.startsWith("▶ IN"))col="var(--blue)";
+    else if(m.startsWith("… THINK"))col="var(--dim)";
+    else if(m.startsWith("◀ SAY"))col="var(--greenLt)";
+    else if(m.startsWith("⚙ CALL"))col="var(--gold)";
+    else if(m.startsWith("· speed"))col="var(--amber)";
+    else if(r.level==="ERROR")col="#E98A9C";
+    const t=r.t?new Date(r.t*1000).toLocaleTimeString():"";
+    return `<div style="color:${col};white-space:pre-wrap;word-break:break-word">`
+      +`<span style="opacity:.5">${h(t)}</span> ${h(m)}</div>`}).join("")
+    ||`<div class="faint">nothing yet — send a message and watch it arrive</div>`;
+  if(stuck)b.scrollTop=b.scrollHeight;
+  const sp=[...LROWS].reverse().find(r=>(r.msg||"").startsWith("· speed"));
+  $("livespeed").textContent=sp?sp.msg.split("· speed ").pop():"";
+  $("livedot").className="pill "+(LPAUSE?"off":"on");
+  $("livedot").textContent=LPAUSE?"paused":"streaming"}
+
+async function logPoll(){
+  if(!LPAUSE){
+    const want=LSRC;
+    try{
+      const inc=(want==="server"||want==="model");
+      const d=await J(inc?`/admin/logs?source=${want}&after=${LSEQ}&limit=400`
+                        :`/admin/logs?source=${encodeURIComponent(want)}&limit=400`);
+      if(want===LSRC){
+        if(inc){if(d.lines&&d.lines.length){LROWS=LROWS.concat(d.lines).slice(-900);
+          LSEQ=d.last_seq||LSEQ;logRender()}}
+        else{LROWS=d.lines||[];logRender()}}
+    }catch(e){}}
+  LTIMER=setTimeout(logPoll,LSRC==="model"?400:1500)}
+function logSwitch(){clearTimeout(LTIMER);LSRC=$("logsrc").value;LSEQ=0;LROWS=[];logRender();logPoll()}
+function logToggle(){LPAUSE=!LPAUSE;$("logpause").textContent=LPAUSE?"resume":"pause";logRender()}
+function logClear(){LROWS=[];logRender()}
+
+/* ---------- speed test ---------- */
+let BSTD=null,BABORT=null,BRUNS=[];
+async function boxLoad(){
+  try{const d=await J("/admin/loadavg");
+    const busy=d.load1!==null&&d.load1>1.5;
+    $("boxload").innerHTML=busy
+      ? `<span style="color:var(--gold);font-size:12.5px">This box is busy right now (load ${d.load1}) — numbers will run low</span>`
+      : `<span class="faint">box is quiet (load ${d.load1}) — good time to measure</span>`}
+  catch(e){$("boxload").textContent=""}}
+
+async function loadStdBench(){
+  try{BSTD=await J("/admin/bench/prompt")}catch(e){return status("✗ "+e.message)}
+  $("bprompt").value=BSTD.prompt;
+  $("bstdnote").innerHTML=`The standard test — <b>${BSTD.tokens_estimate.toLocaleString()} tokens</b> of real code
+    across two files, one genuine defect among three decoys. Long enough to time, and the answer gets graded.`}
+
+function stopBench(){if(BABORT)BABORT.abort()}
+
+async function runBench(){
+  const e=loadedEngines()[0];
+  if(!e)return status("nothing is running — start a model first");
+  const prompt=$("bprompt").value.trim();
+  if(!prompt)return status("write a prompt, or load the standard test");
+  const total=$("bruns").checked?3:1, discard=$("bdiscard").checked&&total>1;
+  BRUNS=[];$("bgo").style.display="none";$("bstop").style.display="";
+  $("bgrade").innerHTML="";$("bruns_out").innerHTML="";
+  let answer="";
+  for(let i=0;i<total;i++){
+    const r=await oneRun(prompt,e,i+1,total);
+    if(!r)break;
+    BRUNS.push(r);answer=r.answer;paintRuns(discard);
   }
-}
-function closeHfCard(){$("hfcard").style.display="none"}
-document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"&&$("hfcard")&&$("hfcard").style.display==="flex")closeHfCard();
-});
-async function openProjectEditor(name){
-  // The one window everything lives in. It opens ON A NAME: whatever project
-  // that name is bound to (possibly none) is what you are editing, and the
-  // picker in its header is what binds it.
-  EDITNAME=name||"";
-  // The row wears "loading…" while this name's prompt system is being fetched
-  // -- the project, its system prompt, its references and its parameters are
-  // several round trips, and on a big project that is a visible pause. Cleared
-  // in a finally so a failed fetch cannot strand the row on "loading…".
-  LOADINGNAME=EDITNAME;
-  renderNames();
+  $("bgo").style.display="";$("bstop").style.display="none";
+  if(BSTD&&prompt===BSTD.prompt&&answer)await gradeIt(answer);
+  await refreshEngines();paintWhere(e)}
+
+async function oneRun(prompt,eng,n,total){
+  const msgs=[];
+  if(BSTD&&prompt===BSTD.prompt)msgs.push({role:"system",content:BSTD.system});
+  msgs.push({role:"user",content:prompt});
+  BABORT=new AbortController();
+  const bars=[];let first=null,toks=0,full="",last=performance.now();
+  const t0=performance.now();
+  $("bchartwrap").style.display="block";
+  $("bchartnote").textContent=`run ${n} of ${total} — writing…`;
   try{
-    PROJ=(EDITNAME&&BINDINGS[EDITNAME])||"";
-    $("proj").value=PROJ;
-    if(PROJ)await pickProject();
-    $("netmap").style.display="block";
-    await netPaint();
-  } finally {
-    LOADINGNAME="";
-    renderNames();
-  }
-}
-async function openNetwork(){
-  // the 🕸 button: edit a project directly, bound to no name
-  if(!PROJ){alert("Pick or create a Project first.");return}
-  EDITNAME="";
-  $("netmap").style.display="block";
-  await netPaint();
-}
-async function netNewProject(){
-  const name=prompt("Project name:"); if(!name||!name.trim())return;
-  await fetch("/admin/projects",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({name})});
-  await loadProjects(); renderProjSel();
-  $("netprojsel").value=name.trim();
-  await setBinding();
-}
-async function netPaint(){
-  $("netfor").textContent=EDITNAME?("“"+EDITNAME+"”"):"project editor";
-  $("netproj").textContent=PROJ?("editing "+PROJ):"";
-  renderProjSel();
-  NET.nodes={};
-  if(PROJ){
-    const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ))).json();
-    NET.nodes={"SYSTEM":{content:d.system||"",system:true}};
-    for(const [k,v] of Object.entries(d.refs))NET.nodes[k]={content:v};
-    // ghosts: referenced but missing — the visible broken wires
-    for(const n of Object.values(NET.nodes))
-      for(const e of netEdges(n.content))
-        if(!NET.nodes[e])NET.nodes[e]={content:"",ghost:true};
-    netLayout();
-  }
-  netRender();
-  await netLoadParams();
-  $("netstatus").textContent=PROJ?"":(EDITNAME
-    ?"this name has no project — pick one above, or + New (none is a valid answer)"
-    :"pick a project above");
-}
-async function netLoadParams(){
-  // Per-project sampler defaults. The server has held these since the params
-  // route went in; nothing in the UI ever showed them until now.
-  const host=$("netparams"); if(!host)return;
-  if(!PROJ){host.innerHTML='<span class="tag">no project — nothing to set</span>';NETPARAMKEYS=[];return}
-  const d=await (await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/params")).json();
-  NETPARAMKEYS=d.keys||[]; const cur=d.params||{};
-  host.innerHTML=NETPARAMKEYS.map(k=>
-    `<div style="display:flex;align-items:center;gap:4px">
-       <label style="flex:1;font-size:11px" title="${k}">${k}</label>
-       <input id="pp_${k}" value="${cur[k]!==undefined?cur[k]:""}" placeholder="—" style="width:70px"></div>`).join("");
-  $("netparamstate").textContent=Object.keys(cur).length+" set";
-}
-async function netSaveParams(){
-  if(!PROJ){alert("This name has no project yet — pick or create one first.");return}
-  const params={};
-  for(const k of NETPARAMKEYS){
-    const el=$("pp_"+k); if(!el)continue;
-    const v=el.value.trim(); if(v!=="")params[k]=isNaN(+v)?v:+v;
-  }
-  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/params",
-    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({params})});
-  const d=await r.json().catch(()=>({}));
-  $("netparamstate").textContent=r.ok
-    ?(Object.keys(d.params||{}).length+" set ✓")
-    :("✗ "+fmtDetail(d));
-}
-function netLayout(){
-  // BFS depth from SYSTEM; orphans get the deepest layer
-  const depth={SYSTEM:0},q=["SYSTEM"];
-  while(q.length){const n=q.shift();
-    for(const e of netEdges(NET.nodes[n]?.content||""))
-      if(NET.nodes[e]&&depth[e]===undefined){depth[e]=depth[n]+1;q.push(e)}}
-  let maxd=0;for(const d of Object.values(depth))maxd=Math.max(maxd,d);
-  for(const k of Object.keys(NET.nodes))if(depth[k]===undefined)depth[k]=maxd+1;
-  const rows={};
-  for(const [k,dd] of Object.entries(depth)){(rows[dd]=rows[dd]||[]).push(k)}
-  for(const [dd,names] of Object.entries(rows))
-    names.forEach((k,i)=>{
-      if(!NET.pos[k])NET.pos[k]={x:80+i*230+(dd%2)*60,y:60+dd*150}});
-}
-function netRender(){
-  const f=$("netfield");
-  [...f.querySelectorAll(".netnode")].forEach(e=>e.remove());
-  let svg="";
-  for(const [k,n] of Object.entries(NET.nodes)){
-    for(const e of netEdges(n.content)){
-      const a=NET.pos[k],b=NET.pos[e];if(!a||!b)continue;
-      const x1=a.x+80,y1=a.y+34,x2=b.x+80,y2=b.y;
-      const ghost=NET.nodes[e]?.ghost;
-      svg+=`<path d="M${x1},${y1} C${x1},${y1+60} ${x2},${y2-60} ${x2},${y2}"
-        fill="none" stroke="${ghost?'#e05555':'#4f8ff7'}" stroke-width="2"
-        ${ghost?'stroke-dasharray="6 5"':''} opacity="0.75"/>`;
-    }
-  }
-  $("netsvg").innerHTML=svg;
-  for(const [k,n] of Object.entries(NET.nodes)){
-    const p=NET.pos[k];
-    const el=document.createElement("div");
-    el.className="netnode";el.dataset.name=k;
-    el.style.cssText=`position:absolute;left:${p.x}px;top:${p.y}px;width:160px;
-      padding:7px 9px;border-radius:9px;cursor:grab;user-select:none;font-size:12px;
-      background:${n.system?'#1d2c47':n.ghost?'#3a1d1d':'#1c2333'};
-      border:1.5px solid ${n.system?'#4f8ff7':n.ghost?'#e05555':(NET.sel===k?'#7fd6a4':'var(--edge)')};
-      color:${n.ghost?'#ff9c9c':'#dfe7f5'}`;
-    el.innerHTML=`<b>${n.system?"⌂ SYSTEM":esc(k)}</b><br>
-      <span style="color:var(--dim);font-size:10px">${n.ghost?"missing — click to create":esc((n.content||"").slice(0,42))}</span>`;
-    el.onpointerdown=ev=>netDrag(ev,k,el);
-    // Right-click a reference to delete it, straight off the map. SYSTEM is not
-    // a reference and a ghost has nothing to delete yet, so both decline rather
-    // than offering an action that cannot happen.
-    el.oncontextmenu=ev=>{
-      ev.preventDefault();
-      if(n.system){netStatus("SYSTEM is the project's own prompt — it cannot be deleted");return}
-      if(n.ghost){netStatus(`[[${k}]] does not exist yet — click it to create it`);return}
-      netDelRef(k);
-    };
-    f.appendChild(el);
-  }
-}
-function netDrag(ev,k,el){
-  ev.preventDefault();el.setPointerCapture(ev.pointerId);
-  const sx=ev.clientX-NET.pos[k].x, sy=ev.clientY-NET.pos[k].y;
-  let moved=false;
-  el.onpointermove=e=>{moved=true;
-    NET.pos[k]={x:Math.max(0,e.clientX-sx),y:Math.max(0,e.clientY-sy)};
-    el.style.left=NET.pos[k].x+"px";el.style.top=NET.pos[k].y+"px";
-    netRenderLines()};
-  el.onpointerup=()=>{el.onpointermove=null;el.onpointerup=null;
-    if(!moved)netSelect(k)};
-}
-function netRenderLines(){
-  let svg="";
-  for(const [k,n] of Object.entries(NET.nodes))
-    for(const e of netEdges(n.content)){
-      const a=NET.pos[k],b=NET.pos[e];if(!a||!b)continue;
-      const ghost=NET.nodes[e]?.ghost;
-      svg+=`<path d="M${a.x+80},${a.y+34} C${a.x+80},${a.y+94} ${b.x+80},${b.y-60} ${b.x+80},${b.y}"
-        fill="none" stroke="${ghost?'#e05555':'#4f8ff7'}" stroke-width="2"
-        ${ghost?'stroke-dasharray="6 5"':''} opacity="0.75"/>`}
-  $("netsvg").innerHTML=svg;
-}
-function netSelect(k){
-  NET.sel=k;const n=NET.nodes[k];
-  $("netname").value=n.system?"SYSTEM":k;
-  $("netname").disabled=!!n.system;
-  $("netbody").value=n.content||"";
-  $("netstatus").textContent=n.ghost?"this reference doesn't exist yet — Save creates it":"";
-  netRender();
-}
-async function netDelRef(name){
-  // Deletes through the same route the panel uses, so it lands in .trash and
-  // stays recoverable, then repaints the map so the node is really gone.
-  if(!PROJ)return;
-  if(!confirm(`Delete reference [[${name}]] from “${PROJ}”?  (moved to .trash — recoverable)`))return;
-  const r=await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs/"+encodeURIComponent(name),{method:"DELETE"});
-  if(!r.ok){const e=await r.json().catch(()=>({}));netStatus("✗ "+(e.detail||"delete failed"));return}
-  if(NET.sel===name){NET.sel=null;$("netname").value="";$("netbody").value="";$("netname").disabled=false}
-  delete NET.pos[name];
-  const keep={...NET.pos};
-  await netPaint(); NET.pos={...keep,...NET.pos}; netRender();
-  await renderRefList().catch(()=>{});
-  netStatus(`[[${name}]] deleted (trashed, recoverable)`);
-}
-function netNew(){
-  if(!PROJ){alert("This name has no project yet — pick one in the header, or + New.");return}
-  NET.sel=null;$("netname").disabled=false;
-  $("netname").value="";$("netbody").value="";$("netname").focus();
-  $("netstatus").textContent="name it, write it, Save — it joins the map"}
-async function netSave(){
-  const name=$("netname").value.trim(),content=$("netbody").value;
-  if(!PROJ){alert("This name has no project yet — pick one in the header, or + New.");return}
-  if(!name){alert("name the reference");return}
-  if(name==="SYSTEM"||(NET.sel&&NET.nodes[NET.sel]?.system)){
-    await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/system",
-      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:content})});
-    $("sys").value=content;
-  }else{
-    await fetch("/admin/projects/"+encodeURIComponent(PROJ)+"/refs",
-      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,content})});
-  }
-  const keep={...NET.pos};
-  await netPaint();NET.pos={...keep,...NET.pos};netRender();
-  await renderRefList().catch(()=>{});
-  $("netstatus").textContent="saved ✓";
-}
-function netInsert(){const name=$("netname").value.trim();
-  if(name&&name!=="SYSTEM")insertRef(name);
-  $("netstatus").textContent=`[[${name}]] inserted into the prompt`}
+    const r=await fetch("/v1/chat/completions",{method:"POST",signal:BABORT.signal,
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({model:servingId(eng),messages:msgs,stream:true,
+        stream_options:{include_usage:true},max_tokens:900,temperature:0.3,
+        x_adonis_project:"none",x_adonis_store:"none"})});
+    if(!r.ok){let e;try{e=await r.json()}catch(_){e={}}throw new Error(detail(e))}
+    const rd=r.body.getReader(),dec=new TextDecoder();let buf="",usage=null;
+    for(;;){const{done,value}=await rd.read();if(done)break;
+      buf+=dec.decode(value,{stream:true});let i;
+      while((i=buf.indexOf("\n\n"))>=0){
+        const line=buf.slice(0,i).trim();buf=buf.slice(i+2);
+        if(!line.startsWith("data:"))continue;
+        const p=line.slice(5).trim();if(p==="[DONE]")continue;
+        let o;try{o=JSON.parse(p)}catch(_){continue}
+        if(o.error)throw new Error(o.error.message);
+        if(o.usage)usage=o.usage;
+        const d=(o.choices&&o.choices[0]&&o.choices[0].delta)||{};
+        const txt=d.content||d.reasoning_content||"";
+        if(!txt)continue;
+        if(first===null)first=(performance.now()-t0)/1000;
+        toks++;full+=(d.content||"");
+        const now=performance.now(),gap=(now-last)/1000;last=now;
+        if(gap>0)bars.push(1/gap);
+        if(toks%8===0)paintChart(bars);
+      }}
+    paintChart(bars);
+    const wall=(performance.now()-t0)/1000;
+    $("bchartnote").textContent=`run ${n} of ${total} — done`;
+    return {n,wall,ttft:first||0,toks:(usage&&usage.completion_tokens)||toks,
+            prompt_toks:(usage&&usage.prompt_tokens)||null,
+            rate:((usage&&usage.completion_tokens)||toks)/Math.max(wall-(first||0),0.001),
+            answer:full,bars};
+  }catch(err){
+    $("bchartnote").textContent = err.name==="AbortError"?"stopped":("✗ "+err.message);
+    return null}
+  finally{BABORT=null}}
 
-/* ---- right column: draggable, and it remembers where you left it ---- */
-(function(){
-  const KEY="adonis.rightw", main=document.querySelector("main"), grip=$("rgrip");
-  // Measure the available width from <main>'s own layout box. window.innerWidth
-  // is NOT reliable everywhere -- it reported 0 in an embedded browser view,
-  // which collapsed the max to 200px and then SAVED that, shrinking the column
-  // for good. When no width can be trusted, apply no maximum at all rather than
-  // invent one: a column too wide is a drag away from fixed, a silently shrunk
-  // one looks like the app losing the setting.
-  const avail=()=>main.getBoundingClientRect().width
-                 || document.documentElement.clientWidth || window.innerWidth || 0;
-  const bounds=w=>{
-    const a=avail();
-    return Math.min(Math.max(w,160), a>420 ? a-320 : Infinity);
-  };
-  const apply=w=>main.style.setProperty("--rightw",bounds(w)+"px");
-  // Restore first, so the column never flashes at the default width.
-  try{const v=parseInt(localStorage.getItem(KEY),10); if(v>0)apply(v);}catch(e){}
-  let x0=0,w0=0,on=false;
-  grip.addEventListener("pointerdown",e=>{
-    on=true; x0=e.clientX; w0=$("rightcol").getBoundingClientRect().width;
-    grip.setPointerCapture(e.pointerId); grip.classList.add("dragging");
-    document.body.style.userSelect="none";
-  });
-  grip.addEventListener("pointermove",e=>{ if(on)apply(Math.round(w0-(e.clientX-x0))); });
-  const stop=()=>{
-    if(!on)return; on=false; grip.classList.remove("dragging");
-    document.body.style.userSelect="";
-    // Store what the column ACTUALLY ended up at, not the requested number --
-    // the bounds may have clamped it, and next session must restore what the
-    // eye last saw.
-    try{localStorage.setItem(KEY,Math.round($("rightcol").getBoundingClientRect().width));}catch(e){}
-  };
-  grip.addEventListener("pointerup",stop);
-  grip.addEventListener("pointercancel",stop);
-  grip.addEventListener("dblclick",()=>{
-    main.style.removeProperty("--rightw");
-    try{localStorage.removeItem(KEY);}catch(e){}
-  });
-})();
+function paintChart(bars){
+  const max=Math.max(1,...bars);
+  $("bchart").innerHTML=bars.slice(-90).map(b=>{
+    const hpc=Math.max(3,(b/max)*100);
+    return `<div style="flex:1 1 0;height:${hpc}%;border-radius:2px 2px 0 0;
+      background:${b<max*0.6?"#C9873F":"var(--amber)"}"></div>`}).join("")}
 
-refreshServer();refreshEngines();refreshModels();pollJobs();
-// The download poll used to run ONLY while this page was already watching a job
-// it had started itself. A model pulled from a terminal, or from a second tab,
-// therefore never appeared here until someone pressed Refresh -- the console was
-// blind to work it did not personally begin. The heartbeat looks for jobs too
-// now, and pollJobs refreshes the on-disk list when the last one lands.
-let POLL=setInterval(()=>{refreshServer();refreshEngines();refreshAlerts();
-                          if(!JOBCHAIN)pollJobs();},8000);
-refreshAlerts(); seedEmptyPanels(); logPoll(); refreshKeys();
-</script>
-<div id="tip"></div>
-<div id="help"></div>
-<div id="hfcard" style="display:none;position:fixed;inset:5% 8%;z-index:65;background:var(--panel);
-     border:1px solid var(--edge);border-radius:12px;box-shadow:0 24px 80px #000c;
-     display:none;flex-direction:column;overflow:hidden">
-  <div class="row" style="justify-content:space-between;align-items:center;padding:10px 14px;
-       border-bottom:1px solid var(--edge)">
-    <b id="hfcardtitle">Model card</b>
-    <span>
-      <a id="hfcardlink" href="#" target="_blank" rel="noopener noreferrer"
-         class="ghost" style="font-size:11px;padding:3px 9px;text-decoration:none">open on HF ↗</a>
-      <button class="ghost" style="font-size:11px;padding:3px 9px" onclick="closeHfCard()">close</button>
-    </span>
-  </div>
-  <div id="hfcardbody" style="flex:1;overflow:auto;padding:14px 22px;
-       word-break:break-word;font:14px/1.75 var(--ui);max-width:900px;margin:0 auto"></div>
-</div>
-<div id="endpoints"></div>
-<script>
-/* ================= EDUCATION LAYER =================
-   Every entry: nerd truth first, then the plain segue, then a tiny example.
-   The reader absorbs the complex by walking through it into the simple. */
-const TIPS={
- temperature:{n:"Scales the logit distribution before sampling: T<1 sharpens it toward the model's top choices, T>1 flattens it so unlikely tokens gain probability mass.",
-  l:"Low = careful and predictable. High = adventurous and weird.",
-  ex:"0.2 for code and facts · 0.8 balanced chat · 1.2+ for wild brainstorming"},
- top_k:{n:"Truncates sampling to the K highest-probability tokens each step; everything below rank K gets zero chance regardless of probability.",
-  l:"The model may only pick from its K favorite next words.",
-  ex:"top_k=1 = always the single favorite (greedy). 40 is a common default."},
- top_p:{n:"Nucleus sampling: keeps the smallest token set whose cumulative probability ≥ p, so the cutoff adapts to how confident the model is.",
-  l:"Instead of a fixed shortlist, keep just enough words to cover p% of the model's confidence.",
-  ex:"0.95 = keep the words covering 95% of its belief; drop the fringe."},
- min_p:{n:"Keeps only tokens whose probability is at least min_p × P(top token) — a relative floor that tracks the leader, robust where top_p over- or under-prunes.",
-  l:"A word must be at least X% as likely as the favorite to stay in the running.",
-  ex:"0.05: if the favorite is 60% likely, anything under 3% is out."},
- typical_p:{n:"Locally typical sampling: prefers tokens whose information content is close to the distribution's entropy, filtering both the too-obvious and the too-surprising.",
-  l:"Aims for words that feel natural — not boringly obvious, not randomly odd.",
-  ex:"1.0 = off. 0.9 gently steers toward 'typical' phrasing."},
- repeat_penalty:{n:"Multiplicatively penalizes logits of tokens seen in the recent window (repeat_last_n), discouraging verbatim loops.",
-  l:"Makes recently-used words less attractive so the model stops repeating itself.",
-  ex:"1.0 = off · 1.1 = gentle nudge · 1.3+ can distort phrasing"},
- presence_penalty:{n:"Flat additive penalty applied once a token has appeared anywhere in the context — frequency-independent.",
-  l:"Used a word once? It gets a small demerit forever after.",
-  ex:"0.5 encourages fresh vocabulary across a long answer."},
- frequency_penalty:{n:"Additive penalty that scales with how many times a token has appeared — heavy repeaters pay more.",
-  l:"The more you've said a word, the more it costs to say again.",
-  ex:"Good against 'very very very…' spirals."},
- max_tokens:{n:"Hard cap on generated tokens; generation also ends early on an EOS token or stop string.",
-  l:"The most words the reply is allowed to have.",
-  ex:"512 ≈ a few paragraphs. Doesn't force length — only limits it."},
- seed:{n:"Seeds the sampler's RNG. Same seed + same settings + same backend = reproducible output (see D6: backend numerics also matter).",
-  l:"A 'randomness recipe number' — reuse it to get the same answer twice.",
-  ex:"-1 = random each time. 7 = repeatable experiment."},
- dry_multiplier:{n:"DRY (Don't-Repeat-Yourself) penalizes extending any sequence that would recreate an earlier substring, scaling with match length. 0 disables.",
-  l:"Stops the model from replaying whole phrases it already wrote.",
-  ex:"0.8 is a sane strength for chatty models that loop."},
- dry_base:{n:"Exponent base for DRY: penalty ≈ multiplier × base^(match_len − allowed_length). Bigger base = repeats get expensive faster.",
-  l:"How sharply the 'stop repeating' pressure ramps up.",ex:"Default 1.75."},
- dry_allowed_length:{n:"Repeats up to this length are free; the DRY penalty starts beyond it.",
-  l:"Tiny echoes are fine; long echoes get punished.",ex:"2 lets 'of the' pass, blocks whole clauses."},
- xtc_probability:{n:"XTC (Exclude Top Choices): with this probability per step, remove all but the last token above the threshold — deliberately skipping the most predictable picks.",
-  l:"Sometimes ban the obvious words on purpose so the reply gets creative.",
-  ex:"0.5 for story writing; 0 for facts and code."},
- xtc_threshold:{n:"Probability bar above which tokens count as 'top choices' eligible for XTC removal.",
-  l:"How popular a word must be before XTC may skip it.",ex:"0.1 default."},
- mirostat:{n:"Feedback controller targeting constant output surprisal (perplexity): adjusts sampling each step to hold 'surprise' at tau. Overrides top-k/top-p dynamics. 0=off, 2=v2 (preferred).",
-  l:"Autopilot that keeps the text equally interesting the whole way — never too flat, never chaotic.",
-  ex:"mirostat=2, tau=5 for long fiction with steady energy."},
- mirostat_tau:{n:"Target entropy for mirostat — the surprise level it steers toward.",
-  l:"The 'interestingness' setpoint.",ex:"Lower = safer prose; higher = spicier."},
- mirostat_eta:{n:"Mirostat learning rate — how fast the controller corrects deviation from tau.",
-  l:"How quickly the autopilot reacts.",ex:"0.1 default."},
- top_n_sigma:{n:"Keeps tokens whose logits lie within N standard deviations of the max logit — a statistically-adaptive shortlist.",
-  l:"Keep words that are 'close enough' to the favorite, measured in spread.",
-  ex:"-1 = off. 1.5 ≈ tight, 3 ≈ loose."},
- dynatemp_range:{n:"Dynamic temperature: varies T per step by ±range based on token-distribution entropy — more heat when the model is certain, less when it's confused.",
-  l:"Auto-adjusts adventurousness moment to moment.",ex:"0 = fixed temperature."},
- grammar:{n:"GBNF grammar constrains decoding: each step, tokens that cannot continue a valid parse are masked to zero probability. Output is grammatical by construction.",
-  l:"A hard rulebook the reply physically cannot break.",
-  ex:'root ::= "yes" | "no" → verdicts only · root ::= "A" | "B" | "C" | "D" → multiple choice · root ::= [1-9] | "10" → a 1-10 rating, nothing else.'},
- jschema:{n:"JSON Schema is compiled to a grammar; decoding is constrained so the output always parses as JSON matching the schema.",
-  l:"Guaranteed valid JSON in exactly your shape — not 'probably'.",
-  ex:'{"type":"object","properties":{"name":{"type":"string"},"price":{"type":"number"}},"required":["name","price"]} → ask it to read an email and you ALWAYS get {"name":…,"price":…} back — paste-able into a spreadsheet or another program.'},
- sys:{n:"Injected as the first message with role=system; sets persistent instructions the model treats as higher-authority context for the whole conversation.",
-  l:"The standing orders the assistant follows before anything you type.",
-  ex:'"You are a terse SQL expert. Answer with code only."'},
- hftoken:{n:"A HuggingFace access token (Settings→Access Tokens) sent as your identity for gated/private repos. Stored server-side in .env, never displayed again.",
-  l:"Your personal key so downloads can access models that require sign-in.",
-  ex:"Free to create; 'read' scope is enough."},
- engines:{n:"Each engine is an isolated inference process with its own backend: SYCL drives the Arc's XMX matrix cores via oneAPI/Level-Zero; Vulkan uses the graphics-compute path via Mesa. Same GPU, different silicon personalities.",
-  l:"Two different 'drivers' for the same card — one crushes prompt-reading, one is faster at writing replies.",
-  ex:"Open Help for the full story (and what Kaimera is)."},
- nickname:{n:"Aliases map a stable, purpose-driven name to a concrete model id; any API call may use the alias as the model parameter, and repointing the alias re-targets every caller without code changes.",
-  l:"Give a model a job title. Your apps ask for the job title; you decide which model holds the job.",
-  ex:"Nickname a model 'coder' → your scripts call model:'coder' forever, even when you swap the underlying model."},
- template:{n:"Chat templates are Jinja programs stored in the GGUF that turn a message list into the exact token sequence the model was trained on; tool dialects (openai-json vs Hermes-XML) and reasoning tags (<think>) are per-family conventions layered on top.",
-  l:"Every model expects its own punctuation and stage directions. Get it wrong and a smart model sounds stupid \u2014 so we read the model's own template instead of guessing.",
-  ex:"Qwen speaks Hermes-XML tool calls; R1 wraps its thinking in <think>...</think> \u2014 we split that out of the answer."},
- project:{n:"Per-project prompt reference system: named blocks ([[ref-name]]) stored server-side; at request time the server expands references recursively (refs may contain refs) in the system prompt AND any message. Unknown names stay verbatim — a visible broken wire, never a silent deletion.",
-  l:"Build prompt LEGO: write a block once, name it, then drop [[its-name]] into any prompt. Save a new ref and it auto-inserts where your cursor was.",
-  ex:"[[identity]] + [[risk-rules]] compose a whole system prompt; earlier-project can use the same network by sending x_adonis_project."},
- loadctl:{n:"Loading spawns a dedicated llama-server child pinned to this model with your chosen backend; the VRAM guard refuses combinations that cannot fit, showing its arithmetic.",
-  l:"Nothing loads secretly — you press Load, you see exactly where it lives, you can Unload or Cancel anytime.",
-  ex:"engine=auto lets the router pick using measured per-model data."},
-};
-const HELP=[
- ["What is AdonisLLM?",
-  "A server-first, OpenAI-compatible inference orchestrator that treats one Intel Arc GPU as a set of complementary execution backends and routes each model to the lane measurement says is best.",
-  "It runs AI models on your Intel graphics card, cleverly. Any app that speaks the standard OpenAI API can plug straight into it.",
-  "Point any OpenAI SDK at http://127.0.0.1:11500/v1 — it just works."],
- ["The two engines (and why both exist)",
-  "SYCL executes on the Arc's XMX matrix engines through oneAPI/Level-Zero — measured 4.9–6.0× faster at prompt ingestion (prefill) and the only backend running some new architectures (MXFP4 MoE, mamba-hybrids). Vulkan submits through the Mesa graphics stack with leaner kernel dispatch — measured 1.2–1.4× faster at token generation (decode) and up to +59% on small models.",
-  "Reading your prompt and writing the answer are different kinds of work. One engine is a speed-reader, the other a fast writer. Most tools pick one and lose the other's gift; AdonisLLM keeps both.",
-  "A 1B model: 67 tok/s on SYCL vs 107 on Vulkan. Same card, same model."],
- ["Kaimera Engine",
-  "Cross-backend prefill/decode disaggregation on a single GPU: the SYCL child ingests the prompt into its KV cache, the cache slot transfers byte-compatibly (identical build tree), and the Vulkan child decodes with 100% prefix reuse (f_sim=1.000). Measured: 3.12s vs 3.32s SYCL-only at 8B/820-token prompts.",
-  "The speed-reader reads your prompt, hands its 'mental notes' to the fast writer, and the writer answers. Two specialists, one relay, one card.",
-  "Pick 'kaimera' in the engine dropdown — the longer your prompt, the more it pays."],
- ["Models, quants, and what the letters mean",
-  "GGUF files store weights quantized to fewer bits: Q8_0 ≈ 8.5 bits/weight (near-lossless), Q4_K_M ≈ 4.8 (the workhorse), IQ-variants squeeze harder via importance matrices. The GGUF header itself declares architecture, quant type, and context length — this UI reads those typed fields, never guesses from filenames.",
-  "Quantization = shrinking the model like a photo: Q8 is high quality/large, Q4 is half the size with a barely-visible quality cost. Smaller file → fits your card → faster.",
-  "A 9B model: 9.5GB at Q8_0 → 5.6GB at Q4_K_M. Same brain, tighter packing."],
- ["VRAM and the budget guard",
-  "Weights must reside in the GPU's 16GB VRAM for full-speed inference; each loaded model also needs ~0.9–1.0GB of measured overhead (KV cache, compute buffers). The guard refuses loads that exceed the budget and shows its arithmetic; multi-model co-serving works because engines are separate processes.",
-  "The card has 16GB of workspace. Every model claims its size plus a bit extra. The guard is the bouncer that stops an overbooking crash before it happens — and tells you the math.",
-  "'need ~6.2GB, ~3.1GB free of 15.9GB' — unload something or pick a smaller quant."],
- ["Sampling: how a model 'chooses words'",
-  "Each step the model outputs a probability over ~50–250k tokens; samplers reshape and truncate that distribution (temperature scales, top-k/top-p/min-p prune, penalties discourage repeats, DRY/XTC/mirostat add control loops) before one token is drawn. Order matters — samplers chain.",
-  "The model rates every possible next word. The knobs decide how bold, how repetitive, and how weird the pick may be. Hover any knob on the right — each one teaches itself.",
-  "Facts: temp 0.2, top_p 0.9. Stories: temp 1.0, XTC 0.5, DRY 0.8."],
- ["Structured output (grammar & JSON schema)",
-  "Constrained decoding masks every token that would violate a GBNF grammar or compiled JSON Schema, so validity is enforced at generation time — not checked after.",
-  "Instead of asking nicely for JSON and hoping, the rules make anything else impossible to type.",
-  "Schema with {\"city\":string} → the reply is always exactly that JSON."],
- ["HOW-TO: force the output shape",
-  "Two boxes live under 'Structured output' in the right column. GBNF grammar takes free-form rules; JSON schema takes a schema that is compiled into a grammar. While either box is filled, every candidate token is checked during generation and illegal ones are erased before the dice are rolled — compliance is physics, not politeness.",
-  "Use it any time a PROGRAM must read the answer, or you want exactly one of a fixed set of answers with zero chatter — no 'Sure! Here is…', no markdown, no extra words. Fill the box, send your question normally, clear the box when done.",
-  'Yes/no gate → grammar: root ::= "yes" | "no"<br>Multiple choice → root ::= "A" | "B" | "C" | "D"<br>Score 1-10 → root ::= [1-9] | "10"<br>Pull facts from messy text → schema: {"type":"object","properties":{"company":{"type":"string"},"amount":{"type":"number"}},"required":["company","amount"]} then ask “extract the company and amount from this invoice: …” — the reply is ALWAYS that exact JSON.'],
- ["WHEN-TO: embeddings (search by meaning)",
-  "POST /v1/embeddings converts text to a high-dimensional vector; geometric closeness between vectors tracks closeness of meaning. Dedicated embedder models (bge, nomic, mxbai — the registry marks them and refuses to chat with them) produce the best vectors; batches route to the SYCL lane (+48% measured).",
-  "Use it when you want a computer to find text by MEANING instead of exact words: search your own notes when you can't recall the phrasing, spot near-duplicate paragraphs, find 'which past ticket looks like this new one', or give a chatbot memory of your documents.",
-  "The recipe (this is RAG): 1) load an embedder · 2) embed every document once, keep the vectors · 3) embed the incoming question · 4) grab the few docs whose vectors sit closest · 5) paste those docs into the chat prompt as context. The model now answers from YOUR files."],
- ["WHEN-TO: chat vs raw completion",
-  "/v1/chat/completions runs the model's chat template (roles, tool syntax, reasoning tags). /v1/completions sends your text verbatim — no template — and the model simply continues from your last character.",
-  "Chat = talking to an assistant. Raw = autocomplete on steroids: it finishes what you started, mid-sentence, mid-code, mid-list. Code editors and fill-in tools want raw; conversations want chat.",
-  "Same prompt 'def fibonacci(n):' — chat REWRITES a fresh function with commentary; raw CONTINUES the body from your exact cursor position, correct indentation and all."],
- ["RECIPES: knob settings by job",
-  "Truncation strength (top_k/top_p/min_p) and temperature dominate output character; the exotic samplers are for specific pathologies (DRY for loops, XTC for predictability, mirostat for long-form drift).",
-  "Copy a line, do the task, tweak ONE knob at a time if it's not right.",
-  "Facts / Q&A → temp 0.2 · top_p 0.9 · rest default<br>Code → temp 0.1 · top_k 20 · repeat_penalty 1.05<br>Stories → temp 1.0 · min_p 0.05 · xtc_probability 0.5 · dry_multiplier 0.8<br>Brainstorm → temp 1.3 · min_p 0.03 · presence_penalty 0.5<br>Repeatable experiment → seed 7 · top_k 1 (same answer every run)"],
- ["HOW-TO: tool calling (models that act)",
-  "Pass OpenAI-style tools:[…] on /v1/chat/completions; certified families get their native dialect (Qwen speaks Hermes-XML, Llama speaks JSON) rendered by the template, and the reply's tool_calls come back parsed. Uncertified families receive NO tools — fail-closed, so they cannot hallucinate calls.",
-  "Lets the model answer 'call get_weather(city=Austin)' instead of guessing the weather. Your program runs the real function, hands the result back, and the model finishes the sentence with facts.",
-  "Any OpenAI SDK: tools=[{type:'function',function:{name:'search_notes',parameters:{…}}}] — agent frameworks plug in unchanged."],
- ["X-RAY tools: logprobs & tokenize",
-  "logprobs:true (+top_logprobs:N) returns each generated token's probability and the runners-up. POST /v1/tokenize counts tokens with the loaded model's own tokenizer; /v1/detokenize reverses it.",
-  "Logprobs = see how SURE the model was, word by word — grade answers, compare models, catch guessing. Tokenize = check whether your document actually fits the context window BEFORE you send it.",
-  "' Paris' at logprob −0.16 (≈85% sure, runner-up ' not' at −3.9) → near-certain. A 6,000-token document in an 8,192 context leaves ~2,000 tokens of room for the answer."],
- ["HOW-TO: Projects & prompt references (prompt LEGO)",
-  "A project holds one system prompt plus a library of named reference blocks. Any prompt may embed [[ref-name]]; the SERVER expands references at request time, recursively (a ref may contain other refs — cycle-safe, capped), for the system prompt and every message. API callers get the same expansion by sending x_adonis_project.",
-  "Stop rebuilding complex prompts by hand. Write each rule/persona/format ONCE as a named block, then snap blocks together with [[name]]. Click a pill to insert one; save a new ref and it enters your prompt automatically at the cursor. Unknown [[names]] stay visible so you can see a broken wire.",
-  "1) + New → name your project · 2) + Ref → write 'risk-rules' once · 3) type [[risk-rules]] anywhere — or click the pill · 4) refs inside refs build your network: [[identity]] inside [[risk-rules]] inside the system prompt."],
- ["Bindings, the none law & auto-params",
-  "A binding assigns a project to a model server-side; requests for that model inherit the network with no client change. Precedence: explicit x_adonis_project > binding > none, and the sentinel 'none' force-disables a binding per request. Suggested sampling comes from typed sources in tiers: the GGUF's own general.sampling.* keys, generation_config.json, TRAINER LINEAGE (the model's own general.name — a DeepSeek distill on a Qwen arch gets DeepSeek's card, not Qwen's), then vendor family defaults — provenance always cited.",
-  "Click the loaded model at the top right, then click one of its NAMES in the Names module — its model id, or any nickname on it. That opens the project editor window: the header binds the name to a project (or to none), and the prompt, the references and the sampler parameters all live in that one window. One loaded model, several names, a different purpose on each. Or leave a name at none: systems that arrive already designed are never forced into a network. When you pick a model, the knobs auto-set from the model's own declared settings and the status line tells you exactly where the numbers came from.",
-  "The 27B Fable-Fusion carries its author's settings INSIDE the file (T=1.0, top_k=20, top_p=0.95) — we read them instead of guessing. The 🕸 button shows the whole project (its starter system prompt + refs) as a draggable map; red dashed = referenced but missing, click to create."],
- ["Context sizer: what a context really costs",
-  "Move the context slider and the bar shows predicted VRAM against the card's real capacity, sourced from MEASUREMENT rather than arithmetic. Every successful load records what it actually cost (/proc fdinfo drm-total-local0); two loads at different context give a real per-token slope, one gives a rough figure, none says so honestly instead of inventing a number. The textbook KV formula is shown only as an upper bound because it runs high on this fleet: on a qwen35 9B it demands 17.4 GB at 262k, where the measured cost is 12.3 GB — a formula-driven sizer would refuse a context that fits.",
-  "Stop guessing whether a context will fit. Drag it, read the number, load it. Green means it fits on the card; red means it will not. The first load of a new model says 'no measurement yet' — load it once and the number becomes exact.",
-  "Measured on OmniClaw 9B: 32,768 ctx = 8,050 MB and 131,072 ctx = 9,878 MB, so 19.0 KB per token. The sizer then predicted 8,659 MB at 65,536 and the real load came in at 8,660 MB."],
- ["When a load is secretly on the CPU",
-  "The engine card reads GPU or ⚠ CPU FALLBACK, taken from the child's own startup log ('no usable GPU', 'failed to initialize', 'compiled without support for GPU offload'). A llama.cpp child that cannot reach the accelerator does not fail — it loads, answers, and serves from the CPU.",
-  "A model that quietly runs on the processor instead of the Arc feels broken rather than slow, and nothing used to say why. Now the card tells you before you spend an hour wondering.",
-  "2026-09-06: a SYCL child reported a successful load while serving entirely from the CPU. The only evidence was the token rate. Now it says so."],
- ["Needs your attention (alerts)",
-  "The server records operator-facing problems it detects while serving — most importantly a client whose context window exceeds what the loaded model holds. Repeats are counted rather than duplicated, so one misconfigured client cannot bury everything else.",
-  "Your editor extension and your model have to agree about how much context exists. When they do not, the extension just retries forever with nothing on screen explaining it. This panel names the mismatch and both numbers.",
-  "'request (120016 tokens) exceeds the available context size (65536 tokens)' — raise the model's context with the sizer, or lower the window in the client."],
- ["Nicknames: models as roles",
-  "An alias registry maps stable purpose-names to model ids, resolved server-side on every request; aliases surface as first-class /v1/models cards, rename is live, and hot_swap re-targets the serving engine to the new occupant mid-session.",
-  "Give a model a job title — 'coder', 'summarizer', 'main-brain'. Your apps ask for the job title forever; you quietly decide (and change) which model holds the job. No app ever needs an update.",
-  "PATCH /admin/aliases/coder {model_id: <new>, hot_swap: true} — the role stays, the brain changes, callers never notice."],
- ["Why speeds differ (the dispatch wall)",
-  "At batch=1, decode issues thousands of tiny kernels; on Alchemist the fixed per-submission cost dominates and the GPU idles at ~41W/850MHz — dispatch-bound, not compute-bound. That's why small models gain most on Vulkan's leaner path, why batching (see -np) multiplies throughput, and why co-serving a second model is nearly free.",
-  "The card is a race car stuck in city traffic — the engine is bored, the stoplights (kernel launches) are the delay. Fewer/lighter stoplights, or more passengers per trip, and speed jumps.",
-  "One model: 26 tok/s. Four parallel requests on SYCL: 85 tok/s aggregate. Same silicon."],
-];
-function tipHTML(t){return `<div class="nerd">${t.n}</div><div class="plain">${t.l}</div>`+(t.ex?`<div class="ex">e.g. ${t.ex}</div>`:``)}
-const tip=$("tip");
-document.addEventListener("mouseover",e=>{
-  const el=e.target.closest("[data-tip]"); if(!el){tip.style.display="none";return}
-  const t=TIPS[el.dataset.tip]; if(!t)return;
-  tip.innerHTML=tipHTML(t); tip.style.display="block";
-  const r=el.getBoundingClientRect();
-  tip.style.left=Math.min(r.left,innerWidth-380)+"px";
-  tip.style.top=(r.bottom+8+220>innerHeight? r.top-tip.offsetHeight-8 : r.bottom+8)+"px";
-});
-/* attach ⓘ markers */
-function mark(el,key){if(!el)return;const s=document.createElement("span");
-  s.className="qm";s.dataset.tip=key;s.textContent="?";el.appendChild(s)}
-document.querySelectorAll(".knob label").forEach(l=>{
-  const key=l.textContent.trim(); if(TIPS[key])mark(l,key)});
-document.querySelectorAll("h2").forEach(h=>{
-  const t=h.textContent.trim();
-  if(t.startsWith("Engines"))mark(h,"engines");
-  if(t.startsWith("System prompt"))mark(h,"sys");
-  if(t.startsWith("Project"))mark(h,"project");
-  if(t.startsWith("HuggingFace access"))mark(h,"hftoken");
-  if(t.startsWith("Local models"))mark(h,"loadctl");
-});
-(function(){const g=document.querySelectorAll("summary");
-  g.forEach(s=>{if(s.textContent.includes("Structured")){mark(s,"grammar")}})})();
-document.querySelectorAll(".knob label").forEach(l=>{const t=l.textContent.trim();
-  if(t==="GBNF grammar")mark(l,"grammar");
-  if(t==="JSON schema")mark(l,"jschema");});
-/* help overlay */
-$("help").innerHTML=`<button class="close ghost" onclick="toggleHelp()">✕ close</button>
-  <h1>HELP</h1>
-  <div class="sub">Each topic gives you the engineer's truth first, then the same idea in plain words, then a tiny example. Read one — you'll have learned both languages without noticing.</div>`+
-  HELP.map(([h,n,l,ex])=>`<h3>${h}</h3><div class="nerd">${n}</div><div class="plain">${l}</div>`+(ex?`<div class="ex">${ex}</div>`:"")).join("");
-function toggleHelp(){const h=$("help");h.style.display=h.style.display==="block"?"none":"block"}
-/* ---------- endpoints reference (same teaching voice) ---------- */
-const EP=[
- ["OpenAI-compatible",[
-  ["GET","/v1/models","Lists local models AND nickname cards (aliases carry x_adonis_alias_of and live loaded state).","Everything you can call, by file id or by job title.","curl :11500/v1/models"],
-  ["POST","/v1/completions","Legacy raw completion — NO chat template; continues your text verbatim; echo/suffix/best_of refused with 400.","Autocomplete on steroids: it finishes what you started, exactly where you stopped.","curl :11500/v1/completions -d '{\"model\":\"MAIN\",\"prompt\":\"def fib(\",\"max_tokens\":40}'"],
- ["POST","/v1/rerank","Cohere/Jina rerank: score documents against a query with a cls-head reranker; results sorted by relevance_score.","Give it a question and a pile of texts — it tells you which text answers best.","curl :11500/v1/rerank -d '{\"model\":\"<reranker>\",\"query\":\"…\",\"documents\":[…]}'"],
- ["POST","/v1/tokenize","Token ids from the loaded model's own tokenizer (/v1/detokenize reverses).","Count exactly how many tokens your text costs BEFORE sending it.","curl :11500/v1/tokenize -d '{\"model\":\"MAIN\",\"content\":\"hello\"}'"],
- ["GET","/admin/projects","Project prompt-reference system: list/create projects, save system + refs, preview expansion, model bindings.","Your prompt LEGO library — every project, every reference, every wire.","POST /admin/projects/{name}/refs · POST /admin/projects/bindings · POST .../expand"],
- ["GET","/admin/models/params?model_id=X","Suggested sampling with provenance — tiers: GGUF general.sampling.* → generation_config.json → trainer lineage → vendor family defaults → honest none.","The right knob settings for a model, from the model's own declarations — never a guess.","curl ':11500/admin/models/params?model_id=MAIN'"],
- ["POST","/v1/chat/completions","Chat with SSE streaming, tools, GBNF grammar, json_schema, and the full sampler chain; model accepts ids, nicknames, or MAIN (sole loaded model).","The main talk-to-a-model door. Any OpenAI SDK works unchanged.","curl :11500/v1/chat/completions -d '{\"model\":\"coder\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'"],
-  ["POST","/v1/embeddings","Vectors from the loaded model. Generative models default to last-token pooling; dedicated embedders (BERT-family, auto-detected) use their own declared pooling.","Turns text into numbers for search/memory features — works with chat models and purpose-built embedders alike.","curl :11500/v1/embeddings -d '{\"model\":\"coder\",\"input\":[\"hello\"]}'"]]],
- ["Models & lifecycle",[
-  ["GET","/admin/chat_templates","70 Jinja chat templates (69 canonical per-family ones vendored from llama.cpp, MIT, + a multimodal reference). Each entry reports whether it validates input, declares tools, and carries a thinking switch. ?q= filters by name. Apply via chat_template_file on load \u2014 a bare name resolves to the library.","Spare parts for models that came with bad instructions \u2014 one per family.","curl ':11500/admin/chat_templates?q=qwen'"],
-  ["GET","/admin/models/template","What chat template, tool dialect and reasoning tags are actually in force for each loaded model \u2014 read from the live child plus our family table.","Shows how the model is really being talked to, not how you hope it is.","curl :11500/admin/models/template"],
-  ["GET","/admin/models","Full registry with sizes, quants, context, VRAM-fit, aliases, loaded_on, and the router's recommendation with its reason. ?refresh=true busts the scan cache (downloads also do this automatically).","The catalog behind the left panel.","curl :11500/admin/models"],
-  ["GET","/admin/models/card?id=X","One model's complete typed-metadata card.","The details pane, as JSON.","curl ':11500/admin/models/card?id=coder'"],
-  ["POST","/admin/models/load","Explicit load onto auto|sycl|vulkan|kaimera with ctx/gpu_layers/kv/pooling opts; spec_type:'draft-mtp'+draft_max enable embedded-MTP speculative decode; VRAM-guarded. engine:auto returns routing_reason.","Nothing loads by itself — this is the on switch.","-d '{\"model_id\":\"coder\",\"engine\":\"auto\"}'"],
-  ["POST","/admin/models/unload","Unload one engine's model, or all with {}.","The off switch.","-d '{\"engine\":\"llamacpp_vulkan\"}'"],
-  ["POST","/admin/engines/cancel","Abort an in-flight load (engine or all); reports 'cancelled', never a fake crash.","The mid-load Cancel button, as an API.","-d '{}'"]]],
- ["Nicknames (roles)",[
-  ["GET","/admin/aliases","All nickname → model mappings.","Your list of job titles.","curl :11500/admin/aliases"],
-  ["POST","/admin/aliases","Create/repoint a nickname (reserved: MAIN, auto, engine names).","Hire a model into a job.","-d '{\"alias\":\"coder\",\"model_id\":\"<id>\"}'"],
-  ["PATCH","/admin/aliases/{a}","Rename (new_alias) and/or repoint (model_id) — hot_swap:true swaps the loaded occupant on the same engine, live.","Change the job title, or change who holds the job — mid-session.","-d '{\"model_id\":\"<new>\",\"hot_swap\":true}'"],
-  ["DELETE","/admin/aliases/{a}","Remove a nickname (models are untouched).","Retire the job title.","curl -X DELETE :11500/admin/aliases/coder"]]],
- ["Discovery & downloads",[
-  ["POST","/admin/models/search","Search HuggingFace (gguf_only, limit).","The search box.","-d '{\"query\":\"Qwen3.6 GGUF\"}'"],
-  ["POST","/admin/models/files","List a repo's files w/ sizes — pick your quant.","See what's inside before downloading.","-d '{\"repo_id\":\"org/repo\"}'"],
-  ["POST","/admin/models/download","Pull a repo or single file into models/ (background job).","The Get button.","-d '{\"repo_id\":\"org/repo\",\"filename\":\"m.Q4_K_M.gguf\"}'"],
-  ["GET","/admin/models/downloads","Job statuses.","The progress list.","curl :11500/admin/models/downloads"]]],
- ["System",[
-  ["GET","/admin/server","Plug-in info: base URLs, key requirement, GPU/VRAM, models dir, loaded map.","Everything the top banner shows.","curl :11500/admin/server"],
-  ["GET","/admin/hardware","Arc detection + dispatch profile (typed /sys + xpu-smi sources).","What card you have and how we tune for it.","curl :11500/admin/hardware"],
-  ["GET","/admin/engines","Engine availability, loaded model, loading state, last_error.","The Engines panel, as JSON.","curl :11500/admin/engines"],
-  ["POST","/admin/settings","Store the HF token (.env, never echoed).","Saves your HuggingFace key.","-d '{\"hf_token\":\"hf_...\"}'"],
-  ["GET","/health","Liveness.","Is the server up?","curl :11500/health"],
-  ["GET","/docs","Interactive Swagger with every schema.","The full technical reference, clickable.","open :11500/docs"]]],
-];
-$("endpoints").innerHTML=`<button class="close ghost" onclick="toggleEndpoints()">✕ close</button>
-  <h1>API Endpoints</h1>
-  <div class="sub">Every door into the server — the engineer's description first, the plain meaning, then a copy-paste example. Base: <b id="epbase"></b></div>`+
-  EP.map(([g,rows])=>`<h3>${g}</h3>`+rows.map(([m,path,n,l,ex])=>
-    `<div class="ep"><span class="mth">${m}</span><b style="font:700 15px var(--mono);color:var(--fg);letter-spacing:.3px">${path}</b>
-     <div class="nerd">${n}</div><div class="plain">${l}</div><div class="ex">${ex}</div></div>`).join("")).join("");
-function toggleEndpoints(){const h=$("endpoints");
-  const b=$("epbase"); if(b)b.textContent=location.origin;
-  h.style.display=h.style.display==="block"?"none":"block"}
+function paintRuns(discard){
+  const keep=discard?BRUNS.slice(1):BRUNS;
+  const num=(label,val,unit,col)=>`<div class="card" style="flex:1 1 0;padding:13px 15px">
+      <div class="faint">${h(label)}</div>
+      <div style="font-family:var(--disp);font-size:24px;font-weight:600;margin-top:4px;color:${col||"var(--fg)"}">
+        ${h(val)}<span style="font-size:12px;color:var(--dim);font-weight:500"> ${h(unit)}</span></div></div>`;
+  const last=BRUNS[BRUNS.length-1]||{};
+  const avg=keep.length?keep.reduce((s,r)=>s+r.rate,0)/keep.length:0;
+  $("bnums").innerHTML=
+    num("Waited for the first word",(last.ttft||0).toFixed(1),"s")+
+    num("Writing",avg?avg.toFixed(1):"—","words/s","var(--amber)")+
+    num("Words written",last.toks||0,"")+
+    num("Already known",knownPct()===null?"—":knownPct()+"","%",
+        knownPct()>50?"var(--green)":"var(--fg)")+
+    num("Whole turn",(last.wall||0).toFixed(1),"s");
+  $("bruns_out").innerHTML=`<div class="card"><div class="sect">Runs</div>
+    <div class="faint" style="margin:5px 0 10px">One run on a busy machine tells you almost nothing.</div>`
+    +BRUNS.map((r,i)=>{
+      const drop=discard&&i===0;
+      return `<div class="row" style="padding:8px 0;border-bottom:1px solid #222a40;${drop?"opacity:.6":""}">
+        <span>Run ${r.n}${drop?" — thrown away (warming up)":""}</span>
+        <span style="margin-left:auto" class="mono">${r.rate.toFixed(1)} /s</span>
+        <span class="faint mono" style="width:70px;text-align:right">${r.wall.toFixed(1)} s</span></div>`}).join("")
+    +(keep.length>1?`<div class="row" style="margin-top:10px">
+        <b>Best guess</b><span style="margin-left:auto" class="mono">${avg.toFixed(1)} words a second</span>
+        <span class="faint mono" style="width:70px;text-align:right">±${
+          (Math.max(...keep.map(r=>r.rate))-Math.min(...keep.map(r=>r.rate))).toFixed(1)}</span></div>`:"")
+    +`</div>`}
+
+function knownPct(){
+  const e=loadedEngines()[0];const t=(e&&e.last_timings)||{};
+  const cached=Number(t.cache_n||0), fresh=Number(t.prompt_n||0);
+  if(!cached&&!fresh)return null;
+  return Math.round((cached/Math.max(cached+fresh,1))*100)}
+
+function paintWhere(eng){
+  const r=BRUNS[BRUNS.length-1];if(!r)return;
+  const e=engineOf(eng.name)||eng;
+  const t=e.last_timings||{};
+  const pre=(t.prompt_ms||0)/1000, dec=(t.predicted_ms||0)/1000;
+  const other=Math.max(0,r.wall-pre-dec);
+  const pc=x=>Math.max(0,(x/Math.max(r.wall,0.001))*100);
+  $("bwhere").innerHTML=`<div class="card">
+    <div class="sect">Where the time went</div>
+    <div style="display:flex;height:24px;border-radius:6px;overflow:hidden;background:#0B0E14;margin-top:11px">
+      <div style="width:${pc(pre)}%;background:var(--blue)"></div>
+      <div style="width:${pc(dec)}%;background:var(--amber)"></div>
+      <div style="width:${pc(other)}%;background:#3A4455"></div></div>
+    <div class="row" style="margin-top:9px;gap:18px;font-size:12.5px">
+      <span><b style="color:var(--blue)">reading</b> ${pre.toFixed(1)}s${
+        t.prompt_per_second?` · ${Math.round(t.prompt_per_second)} /s`:""}</span>
+      <span><b style="color:var(--amber)">writing</b> ${dec.toFixed(1)}s${
+        t.predicted_per_second?` · ${t.predicted_per_second.toFixed(1)} /s`:""}</span>
+      <span><b style="color:#9FB0C6">unaccounted</b> ${other.toFixed(1)}s</span>
+      <span class="faint" style="margin-left:auto">whole turn ${r.wall.toFixed(1)}s</span></div>
+    ${knownPct()!==null&&knownPct()>0?`<div class="note good" style="margin-top:11px"><div>
+      <b style="color:var(--fg)">It already knew ${knownPct()}% of the prompt.</b>
+      ${Number(t.cache_n||0).toLocaleString()} words were still in memory from last time, so it only had to
+      read ${Number(t.prompt_n||0).toLocaleString()}. That is why reading looks free here — on a cold prompt
+      it would not be.</div></div>`:""}
+    ${other>r.wall*0.15?`<div class="note caution" style="margin-top:11px"><div>
+      <b style="color:var(--fg)">${other.toFixed(1)} seconds are not explained by either half.</b>
+      Handoff, cache work, or queueing. Shown rather than hidden — a chart that only adds up the
+      fast parts is lying by omission.</div></div>`:""}
+    ${r.prompt_toks&&r.prompt_toks<300?`<div class="note caution" style="margin-top:9px"><div>
+      Prompt was only ${r.prompt_toks} tokens — too short to time reading honestly. Use the standard test.
+      </div></div>`:""}</div>`}
+
+async function gradeIt(answer){
+  try{const g=await POST("/admin/bench/grade",{answer});
+    const good=g.score>=85;
+    $("bgrade").innerHTML=`<div class="note ${good?"good":"caution"}"><div>
+      <div style="font-weight:600;color:var(--fg)">Was it right? ${h(g.summary)}</div>
+      <div style="margin-top:4px">Speed alone is a vanity number — this is the same prompt every time,
+      so the score is comparable between models.</div>
+      ${(g.notes||[]).map(n=>`<div style="margin-top:4px">· ${h(n)}</div>`).join("")}</div></div>`}
+  catch(e){$("bgrade").innerHTML=`<div class="faint">could not grade: ${h(e.message)}</div>`}}
+
+/* ---------- command palette ---------- */
+function openPalette(){$("palq").value="";paintPalette();openSheet("palette");$("palq").focus()}
+function commands(){
+  const c=[
+    {t:"Go to Chats",f:()=>go("chat")},
+    {t:"Go to Models",f:()=>go("models")},
+    {t:"Go to ProSys",f:()=>go("prosys")},
+    {t:"Go to Activity — see what it's doing",f:()=>go("activity")},
+    {t:"New conversation",f:newChat},
+    {t:"Clear context (keep the model loaded)",f:()=>clearContext()},
+    {t:"New ProSys",f:()=>newProSys()},
+    {t:"All settings",f:()=>openSettings(currentModelId())},
+  ];
+  MODELS.forEach(m=>c.push({t:"Start "+short(m.id),f:()=>openLoad(m.id)}));
+  PROS.forEach(p=>c.push({t:"Edit ProSys "+p.name,f:()=>openProSys(p.name)}));
+  loadedEngines().forEach(e=>c.push({t:"Chat as "+servingId(e),f:()=>chatWith(servingId(e))}));
+  return c}
+let PALHIT=[];
+function paintPalette(){
+  const q=($("palq").value||"").toLowerCase();
+  PALHIT=commands().filter(c=>!q||c.t.toLowerCase().indexOf(q)>=0).slice(0,14);
+  $("palist").innerHTML=PALHIT.map((c,i)=>
+    `<div class="navitem${i===0?" on":""}" onclick="runPal(${i})">${h(c.t)}</div>`).join("")
+    ||`<div class="faint" style="padding:10px">nothing matches</div>`}
+function runPal(i){const c=PALHIT[i];closeSheet("palette");if(c)c.f()}
+$("palq").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();runPal(0)}});
+
+/* ---------- server controls ---------- */
+async function restartServer(){
+  if(!confirm("Restart the server?\n\nRunning models unload; it comes back on its own in a few seconds."))return;
+  try{await POST("/admin/server/restart")}catch(e){}
+  document.body.style.opacity=".5";status("restarting…");
+  let n=0;const iv=setInterval(async()=>{n++;
+    try{const r=await fetch("/health",{cache:"no-store"});if(r.ok){clearInterval(iv);location.reload()}}catch(e){}
+    if(n>90){clearInterval(iv);document.body.style.opacity="1";status("✗ it did not come back")}},1000)}
+async function shutdownServer(){
+  if(!confirm("Shut down the server?\n\nIt STAYS down until you start it again."))return;
+  try{await POST("/admin/shutdown")}catch(e){}
+  document.body.innerHTML='<div style="display:flex;height:100vh;align-items:center;justify-content:center;'
+    +'color:#8B9BB4;font:15px system-ui">AdonisLLM has shut down. Start it again with <code '
+    +'style="background:#1c2233;padding:2px 8px;border-radius:5px;margin-left:6px">adonisllm</code></div>'}
+
+/* ---------- boot ---------- */
+async function refreshAll(){
+  await refreshServer();await refreshEngines();await refreshModels();await refreshProSys();
+  // per-model saved preferences ride along on the model rows
+  try{const p=await J("/admin/models/prefs");MODELS.forEach(m=>m.prefs=(p.prefs||{})[m.id]||{})}catch(e){}
+  renderFavs();renderInForce();if(TAB==="models")renderModels()}
+
+(async function boot(){
+  await refreshAll();
+  await loadMeta(currentModelId()||undefined);
+  // defaults FIRST, then draw -- drawing first pinned every slider at its floor
+  if(META){
+    const declared=(META.model||{}).declared||{};
+    (META.params||[]).forEach(p=>{
+      SETVALS[p.key]=(p.key in declared)?declared[p.key]:p.default});
+  }
+  renderKnobs();
+  go(TAB);logPoll();
+  setInterval(async()=>{await refreshServer();await refreshEngines();
+    if(TAB==="chat")renderInForce();if(TAB==="models")renderModels()},8000)})();
 </script>
 </body>
 </html>

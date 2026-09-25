@@ -39,6 +39,10 @@ settings.local.*
 
 # Model nicknames (user data)
 /aliases.json
+# Memory stores: what a NAME remembers = the operator's conversations.
+# Bindings and settings are tracked; the memories themselves are not.
+/stores/*/memories.jsonl
+/stores/*/.trash/
 # kaimera v2 compiled test binaries
 /kaimera_v2/dmabuf_bridge
 /kaimera_v2/test_two_process

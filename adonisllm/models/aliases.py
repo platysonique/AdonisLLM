@@ -5,12 +5,14 @@ model id, so external software can request a *role* and the operator can repoint
 that role at any model — before or after it's loaded — without touching the
 caller. Persisted to aliases.json in the project root (gitignored user data).
 
-Reserved names: the dynamic MAIN/auto convention (resolves to the sole loaded
-model) and engine names — those must never be shadowed.
+Nothing is reserved (operator law 2026-09-15): a nickname is an anchor, so any
+name may be assigned, MAIN and the engine names included. MAIN/auto keep their
+dynamic "the sole loaded model" meaning only while they are unassigned.
 """
 from __future__ import annotations
 
 import json
+import logging
 import threading
 
 from ..config import ROOT
@@ -18,7 +20,20 @@ from ..config import ROOT
 _PATH = ROOT / "aliases.json"
 _LOCK = threading.Lock()
 
-RESERVED = {"MAIN", "auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera"}
+# OPERATOR LAW (2026-09-15): a nickname is ONLY an anchor tying a model to
+# whatever app is looking for that model id, so a model wears as many as the
+# operator wants and NO name is withheld. The old reserved set refused MAIN,
+# auto and the three engine names outright -- which meant an app hardcoded to
+# ask for "MAIN" (the earlier-project house convention) could never be pointed at a
+# chosen model: MAIN only ever meant "whichever model happens to be the only
+# one loaded", and with two loaded it was a 409. Nothing is reserved now.
+#
+# MAIN/auto keep their dynamic meaning ONLY while unassigned (see
+# server/app.py::_resolve_engine), so every client that relies on today's
+# behaviour keeps working; assigning one simply wins over it.
+# Engine names are safe to assign because engines are named in their OWN field
+# (`engine` on /admin/models/load, `source` on /admin/logs), never in `model`.
+RESERVED: set[str] = set()
 
 
 def _raw() -> dict:
@@ -67,20 +82,42 @@ def opts_for_model(model_id: str) -> dict:
     chose were silently dropped and default_ctx took over -- the load looked
     fine and the context was wrong.
 
-    Exactly one nickname carrying settings -> use them. Two disagreeing ->
-    none, because picking one would be guessing which role was meant. Same
-    honesty as the MAIN/auto ambiguity law.
+    OPERATOR RULE (2026-09-15): LARGEST CONTEXT WINS. This used to return {}
+    the moment two nicknames disagreed, on the grounds that picking one would
+    be guessing -- but the effect was that adding a second role to a model
+    silently threw away BOTH roles' settings and the load fell to default_ctx.
+    Refusing to choose is not neutral when the fallback is worse than either
+    answer. So the settings are merged: `ctx` takes the maximum, because a
+    window large enough for the greediest role serves every other role too and
+    no role is ever starved of the window it was configured for. Any other
+    key that disagrees keeps the first value set, and the conflict is logged.
     """
     with _LOCK:
         raw = _raw()
-    hits = [v["opts"] for v in raw.values()
+    hits = [(name, v["opts"]) for name, v in raw.items()
             if isinstance(v, dict) and v.get("model") == model_id
             and isinstance(v.get("opts"), dict) and v["opts"]]
+    if not hits:
+        return {}
     if len(hits) == 1:
-        return dict(hits[0])
-    if len(hits) > 1 and all(h == hits[0] for h in hits[1:]):
-        return dict(hits[0])        # several nicknames, same settings: no conflict
-    return {}
+        return dict(hits[0][1])
+    merged: dict = {}
+    conflicts: list[str] = []
+    for name, opts in hits:
+        for k, v in opts.items():
+            if k not in merged:
+                merged[k] = v
+            elif merged[k] == v:
+                continue
+            elif k == "ctx":
+                merged[k] = max(merged[k], v)
+            else:
+                conflicts.append(f"{k} ({name} wanted {v!r}, keeping {merged[k]!r})")
+    if conflicts:
+        logging.getLogger("adonisllm").info(
+            "nickname settings merged for %s: largest ctx wins; conflicts: %s",
+            model_id, "; ".join(conflicts))
+    return merged
 
 
 def set_opts(alias: str, opts: dict) -> dict:

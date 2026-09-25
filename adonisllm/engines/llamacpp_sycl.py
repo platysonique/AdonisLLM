@@ -20,6 +20,7 @@ import httpx
 
 from ..config import ROOT, get_settings
 from ..models.hardware import detect as detect_hw
+from ..brain import context_policy
 from .base import (
     EngineCapabilityError,
     Engine,
@@ -126,6 +127,15 @@ def _oneapi_env(setvars: str) -> dict[str, str]:
     return _ONEAPI_ENV
 
 
+def _slot_dir(engine_name: str):
+    """Where a child may write slot state. Created on demand; erase writes
+    nothing, but llama.cpp refuses every slot action unless the path is set."""
+    from ..config import get_settings
+    d = get_settings().run_dir / "slots" / engine_name
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 class LlamaCppSyclEngine(Engine):
     name = "llamacpp_sycl"
     # This build links Intel's compiler runtime (libsvml/libimf/libirng/
@@ -134,6 +144,17 @@ class LlamaCppSyclEngine(Engine):
     needs_oneapi_runtime = True
     gpu_active: bool | None = None      # set at load; None until we have looked
     loaded_ctx: int | None = None       # the -c the RUNNING child actually got
+    loaded_slots: int = 1               # the -np the RUNNING child actually got
+    # MANAGED CONTEXT (operator spec 2026-09-22). Declared on the class so the
+    # console reports a real value from the first moment rather than a blank
+    # that means "nobody told me" -- an attribute the engine holds and the API
+    # never mentions is the declared-not-delivered shape this project keeps
+    # finding in itself.
+    manage_context: bool = False
+    reserve_wanted: object = context_policy.AUTO   # int | "auto"
+    reserve_resolved: int = 0           # measured on the RENDERED head
+    reserve_note: str | None = None     # a plain sentence when it needed saying
+    context_shift: str = context_policy.SHIFT_OFF
     loaded_reasoning: str | None = None            # --reasoning the child got
     loaded_reasoning_effort: str | None = None     # --reasoning-effort, if any
     loaded_reasoning_budget: str | None = None     # --reasoning-budget, if any
@@ -260,6 +281,10 @@ class LlamaCppSyclEngine(Engine):
             "-c", ctx,
             "--embeddings",             # enable /v1/embeddings on the child
             "-np", str(opts.get("parallel", 1)),
+            # Slot actions (erase/save/restore) are 501 without this -- the
+            # child says so itself: "Start it with `--slot-save-path`". It is
+            # what makes "clear context without reloading" possible at all.
+            "--slot-save-path", str(_slot_dir(self.name)),
             # KV cache reuse: keep the already-computed conversation prefix across
             # turns and reuse chunks >= N tokens even when the history shifts in the
             # middle (a trimmed/edited earlier message), so a growing chat only pays
@@ -343,6 +368,21 @@ class LlamaCppSyclEngine(Engine):
         mmproj = next(Path(model_path).parent.glob("mmproj*.gguf"), None)
         if mmproj:
             flags += ["--mmproj", str(mmproj)]
+        # MANAGED CONTEXT, layer (a): the child's own rolling window. OFF by
+        # default in llama.cpp (common/common.h:571), so a managed model has to
+        # ask for it. What it actually DOES is pinned per request by n_keep --
+        # the flag only makes rolling possible at all.
+        #
+        # The child may refuse it and only warn to its own log: multimodal
+        # (server-context.cpp:1174-1177) and any context where memory cannot
+        # shift (:1185-1189). /props carries no shift key (MEASURED), so the
+        # true state is derived after launch -- never assumed. Remember what we
+        # asked for and whether we handed it an mmproj; _shift_state() below
+        # turns those plus the child's own words into one honest value.
+        self._shift_requested = bool(opts.get("manage_context"))
+        self._is_vision = mmproj is not None
+        if self._shift_requested:
+            flags += ["--context-shift"]
         # speculative decoding: separate draft model, or embedded MTP heads
         if opts.get("draft_model"):
             flags += ["-md", opts["draft_model"],
@@ -396,6 +436,13 @@ class LlamaCppSyclEngine(Engine):
             self.loaded_ctx = int(flags[flags.index("-c") + 1])
         except (ValueError, IndexError):
             self.loaded_ctx = None
+        # How many requests this child serves at once -- read back off its own
+        # argv like everything else here, so nobody has to guess (a consumer
+        # budgets its side jobs on this; Kaimera passes 2 by construction).
+        try:
+            self.loaded_slots = int(flags[flags.index("-np") + 1])
+        except (ValueError, IndexError):
+            self.loaded_slots = 1
         # Same rule as the context: report what the CHILD actually got, read
         # back out of its own argv. A console that shows the box you last
         # ticked rather than the flag that is running is a console that lies.
@@ -435,6 +482,11 @@ class LlamaCppSyclEngine(Engine):
             raise
         self.last_error = None
         self.gpu_active = self._detect_gpu_offload()
+        # AFTER the child is healthy, never before: its refusal is a line in
+        # its own startup log, and a state computed before launch would read an
+        # empty log and always answer "on" -- a checkbox that lies, which is
+        # the one thing this state exists to prevent.
+        self.context_shift = self._shift_state()
         import time as _time; self.last_used = _time.monotonic()
         self._model = model_ref
 
@@ -487,6 +539,36 @@ class LlamaCppSyclEngine(Engine):
         from ..models.hardware import process_vram_mb
         return process_vram_mb(self._proc.pid)
 
+    async def clear_context(self, slots: int = 1) -> dict:
+        """Forget the conversation WITHOUT restarting the child.
+
+        llama.cpp's own slot control: POST /slots/<id>?action=erase. The weights
+        stay mapped and the model stays up -- only the accumulated KV goes, which
+        is what "start the conversation over" should cost (operator spec
+        2026-09-19: clear context without reloading the model).
+        """
+        import httpx as _hx
+        if not self.loaded_model:
+            raise EngineError("nothing is loaded on this engine")
+        cleared, failed, why = [], [], "no reason given"
+        async with _hx.AsyncClient(timeout=20) as c:
+            for sid in range(max(1, slots)):
+                try:
+                    r = await c.post(f"{self._base}/slots/{sid}?action=erase")
+                    if r.status_code < 400:
+                        cleared.append(sid)
+                    else:
+                        failed.append(sid)
+                        why = _child_error(r.status_code, r.text)
+                except Exception as exc:
+                    failed.append(sid)
+                    why = f"{type(exc).__name__}: {exc}"
+        if not cleared:
+            # Say WHAT THE CHILD SAID. "refused" on its own sent me hunting.
+            raise EngineError(f"could not clear context: {why}")
+        return {"engine": self.name, "cleared_slots": cleared,
+                "failed_slots": failed}
+
     async def unload(self) -> None:
         if self._proc and self._proc.returncode is None:
             self._proc.terminate()
@@ -503,6 +585,11 @@ class LlamaCppSyclEngine(Engine):
         body: dict = {
             "model": self._model or req.model,
             "stream": stream,
+            # Per-token timings ride along with each streamed chunk. llama.cpp
+            # has always offered this; we were fetching the timings object and
+            # keeping only prompt_n, throwing the SPEED away. It is what the
+            # console's live tok/s is made of.
+            "timings_per_token": True,
             "temperature": sp.temperature,
             "top_p": sp.top_p,
             "top_k": sp.top_k,
@@ -515,6 +602,17 @@ class LlamaCppSyclEngine(Engine):
             "dry_multiplier": sp.dry_multiplier,
             "dry_base": sp.dry_base,
             "dry_allowed_length": sp.dry_allowed_length,
+            # DECLARED IS NOT DELIVERED (2026-09-13). These seven were accepted by the
+            # schema, stored on a project, returned by the API -- and never put in the
+            # body, so not one of them ever reached a generation. A role could carry
+            # dynatemp/top_n_sigma and sample exactly as if it carried nothing.
+            # Each name verified against this build's own server source before sending;
+            # `penalize_newline` and `tfs_z` are NOT in it (0 hits) and stay out.
+            "dynatemp_range": sp.dynatemp_range,
+            "dynatemp_exponent": sp.dynatemp_exponent,
+            "top_n_sigma": sp.top_n_sigma,
+            "min_keep": sp.min_keep,
+            "ignore_eos": sp.ignore_eos,
             "xtc_probability": sp.xtc_probability,
             "xtc_threshold": sp.xtc_threshold,
             "mirostat": sp.mirostat,
@@ -522,6 +620,32 @@ class LlamaCppSyclEngine(Engine):
             "mirostat_eta": sp.mirostat_eta,
             "seed": sp.seed,
         }
+        # MANAGED CONTEXT, layer (a), applied HERE so every subclass inherits it:
+        # Vulkan, CPU and both Kaimera children all extend this class, so this is
+        # the one place a context policy can be applied once.
+        #
+        # n_keep pins the head. It counts RENDERED tokens from position 0 and the
+        # child discards from n_keep onward (server-context.cpp:2908-2925), which
+        # is why the reserve is measured on the rendered prompt and never on the
+        # system text. n_discard is the roll amount: llama.cpp's default is HALF
+        # the rolling part (:2917); a quarter keeps more of the task in progress,
+        # which is the whole point of rolling instead of stopping.
+        if getattr(self, "manage_context", False) and self.reserve_resolved:
+            body["n_keep"] = int(self.reserve_resolved)
+            if self.loaded_ctx:
+                body["n_discard"] = context_policy.n_discard_for(
+                    int(self.loaded_ctx), int(self.reserve_resolved))
+        # DRY's scan window. Our API has always documented -1 as "the whole context"
+        # (the old llama.cpp convention). THIS build's schema is hard-limited to
+        # [0, INT32_MAX] with 0 = disabled, so -1 is a 400 that kills the whole
+        # request -- it took down a warmup the moment the key started shipping.
+        # Translate our meaning into the child's contract: negative = the context it
+        # actually got; if that is unknown, say nothing and leave its own default.
+        _dry_last = int(sp.dry_penalty_last_n)
+        if _dry_last < 0:
+            _dry_last = int(self.loaded_ctx) if self.loaded_ctx else None
+        if _dry_last is not None:
+            body["dry_penalty_last_n"] = max(0, _dry_last)
         if stream:
             # llama-server defaults include_usage to FALSE (server-task.h:52),
             # so a streamed turn carries NO token counts unless we ask. Always
@@ -538,6 +662,9 @@ class LlamaCppSyclEngine(Engine):
             body["samplers"] = sp.samplers
         if sp.logit_bias:
             body["logit_bias"] = sp.logit_bias
+        sid = getattr(self, "_force_slot", None)   # Kaimera shared KV: the slot whose cells were mirrored
+        if sid is not None:
+            body["id_slot"] = sid
         if req.tools:
             body["tools"] = req.tools
             if req.tool_choice is not None:
@@ -560,9 +687,6 @@ class LlamaCppSyclEngine(Engine):
                 body["n_probs"] = req.top_logprobs
         else:
             body["messages"] = [self._msg(m) for m in req.messages]
-        sid = getattr(self, "_force_slot", None)   # Kaimera shared KV: the slot whose cells were mirrored
-        if sid is not None:
-            body["id_slot"] = sid
             if req.logprobs:
                 # backend rejects this combination outright (server-common.cpp);
                 # say so ourselves instead of surfacing a 500 from the child.
@@ -591,8 +715,51 @@ class LlamaCppSyclEngine(Engine):
         return d
 
     # --- inference ------------------------------------------------------
+    async def ensure_reserve(self, req: GenerationRequest) -> int:
+        """Resolve the reserve from THIS request's own head, once per load.
+
+        The head is messages[0] plus the tools, rendered by the child's own
+        template -- the only thing that knows what the schemas cost. Measuring
+        it needs a real request because the tools arrive with the request, not
+        with the load: a model loaded for a client sending 66 schemas has a
+        12,000-token head, and the same model loaded for a bare chat has a
+        300-token one. Re-measured when the head changes, never per request.
+        """
+        if not self.manage_context:
+            return 0
+        # An INTERNAL request (the condense note) is not this model's head. Left
+        # unguarded it re-measures the reserve against the condense instruction
+        # and overwrites the real one -- the pinned head would silently shrink
+        # to the size of a housekeeping prompt.
+        if (req.extra or {}).get("internal"):
+            return self.reserve_resolved
+        head = [m for m in (req.messages or [])[:1]]
+        if not head:
+            return self.reserve_resolved
+        fingerprint = (len(str(head[0])), len(str(req.tools or "")))
+        if self.reserve_resolved and fingerprint == getattr(self, "_head_fp", None):
+            return self.reserve_resolved
+        probe = {"messages": [self._msg(m) for m in head]}
+        if req.tools:
+            probe["tools"] = req.tools
+        try:
+            measured = await self.measure_head(probe)
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            # A failed measurement must not silently become a zero reserve --
+            # that is the catastrophic-0 the params work exists to prevent. Keep
+            # whatever we had and say why.
+            self.reserve_note = f"could not measure the instructions: {exc}"
+            return self.reserve_resolved
+        self._head_fp = fingerprint
+        self.reserve_resolved = context_policy.resolve_reserve(
+            self.reserve_wanted, measured)
+        self.reserve_note = context_policy.reserve_warning(
+            self.reserve_resolved, measured)
+        return self.reserve_resolved
+
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
+        await self.ensure_reserve(req)
         import time as _time; self.last_used = _time.monotonic()
         async with httpx.AsyncClient(timeout=None) as client:
             r = await client.post(
@@ -605,6 +772,15 @@ class LlamaCppSyclEngine(Engine):
         # Legacy completions return choices[].text; chat returns choices[].message.
         msg = choice.get("message", {}) if req.prompt is None else {}
         usage = data.get("usage", {})
+        # tokens the child actually had to EVALUATE for the prompt (the rest came
+        # from its cache). The Kaimera handoff reads this to see a missed handoff.
+        _t = data.get("timings") or {}
+        self.last_prompt_n = _t.get("prompt_n")
+        # The non-streaming path was dropping the rates the streaming path keeps,
+        # so any measurement taken without stream=true reported 0.0 tok/s.
+        self.last_prefill_tps = _t.get("prompt_per_second")
+        self.last_decode_tps = _t.get("predicted_per_second")
+        self.last_timings = _t
         return GenerationResult(
             reasoning=msg.get("reasoning_content") or "",
             text=(choice.get("text") or "") if req.prompt is not None
@@ -623,13 +799,11 @@ class LlamaCppSyclEngine(Engine):
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
         self.ensure_supports(req)
+        await self.ensure_reserve(req)
         import time as _time; self.last_used = _time.monotonic()
         import json as _json
         async with httpx.AsyncClient(timeout=None) as client:
             async with client.stream(
-        # tokens the child actually had to EVALUATE for the prompt (the rest came
-        # from its cache). The Kaimera handoff reads this to see a missed handoff.
-        self.last_prompt_n = (data.get("timings") or {}).get("prompt_n")
                 "POST", f"{self._base}{self._endpoint(req)}",
                 json=self._payload(req, True),
             ) as r:
@@ -649,6 +823,13 @@ class LlamaCppSyclEngine(Engine):
                     # The usage event is its OWN chunk with an empty
                     # choices array (server-task.cpp:506-514). Read it before
                     # the choices lookup and stop: there is no delta here.
+                    if obj.get("timings"):
+                        _t = obj["timings"] or {}
+                        self.last_prompt_n = _t.get("prompt_n")
+                        # keep the rates, live, for the console and the bench
+                        self.last_prefill_tps = _t.get("prompt_per_second")
+                        self.last_decode_tps = _t.get("predicted_per_second")
+                        self.last_timings = _t
                     if obj.get("usage"):
                         u = obj["usage"] or {}
                         yield StreamDelta(usage=TokenUsage(
@@ -671,8 +852,6 @@ class LlamaCppSyclEngine(Engine):
                     if delta.get("content"):
                         yield StreamDelta(text=delta["content"], channel="content",
                                           logprobs=ch.get("logprobs"))
-                    if obj.get("timings"):
-                        self.last_prompt_n = (obj["timings"] or {}).get("prompt_n")
                     if delta.get("tool_calls"):
                         yield StreamDelta(tool_call=delta["tool_calls"][0], channel="tool")
                     if ch.get("finish_reason"):
@@ -691,6 +870,77 @@ class LlamaCppSyclEngine(Engine):
             results = r.json().get("results", [])
         return sorted(results, key=lambda x: x.get("relevance_score", 0.0),
                       reverse=True)
+
+    # ---- managed context -------------------------------------------------
+    def _shift_state(self) -> str:
+        """One of context_policy's four honest values, from what we asked for,
+        whether we handed the child an mmproj, and the child's own words."""
+        log_text = ""
+        try:
+            log_text = self._log_path.read_text(errors="replace")
+        except (OSError, AttributeError):
+            pass
+        return context_policy.shift_state(
+            getattr(self, "_shift_requested", False),
+            getattr(self, "_is_vision", False), log_text)
+
+    # An invisible marker that no template rewrites and no tokenizer treats as
+    # text worth keeping. It exists to find where the head ENDS in the rendered
+    # prompt, by plain str.find -- never a regex (house law).
+    _HEAD_EDGE = "\u2063ADONISLLM-HEAD-EDGE\u2063"
+
+    async def measure_prompt(self, payload: dict) -> int:
+        """Tokens the WHOLE prompt costs, rendered exactly as the child gets it.
+
+        Separate from measure_head because a full prompt already ends in a user
+        turn and needs no marker -- and because measuring the two the same way
+        is how a head measurement quietly became a whole-prompt measurement.
+        """
+        async with httpx.AsyncClient(timeout=60) as client:
+            r = await client.post(f"{self._base}/apply-template", json=payload)
+            r.raise_for_status()
+            prompt = r.json().get("prompt", "")
+            r = await client.post(f"{self._base}/tokenize",
+                                  json={"content": prompt, "add_special": True})
+            r.raise_for_status()
+            return len(r.json().get("tokens", []))
+
+    async def measure_head(self, payload: dict) -> int:
+        """Tokens the RESERVED head actually costs once the template renders it.
+
+        Measured on the SAME body the child will receive -- tool schemas
+        included -- never on the system text. Kaimera has been doing exactly
+        this since 09-19 (kaimera.py:290-316) after rendering without the
+        schemas left 5,874 of 24,400 tokens uncounted; the plain engines were
+        the ones still guessing. For a real head the difference is not subtle:
+        MEASURED here, a 17-token system prompt renders to 35, and Rozi's 66
+        tool schemas render to ~9,700 of her ~12,000-token head.
+        """
+        # A HEAD IS NOT A WHOLE PROMPT. Rendering the system message ALONE is
+        # not something every template accepts: MEASURED 2026-09-22, Bonsai's
+        # template raises a 500 ("While executing CallExpression...") on a
+        # message list with no user turn, while Qwen renders it happily -- so a
+        # probe that worked on the small model silently failed on the real one
+        # and the reserve stayed at its warmup value while the true head was
+        # ~6,900 tokens. The instructions would have been rolled away.
+        #
+        # So the probe always carries one user turn, and the head is the prompt
+        # UP TO that turn's content. The marker is located with str.find.
+        msgs = list(payload.get("messages") or [])
+        probe: dict = {"messages": msgs + [{"role": "user",
+                                            "content": self._HEAD_EDGE}]}
+        if payload.get("tools"):
+            probe["tools"] = payload["tools"]
+        async with httpx.AsyncClient(timeout=60) as client:
+            r = await client.post(f"{self._base}/apply-template", json=probe)
+            r.raise_for_status()
+            prompt = r.json().get("prompt", "")
+            cut = prompt.find(self._HEAD_EDGE)
+            head = prompt if cut < 0 else prompt[:cut]
+            r = await client.post(f"{self._base}/tokenize",
+                                  json={"content": head, "add_special": True})
+            r.raise_for_status()
+            return len(r.json().get("tokens", []))
 
     async def tokenize(self, text: str) -> list[int]:
         async with httpx.AsyncClient(timeout=None) as client:

@@ -30,10 +30,20 @@ def _first_line(text: str, limit: int = 90) -> str:
     return ""
 
 
-def manifest(project: str) -> str:
-    """The text that replaces eagerly-inlined refs in the system prompt."""
+def manifest(project: str, only: set[str] | None = None) -> str:
+    """The text that replaces eagerly-inlined refs in the system prompt.
+
+    `only` narrows the list to the refs that are NOT already in the prompt.
+    Eager expansion inlines just the refs the system prompt LINKS; a project
+    whose refs are linked from nothing (the 'SDNXT' shape: ten orphan notes)
+    would otherwise go eager and leave every one of them unreachable -- no
+    inline copy, no manifest, no tools. The two modes must differ in HOW a ref
+    is delivered, never in WHETHER it can be reached.
+    """
     proj = _projects.get_project(project)
     refs = (proj or {}).get("refs") or {}
+    if only is not None:
+        refs = {k: v for k, v in refs.items() if k in only}
     if not refs:
         return ""
     lines = [
@@ -76,10 +86,14 @@ EXECUTORS = {
 }
 
 
-def tools_for(project: str) -> list[dict]:
-    """OpenAI tool schemas, or [] when the project has no refs worth browsing."""
+def tools_for(project: str, only: set[str] | None = None) -> list[dict]:
+    """OpenAI tool schemas, or [] when the project has no refs worth browsing.
+
+    `only` narrows the advertised set the same way manifest() does.
+    """
     proj = _projects.get_project(project)
-    refs = sorted(((proj or {}).get("refs") or {}).keys())
+    names = ((proj or {}).get("refs") or {}).keys()
+    refs = sorted(n for n in names if only is None or n in only)
     if not refs:
         return []
     return [

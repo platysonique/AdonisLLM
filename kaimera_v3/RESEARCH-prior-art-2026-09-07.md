@@ -217,3 +217,253 @@ this hand-read and could surface anything Nexus's §7 omitted. The three fresh
 names worth pulling in full when S2 clears: **Drift, Bullet, semi-PD** (2025) —
 the direct SM-partitioning competitors. On current evidence none threatens the
 cross-API distinction, but they're the papers to read closely for a filing.
+
+---
+
+# SECOND PASS — 2026-09-07 evening ("find anything else at all to help my case, and papers")
+
+Tools this pass: Perplexity deep research x2 (web + literature), arXiv search,
+OpenAlex, `gh` against ggml-org/llama.cpp (live issue/PR state), one full-text
+PDF read. Semantic Scholar was again in account-wide cooldown (429, ~1h) and is
+NOT in this pass. Everything below is checked at the cited source, not from
+memory. Same caveat as the morning: technical prior-art map, not a legal
+opinion.
+
+## Headline, second pass
+
+**Still unattested.** After a much wider net (nearly 800 URLs crawled by the
+web pass), the exact combination — prefill on SYCL/Level Zero, decode on
+Vulkan, ONE Intel Arc, weights and/or KV shared zero-copy through a dma-buf fd
+— has no public implementation, no GitHub issue or PR, and no paper.
+Perplexity's own closing line: *"integrating it into the SYCL and Vulkan ggml
+buffer types — and making the two inference implementations agree on tensor
+layouts, quantization, KV format and ownership — appears to be new work rather
+than already-published llama.cpp prior art."*
+
+What the wider net DID find is a set of **nearest analogs**, each of which
+has one or two of Kaimera's five properties but never all five:
+(1) ggml/llama.cpp, (2) SYCL/Level Zero + Vulkan specifically, (3) one Intel
+Arc GPU, (4) shared WEIGHTS and/or KV (not I/O images), (5) prefill/decode
+phase split.
+
+## A. Cross-API zero-copy for inference — what exists (the analog table)
+
+| Project | Two APIs, one GPU? | Zero-copy? | Shares what? | Inference? | Missing vs Kaimera |
+|---|---|---|---|---|---|
+| **MoerEngine** (NJUCG) — Vulkan textures imported by CUDA, TensorRT denoise/upscale | yes (Vulkan↔CUDA) | yes | I/O textures | yes | not weights/KV, no phase split, Windows-only, NVIDIA |
+| **Arm style-transfer on mobile** — Vulkan → AHardwareBuffer → OpenCL (`cl_arm_import_memory`) → ACL inference → Vulkan | yes (Vulkan↔OpenCL) | yes | I/O images | yes | not weights/KV, vendor-specific ext, Mali |
+| **OpenVINO SYCL→GPU remote tensor** — SYCL preprocess wraps a `cl::Buffer` as an OpenVINO GPU tensor | yes, one Intel GPU (SYCL↔OpenCL) | yes | one input buffer | yes | OpenCL not Vulkan, no weights/KV, no phase split |
+| **Intel media pipeline** — VA-API dma-buf surface imported into Level Zero/SYCL | yes (VA-API↔L0) | yes | video surfaces | no | media, opposite direction, not ML |
+| **oneAPI 2025.2 SYCL bindless images** — SYCL imports a Vulkan/DX12 allocation | mechanism, Vulkan→SYCL | yes | images | no LLM example | opposite direction; Linux/L0 path weaker than CUDA path |
+| **NVIDIA vk_optix_denoise / nvk-optix-denoiser / Holoscan** | yes (Vulkan↔CUDA) | yes | buffers/images | yes (denoise/vis) | NVIDIA, I/O only |
+| **ONNX Runtime graphics-interop API** | API declared | declared | tensors | designed for | Linux dma-buf listed as TODO, no working sample |
+| **OpenVINO NPU Remote Tensor API** — NPU buffers shared with OpenCL/Vulkan/L0 via dma-buf | NPU↔GPU APIs | yes | tensors | inference-oriented | NPU not GPU, no P/D example |
+| **ROCm HIP↔Vulkan external memory** | yes (AMD) | yes | generic | no ML project found | — |
+| PyTorch issue #155986 (CUDA↔Vulkan zero-copy request) | no — open request | — | — | — | nobody built it |
+
+**Reading:** the industry has the *primitive* (external memory across APIs) and
+uses it for **pictures in and out**. Nobody has pointed it at the model's own
+state. Kaimera's v2 (KV) and v3 (weights) are the first to put weights/KV
+behind the fd. That is the sentence to hand counsel.
+
+## B. llama.cpp / ggml — live state (gh, 2026-09-07)
+
+- **#21266 "server: disaggregated prefill/decode support"** (ggerganov, opened
+  2026-04-01, OPEN, 34 comments, last activity 2026-09-06). Design: separate
+  `llama_model`/context per phase, RPC devices for remote prefill, KV moved via
+  `llama_state_get_data()` through host memory. **Cross-machine, serialize-and-
+  transfer.** The thread's own PoCs: RTX 5090 prefill → RTX PRO 6000 decode over
+  10GbE; Mac Studio + DGX Spark; one contributor writing a Mellanox RoCE driver
+  (MelonDMA) to get RDMA between them. Everyone in that thread is paying the
+  transfer cost Kaimera v2 removed by construction.
+- **PR #25675 "disaggregated prompt prefill over RPC"** (felix314159) —
+  CLOSED, not merged. Also referenced: #24901, #27004, #27058. None same-GPU,
+  none cross-API.
+- **ggml backend scheduler** (`ggml_backend_sched`) runs one graph across
+  CPU/CUDA/Vulkan/SYCL but *copies* tensors between backends. No aliasing
+  facility. Vulkan buffer types: device-local + pinned host only, no dma-buf
+  import type. SYCL: device alloc + queue memcpy, no Vulkan wrapping.
+- **PR #22098 "[SYCL] Zero-Copy path with Cache Flushing for Intel UMA"**
+  (OPEN, student + AI assistant) — dma-buf-based zero-copy of *host mmap'd
+  weights into the iGPU* on Lunar Lake/Meteor Lake (from issue #21827). This is
+  the nearest ggml-internal dma-buf work: **host↔iGPU on unified memory, one
+  API (SYCL)**. Not cross-API, not discrete VRAM, not phase-split. Worth
+  watching: it proves dma-buf is entering the SYCL backend's vocabulary.
+- **PR #18467 "vulkan: support buffer_from_host_ptr"** — MERGED. Vulkan can
+  wrap host memory; still host, still one API.
+- Search terms with **zero hits** in llama.cpp issues/PRs: "share buffer
+  between backends", "prefill decode disaggregation" (as a same-GPU item),
+  "zero-copy KV backend". "sycl vulkan same gpu" hits are unrelated eval bugs.
+
+## C. New papers this pass (not in the morning file)
+
+Single-GPU phase-split lineage, all single-API (CUDA), all SM-partition or
+multiplex — the cluster Kaimera sits outside of:
+- **DuetServe** — 2511.04791 (Gao, Jiang, Zarch, Wong, Hill, Annavaram).
+  "disaggregation-level isolation within a single GPU… adaptive SM
+  partitioning… interruption-free execution engine that eliminates CPU-GPU
+  synchronization overhead." 1.3x throughput. One CUDA context.
+- **RAPID-Serve** — 2601.11822. Concurrent same-GPU P/D for SLOs.
+- **Prefill-Decode Aggregation or Disaggregation? Unifying Both** —
+  2508.01989 (Wang, Zuo et al.). Goodput-driven switch between modes.
+- **SLO-Aware Compute Resource Allocation for P/D Disaggregated Inference** —
+  2603.04716 (2026).
+
+Heterogeneous-vendor axis (the "two different stacks" idea, but across
+separate GPUs):
+- **Disaggregated P/D on Multi-Vendor GPUs** — 2509.17542 (Chen, Shi, Zhao et
+  al.). Read in full. Vendors anonymised as "GPU A" (decode) and "GPU B"
+  (prefill). Their "heterogeneous compatible transmission module" = a VRAM-
+  management alignment component (page-attention block size + tensor layout
+  conversion) + RDMA (Mooncake transfer engine) with the KV **staged through
+  the P instance's CPU buffer, then the D instance's CPU buffer, then the GPU**.
+  Two host copies and a layout conversion. **This is the field's answer to
+  "two stacks": convert and ship. Kaimera's answer is alias.** Strongest
+  contrast paper for a filing after Nexus.
+
+Other 2026 neighbours (for completeness): Trinity 2512.02281 (vector search
+disaggregated from P/D), PDTrim 2509.04467, PrefillShare 2602.12029, DUET
+2603.15530 (hybrid Mamba-Transformer, phase-specific packages), Load-Aware
+Prefill Deflection 2607.02043, Not-All-Prefills-Are-Equal 2603.13358, and the
+simulation paper already on file, When Does Disaggregation Pay 2608.03741.
+
+## D. The plumbing constraints the web pass surfaced (engineering, not prior art)
+
+- Level Zero export requires `ZE_EXTERNAL_MEMORY_TYPE_FLAG_DMA_BUF`
+  (optional, must be queried); OPAQUE_FD and DMA_BUF are distinct flags.
+- Vulkan import requires same-device UUID/DRM node match; import **transfers
+  fd ownership** (dup it if the exporter still needs it).
+- Vulkan single-allocation ceiling (~4 GiB class) — llama.cpp already splits
+  for this; v3's per-weight-buffer export is the right grain.
+- Level Zero spec warns there is **no free coherence for concurrent access**
+  across contexts — explicit fences on every KV handoff; v2's sequential
+  orchestration is why it was byte-identical 5/5.
+- **No Mesa ANV "byte-for-byte size equality" rule exists in any doc** the
+  pass could find — the strict size match v3 enforces is a Vulkan
+  `VkMemoryAllocateInfo` requirement plus our own safety, not an ANV law.
+- Xe kernel driver observation (llama.cpp fork commit): `sycl::malloc_device`
+  on Xe took a dma-buf/TTM path that **mirrored VRAM into system RAM**, while
+  direct `zeMemAllocDevice` did not. "dma-buf-backed" does not guarantee
+  no host mirror — measure RSS when v3 lands.
+
+## E. Explicit NOT-FOUND list (verbatim from the web pass, for counsel)
+
+1. Level Zero dma-buf export → Mesa ANV Vulkan import, in any ML workload — not found.
+2. llama.cpp SYCL + Vulkan sharing a buffer on one GPU — not found ("no shared model-weight arena, shared KV cache or SYCL-prefill/Vulkan-decode implementation").
+3. A ggml API letting two native GPU backends alias one VRAM allocation — not found.
+4. Any LLM mapping the same weights or KV into both CUDA and Vulkan — not found.
+5. `cl_khr_external_memory` used by an actual ML application — not found.
+6. Backend-A prefill / backend-B decode on one consumer GPU (Intel, AMD, NVIDIA) — not found.
+7. IPEX-LLM or OpenVINO splitting phases across SYCL/Vulkan on one Intel GPU — not found.
+8. Qualcomm Vulkan-GPU prefill + HTP decode — not found.
+
+Raw citation blocks (≈800 URLs) preserved in the session tool-results; the
+digest above keeps every URL that mattered.
+
+## F. Literature pass — the four axes the morning file did not cover
+
+Perplexity deep-research over arXiv/ACM/USENIX/IEEE, digested in full. Its own
+bottom line: *"I found no paper through 7 September 2026 that implements your
+complete design point: one consumer Intel GPU, SYCL/Level Zero for prefill,
+Vulkan for decode, with weights and KV cache shared zero-copy between the two
+runtimes through dma-buf."* And its novelty sentence, the one to keep: *"the
+novel intersection in your proposal is not merely single-GPU P/D
+specialization — Bullet, semi-PD, Nexus, DuetServe and RAPID-Serve cover that —
+but phase-selecting two independently optimized GPU runtime stacks while
+preserving one external-memory allocation and explicit cross-API
+synchronization."*
+
+### F1. Intra-GPU P/D — the full lineage with ids and mechanisms
+| Paper | id | mechanism | why it matters |
+|---|---|---|---|
+| **Bullet** (ASPLOS'26) | 2504.19516 | two PROCESSES under NVIDIA MPS, `libsmctrl` SM masks; weights/KV allocated once, mapped into both via **CUDA IPC** (copy-free P→D) | **closest architectural neighbour**: two engines, one weight/KV allocation. Same-API IPC where Kaimera is cross-API dma-buf. |
+| **semi-PD** | 2504.19867 | MPS per-context SM split; unified memory manager, no KV migration | "disaggregated computation, unified storage" — same slogan, CUDA-only |
+| **Drift / MuxWise** (one record) | 2504.14489 | CUDA Green Context SM flow, common KV pool | single ecosystem |
+| **Nexus** | 2507.06608 | Green Context streams + analytical partition model | central prior art (morning file) |
+| **DuetServe** | 2511.04791 | aggregated by default; SM split on predicted TBT miss; **decode captured as a CUDA Graph** | intra-GPU split + low-dispatch decode path in one system |
+| **RAPID-Serve** | 2601.11822 | AMD CU masks; weights/KV via **ROCm IPC**; HIP Graphs | the AMD twin of Bullet |
+| POD-Attention | 2410.18038 | one fused attention kernel, P and D thread-blocks on the same SM | kernel-level alternative to two stacks |
+| NanoFlow | 2408.12757 | nano-batch op overlap | overlap, not disaggregation |
+| MuxServe | 2404.02015 | multi-LLM spatial-temporal multiplex | adjacent |
+
+Pattern: every single-GPU system keeps ONE allocation and shares it through
+the SAME runtime (streams, MPS, CUDA/ROCm IPC). *"Your dma-buf design is the
+heterogeneous-API analogue of these CUDA/HIP IPC approaches."*
+
+### F2. Decode as a dispatch-latency problem — the "41W wall" has a literature
+The literature does NOT support "decode is dispatch-bound, not bandwidth-bound"
+as a blanket claim; large-model decode stays HBM-bound. The defensible claim,
+in the source's words: *"At batch 1, for small or highly optimized kernels,
+dispatch and synchronization become a first-order or even dominant residual
+cost; the crossover depends heavily on GPU speed, model size and backend."*
+That is exactly the shape of our measurements (v1 loss shrinks as the model
+grows).
+| Paper | id | the number |
+|---|---|---|
+| **Characterizing WebGPU Dispatch Overhead for LLM Inference** (2026) | 2604.02344 | true API overhead **24–36 µs per dispatch on Vulkan** (NVIDIA/AMD/Apple/Intel), ~95 µs framework total; cutting Vulkan dispatches 876→564 gave **+53% throughput**. The strongest cross-vendor Vulkan evidence. |
+| **The Physical AI Inference Gap in Batch-1 Decode** (2026) | 2605.30571 | CUDA Graphs: 1.259× on H100 but 1.028× on L4 — launch-bound behaviour depends on how fast the GPU is |
+| **Ada-MK** (2026) | 2605.11581 | launch overhead = **14.6% of end-to-end** on Ada/L20; thousands of launches per token |
+| **Pushing the Envelope of LLM Inference on AI-PC and Intel GPU** (2026) | 2508.06753 | **Arc B580**: kernels ~3× faster but end-to-end only 1.1× because "CPU scheduling/sync exposed" — Intel's own paper hitting the dispatch wall on Battlemage |
+| MPK / Mirage Persistent Kernel (OSDI'26) | 2512.22219 | megakernel, GPU-resident scheduler, up to 1.7× |
+| Fleet (2026) | 2604.15379 | persistent kernel 1.34× over vLLM at batch 1 from launch removal |
+| Hybrid JIT–CUDA Graph (2026) | 2604.23467 | graph replay + JIT for dynamic shapes |
+| AutoMegaKernel (2026) | 2606.09682 | whole forward pass as one cooperative launch |
+| FlashDecoding++ (MLSys'24) | 2311.01282 | batch-1 launch overhead regime |
+
+**Not found:** any LLM paper measuring Level Zero immediate command lists, or
+Vulkan command-buffer replay as the decode analogue of CUDA Graphs. Both exist
+only as vendor/spec guidance. That is open measurement territory — and the
+Level-Zero-immediate-list / graph-replay rung on the AdonisLLM ladder would be
+the first published number.
+
+### F3. Heterogeneous-runtime inference on one device
+| Paper | id | what | gap vs Kaimera |
+|---|---|---|---|
+| **HeteroLLM** (2025) | 2501.14794 | Snapdragon: OpenCL on Adreno + QNN on Hexagon; QNN shared memory mapped into OpenCL via `CL_MEM_USE_HOST_PTR`, stable mappings to the same physical memory | *"closest zero-copy heterogeneous-runtime paper"* — but GPU+NPU on a UMA SoC, and KV sharing across the mappings is not documented |
+| ELLIE (ASAP'25) | no arXiv | dynamic phase-to-device mapping on edge SoCs, 1.8× energy | no zero-copy implementation found |
+| FusionML: Prefill, Not Decode (2026) | 2607.22785 | Apple: CPU+GPU split of prefill ops, decode GPU-only | unified memory, one vendor |
+| llm.npu (2024) | 2407.05858 | NPU prefill chunks, CPU/GPU outliers | prefill offload only |
+| PowerInfer-2 (2024) | 2406.06282 | NPU prefill, CPU–NPU decode | different processors, not two APIs on one GPU |
+| NITRO (2024) | 2412.11053 | OpenVINO CPU/iGPU/NPU on Core Ultra | backend selection, no sharing |
+| Dovetail (2024/25) | 2412.18934 | CPU draft + GPU verify | speculative, not phase split |
+
+### F4. KV-transfer cost — what the field pays, and what v2 skipped
+Scale point from the source: Llama-3-8B, 2K context ≈ **512 MB of KV per
+request** in a disaggregated setting. The whole cluster of papers below exists
+to move or shrink that: MemServe 2406.17565, Mooncake 2407.00079, KVDirect
+2501.14743 (GPU-RDMA, −55% latency), FlowKV 2504.03775 (0.944 s → 0.053 s),
+LMCache 2510.09665 (CUDA IPC / POSIX SHM between engines), TransferEngine
+2510.27656, TraCT 2512.18194 (CXL shared KV), NIKA (CLOSER'26), Tutti
+2605.03375, CacheTune 2605.24022, SpectrumKV 2606.08635, SmartGen 2607.28150,
+TopKV 2607.28633, Revisiting Disaggregation for Energy 2601.08833. Our v2
+slot file is **13,916 bytes of metadata** for an 8B/820-token handoff because
+the KV never moves. Every paper in this list is a measurement of the cost we
+designed out.
+
+### F5. Intel Arc in the literature — thin, and that is an opening
+- **2508.06753** (2026, Arc B580/Battlemage, XeTLA SYCL INT2 kernels in vLLM)
+  — *"the only strong academic Battlemage result found."* No Vulkan or
+  OpenVINO comparison.
+- 2401.05391 (Intel, fused decoder ops, IPEX) — does not name the GPU, no
+  backend comparison.
+- 2405.01814 lists an A770 in a cost table but runs on A100s.
+- Community Arc Pro B70 llama.cpp: tg128 Vulkan **102** vs SYCL **229** t/s on
+  Qwen2.5-1.5B — the opposite ordering to our A770 (Vulkan wins decode here).
+  Backend choice is empirical per silicon, which is the router's whole premise.
+- **NOT FOUND:** any peer-reviewed SYCL-vs-Vulkan-vs-OpenVINO comparison on one
+  Arc card with identical model/quant/workload; any thesis with controlled
+  Arc/Xe-HPG LLM backend comparisons. Our `llama-bench` pp512/tg128 tables on
+  the A770 are, as far as this pass can see, unpublished territory.
+
+## What this second pass changes
+1. **Nearest neighbour is now Bullet (2504.19516), not Nexus.** Bullet is two
+   engines sharing one weight/KV allocation through CUDA IPC. The distinction
+   to write down: same-API IPC (CUDA↔CUDA) vs cross-API external memory
+   (Level Zero↔Vulkan). Semi-PD and RAPID-Serve are the same shape.
+2. **The dispatch-wall thesis has citations now** (2604.02344, 2605.30571,
+   2605.11581, 2508.06753). Use the qualified form, not the blanket one.
+3. **Two measurement gaps nobody has filled:** Level Zero immediate lists /
+   Vulkan command replay for decode; and a controlled SYCL/Vulkan/OpenVINO
+   comparison on Arc. Both are things this repo already has the harness for.
+4. The register entry for Kaimera should cite the negative-findings list (E)
+   and the F1 table as the two exhibits. Counsel decides what they mean.

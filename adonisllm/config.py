@@ -56,11 +56,28 @@ class Settings(BaseSettings):
     # context window is always reachable on request. ADONIS_MAX_OUTPUT_TOKENS;
     # 0 disables the guard (unset requests then run to the window).
     max_output_tokens: int = 8192
+    # MANAGED CONTEXT: which loaded model writes the condensed note. A serving
+    # id, or "" to use the model itself. Kept a server choice because a 0.6B
+    # drops the facts (MEASURED 2026-09-22: asked to condense a 3.5k-token tool
+    # loop it wrote "found all events" and kept no row, name or address), while
+    # a 1.7B-4B holds them -- and the right size depends on the box, not on us.
+    condense_with: str = ""
     # Lazy prompt refs: inject a manifest + two navigation tools instead of
     # inlining every [[ref]]. Measured on the 'sdnext' project: 14,158 tokens
     # eager vs 1,452 lazy. Set False to restore full eager expansion.
     lazy_refs: bool = True
     lazy_ref_max_rounds: int = 6        # tool hops allowed before answering
+    # EAGER vs LAZY is decided by the PROJECT'S SIZE against the context the
+    # model is actually running (operator rule 2026-09-15). It used to be
+    # decided by how many nicknames a model happened to wear -- so adding a
+    # second anchor silently doubled the prompt strategy for every turn.
+    # A project whose expanded system prompt fits inside this fraction of the
+    # loaded window is inlined (paid once, then held in llama.cpp's prompt
+    # cache); anything larger stays lazy (a manifest + two tools), because
+    # inlining it risks the hard 400 the child returns when the prompt exceeds
+    # the window. 0.25 leaves three quarters of the window for the actual
+    # conversation.
+    eager_prompt_ctx_fraction: float = 0.25
     # One tiny generation right after a load, so the FIRST real message is not
     # the one paying for the cold start (KV cache, sampler, backend first-use
     # compile). Never fatal -- a model that will not warm still serves.

@@ -91,12 +91,177 @@ def save_system(project: str, text: str) -> None:
     (d / "system.md").write_text(text)
 
 
-def save_ref(project: str, ref: str, content: str) -> None:
+SYSTEM_NODE = "SYSTEM"
+
+
+def save_ref(project: str, ref: str, content: str,
+             definition: str | None = None,
+             parent: str | None = None) -> dict:
+    """Write a reference, and hang it off its PARENT.
+
+    OPERATOR SPEC (2026-09-19): "When save is clicked, ui automatically inserts
+    the ref at the bottom of the system prompt with its ref def and the wire
+    connects... The user can add a ref that connects specifically to the origin
+    point that the ref is created from. this means that it DOES NOT always go
+    back to system prompt. just the parent prompt."
+
+    So `parent` is whatever node the operator was standing on when they pressed
+    Add Ref -- SYSTEM, or another ref -- and the link is appended THERE. That is
+    what makes the result a web instead of a star. Nobody types the brackets.
+
+    `definition` is the one-line description that rides beside the link. It is
+    stored as the FIRST LINE of the ref file, which is exactly what
+    prompt_tools.manifest() already reads as a summary -- so the def a model sees
+    in the manifest and the def shown beside the link can never drift apart.
+    """
     d = _root() / _safe(project) / "refs"
     if not d.parent.is_dir():
         raise FileNotFoundError(f"project {project!r} does not exist")
     d.mkdir(exist_ok=True)
-    (d / f"{_safe(ref)}.md").write_text(content)
+    name = _safe(ref)
+    body = (content or "").strip()
+    definition = (definition or "").strip()
+    if definition:
+        body = f"{definition}\n\n{body}".strip()
+    (d / f"{name}.md").write_text(body + "\n")
+
+    linked_to = None
+    if parent is not None:
+        linked_to = _link_into(project, parent, name, definition)
+    return {"saved": name, "definition": definition, "linked_to": linked_to}
+
+
+def links(text: str) -> list[str]:
+    """Every [[name]] in a text, in order (the wires the map draws)."""
+    out: list[str] = []
+    pos, s = 0, str(text or "")
+    while True:
+        a = s.find(_OPEN, pos)
+        if a < 0:
+            return out
+        b = s.find(_CLOSE, a + 2)
+        if b < 0:
+            return out
+        out.append(s[a + 2:b].strip())
+        pos = b + 2
+
+
+def _link_into(project: str, parent: str, ref: str,
+               definition: str = "") -> str | None:
+    """Hang `[[ref]]` off the parent, once. Returns the parent it wrote to, or None if it does not exist.
+
+    Into its OWN LIST when the parent keeps one. A note that names its family on one line — "Sites you
+    know: [[site-perplexity]] · [[site-craigslist]] …" — is the line actually read; a link appended below it
+    is one that never gets read. Rozi's own words, 2026-09-23, after finding two notes she had written that
+    night sitting unread at the bottom of the page: "I read those lists — I don't read the bottom of the
+    page." Otherwise the bottom, with its definition, exactly as the 2026-09-19 spec says.
+
+    Idempotent: a link that is already present is not written twice.
+    """
+    d = _root() / _safe(project)
+    if parent == SYSTEM_NODE or not parent:
+        path = d / "system.md"
+    else:
+        path = d / "refs" / f"{_safe(parent)}.md"
+    if not path.exists():
+        return None
+    text = path.read_text()
+    token = f"{_OPEN}{ref}{_CLOSE}"
+    if token in text:
+        return parent or SYSTEM_NODE
+    family = ref.split("-", 1)[0] if "-" in ref else ""
+    if family:
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            named = links(line)
+            if len(named) >= 2 and any(n.split("-", 1)[0] == family for n in named):
+                lines[i] = line.rstrip() + f" · {token}"        # it joins its own kind, where the eye lands
+                path.write_text("\n".join(lines) + "\n")
+                return parent or SYSTEM_NODE
+    line = token + (f" — {definition}" if definition else "")
+    joiner = "" if text.endswith("\n") or not text else "\n"
+    path.write_text(f"{text}{joiner}\n{line}\n")
+    return parent or SYSTEM_NODE
+
+
+def _pages(project: str) -> list[Path]:
+    d = _root() / _safe(project)
+    refs = sorted((d / "refs").glob("*.md")) if (d / "refs").is_dir() else []
+    return [d / "system.md"] + refs
+
+
+def _unlink_everywhere(project: str, name: str) -> list[str]:
+    """Take every [[name]] out of whatever points at it, separator and all. Returns the pages changed."""
+    token = f"{_OPEN}{name}{_CLOSE}"
+    changed: list[str] = []
+    for page in _pages(project):
+        if not page.exists() or page.name == f"{name}.md":
+            continue
+        text = page.read_text()
+        if token not in text:
+            continue
+        for pattern in (f" · {token}", f"{token} · ", token):
+            text = text.replace(pattern, "")
+        page.write_text("\n".join(ln.rstrip() for ln in text.splitlines()) + "\n")
+        changed.append(page.stem)
+    return changed
+
+
+def map_web(project: str) -> dict:
+    """The whole prompt web at a glance — every note, what it points at, what points AT it, and what is wrong.
+
+    `unreachable` is a note nothing links to (it will never be found); `dead_links` point at notes that do
+    not exist. Built because the only way to audit this was a shell against the prompt library itself.
+    """
+    proj = get_project(project) or {"refs": {}, "system": ""}
+    pages = {SYSTEM_NODE: proj.get("system") or "", **(proj.get("refs") or {})}
+    notes: dict = {}
+    for name, text in pages.items():
+        first = next((ln.strip() for ln in str(text or "").splitlines() if ln.strip()), "")
+        notes[name] = {"definition": first[:160], "links_to": links(text), "linked_from": []}
+    for name, info in notes.items():
+        for target in info["links_to"]:
+            if target in notes:
+                notes[target]["linked_from"].append(name)
+    # A note nothing LINKS to may still be reachable: a prompt can name it in prose to be opened by name
+    # ("open the note `growing`"). That is on purpose — it stays out of the head until wanted, which matters
+    # once a prompt nears the size a context can carry. So say which, instead of crying wolf.
+    unreachable: list[str] = []
+    by_name: dict[str, list[str]] = {}
+    for name in (proj.get("refs") or {}):
+        if notes[name]["linked_from"]:
+            continue
+        spoken = sorted(p for p, text in pages.items() if p != name and f"`{name}`" in str(text))
+        if spoken:
+            by_name[name] = spoken
+        else:
+            unreachable.append(name)
+    dead = sorted({t for info in notes.values() for t in info["links_to"] if t not in notes})
+    return {"notes": notes, "unreachable": sorted(unreachable), "named_not_linked": by_name,
+            "dead_links": dead, "count": len(proj.get("refs") or {})}
+
+
+def move_ref(project: str, ref: str, to_parent: str) -> dict:
+    """Hang a note somewhere else — out of where it sits now, in under `to_parent`, keeping its definition."""
+    proj = get_project(project) or {"refs": {}, "system": ""}
+    name = _safe(ref)
+    if name not in (proj.get("refs") or {}):
+        return {"moved": None, "why": f"there is no note called {ref!r}"}
+    target = SYSTEM_NODE if (to_parent in ("", SYSTEM_NODE)) else _safe(to_parent)
+    if target != SYSTEM_NODE and target not in (proj.get("refs") or {}):
+        return {"moved": None, "why": f"there is no note called {to_parent!r} to hang it under"}
+    was = _unlink_everywhere(project, name)
+    text = str((proj.get("refs") or {}).get(name) or "")
+    definition = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    return {"moved": name, "from": was, "to": _link_into(project, target, name, definition)}
+
+
+def retire_ref(project: str, ref: str) -> dict:
+    """Retire a note: the file to the trash (never destroyed), and every link to it taken out of whatever
+    pointed at it, so nothing is left pointing at nothing. Deleting a ref file alone leaves dead wires."""
+    name = _safe(ref)
+    unlinked = _unlink_everywhere(project, name)
+    return {"retired": name, "to_trash": delete_ref(project, name), "unlinked_from": unlinked}
 
 
 def delete_ref(project: str, ref: str) -> bool:
@@ -243,6 +408,12 @@ PARAM_KEYS = {
     "temperature", "top_p", "top_k", "min_p", "typical_p", "max_tokens",
     "repeat_penalty", "repeat_last_n", "presence_penalty", "frequency_penalty",
     "dynatemp_range", "dynatemp_exponent", "top_n_sigma", "seed",
+    # DRY and XTC belong to the ROLE like every other sampler: DRY is the tool that
+    # actually stops a model replaying a phrase it already used, and XTC is what keeps
+    # a persona from answering with the same safe words every turn. Both reach
+    # llama.cpp; neither could be stored on a project until 2026-09-13.
+    "dry_multiplier", "dry_base", "dry_allowed_length", "dry_penalty_last_n",
+    "xtc_probability", "xtc_threshold", "min_keep",
 }
 
 

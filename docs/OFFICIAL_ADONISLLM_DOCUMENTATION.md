@@ -53,6 +53,25 @@ Console: **http://127.0.0.1:11500/ui** · Swagger: `/docs` · Health: `/health`.
 Shutdown reaps every child process — no orphans. On boot, interrupted
 downloads resume automatically.
 
+### The console (restructured 2026-09-15)
+Five tabs, each a whole workspace rather than a column competing for height:
+
+| Tab | What lives there |
+|---|---|
+| **Chat** | The conversation, full height. You talk to a **name**, and the bar above says exactly what is in force — name, model, engine, context, project, memory store. Reasoning streams into its own collapsible block. The right rail holds the sampler, structured output, and an optional per-conversation system override. |
+| **Models** | On-disk registry (filterable), engine strip, the model card, load controls with the measured context sizer, HuggingFace search and downloads, token and API key. |
+| **Names** | Every name the server answers to — every model id and every nickname — with the project and memory store bound to each, in one table. **Stale** rows are bindings on names nothing answers to any more; `clear` removes them. |
+| **Projects** | The prompt web: project library, the reference map, the editor, per-project sampler defaults, and which names answer with the project. Reachable with nothing loaded. |
+| **Logs** | The model / server / per-child log tail, full height, with export. |
+
+What this replaced, and why: the console was three fixed columns plus an overlay.
+The prompt web could only be opened from a row that rendered when a model was
+loaded, so with nothing up there was no way into it; bindings on any name other
+than the loaded model's were invisible, and bindings on names that no longer
+existed were invisible *and* permanent; the chat area was whatever height the
+model card and log card left over; and the reasoning channel the server has
+always streamed was dropped on the floor, so a thinking model looked hung.
+
 ### Getting models
 UI: search → pick repo → pick quant file → Download. API:
 `POST /admin/models/search` `{query}` · `POST /admin/models/files` `{repo_id}` ·
@@ -108,7 +127,10 @@ tool_choice. Reasoning models return the trace in `reasoning_content`,
 separate from `content`. Tool calling is family-gated: certified families
 (Qwen→Hermes-XML, Llama→JSON) get their dialect; uncertified get no tools
 (fail-closed). `logprobs+tools+stream` is refused with a clear message
-(backend limitation, surfaced honestly).
+(backend limitation, surfaced honestly). `x_adonis_store: "<store>"` (or the
+`X-Adonis-Store` header) names the memory store this turn recalls from and
+records to; `"none"` switches memory off for the turn even when the name is
+bound to a store (see *Memory stores* below).
 
 ### POST /v1/completions
 Legacy raw completion — **no chat template**; the model continues your text
@@ -171,11 +193,35 @@ with no binding gets no project, and the sentinel `"none"` force-disables even
 an existing binding for that one request. Nothing is ever forced on a system
 that arrives already designed.
 
-**The network map.** The 🕸 button opens the project as a living graph:
-nodes for the system prompt and every reference, curved lines showing what
-plugs into what, draggable layout. A `[[name]]` that doesn't exist yet is a
-**red dashed wire to a red node — click it, write the content, Save, and the
-wire heals**. Select a node to edit it in place or insert it into your prompt.
+**The network map.** The console's **Projects** tab opens the project as a
+living graph: nodes for the system prompt and every reference, curved lines
+showing what plugs into what, a draggable layout that wraps to the width of the
+canvas. A `[[name]]` that doesn't exist yet is a **red dashed wire to a red
+node — click it, write the content, Save, and the wire heals**. Select a node
+to edit it in place or insert it into the system prompt.
+
+Projects are reachable with **nothing loaded** (restructured 2026-09-15). They
+used to live in an overlay opened from a row that only rendered when a model was
+already up, and the 🕸 button this document described was never wired to
+anything — so with no model loaded there was no way into the prompt web at all.
+
+**Every sampler a role carries actually reaches the model (fixed 2026-09-13).**
+Nine knobs were accepted by the schema, stored on a project, returned by the API
+and never put in the request body: `dry_penalty_last_n`, `dry_sequence_breakers`,
+`dynatemp_range`, `dynatemp_exponent`, `top_n_sigma`, `min_keep`, `ignore_eos`,
+`penalize_newline`, `tfs_z`. A role could carry dynatemp and sample exactly as if
+it carried nothing. Seven are now sent, each verified present in this build's own
+server schema first; `penalize_newline` and `tfs_z` are **not in this llama.cpp**
+(zero hits in its source) and are deliberately not sent. `dry_penalty_last_n` is
+translated on the way out: our API documents `-1` as "the whole context", but this
+build hard-limits it to `[0, INT32_MAX]` (0 = disabled) and 400s on a negative, so
+a negative becomes the context the child actually got.
+
+**A project can carry DRY and XTC.** `PARAM_KEYS` now includes `dry_multiplier`,
+`dry_base`, `dry_allowed_length`, `dry_penalty_last_n`, `xtc_probability`,
+`xtc_threshold`, `min_keep`. DRY is the knob that actually stops a model replaying
+a phrase it already used — the repetition complaint is a DRY problem far more often
+than a `repeat_penalty` one, and until now a role could not set it at all.
 
 **Auto-set parameters.** `GET /admin/models/params?model_id=` returns
 suggested sampling settings with provenance, in tiers: (1) the GGUF's own
@@ -218,7 +264,7 @@ turn with nothing to amortise them against.
 Eager expansion is not free of consequence: a large project inlined into a small
 context is a hard 400 from the child. The expansion is logged when it happens --
 project, name count, characters and approximate tokens -- so the cause is visible
-in the server log rather than buried in a stack trace. The console's Names module
+in the server log rather than buried in a stack trace. The console's **Names** tab
 says which way a model is loading before you send anything.
 
 **This server does not act on the box.** Host tools -- `sdnext_*`, `studio_*`,
@@ -267,11 +313,74 @@ Repointing the nickname keeps its settings, because they define the role.
 Without this, autoload fell back to `default_ctx` (32768), so a client
 configured for the larger window failed the moment anything reloaded.
 
+### Nicknames are anchors — nothing is reserved (2026-09-15)
+A nickname is **only an anchor tying a model to whatever app is looking for
+that model id**, so a model wears as many as you want and **no name is
+withheld**. `MAIN`, `auto` and the three engine names used to be refused
+outright, which meant an app hardcoded to ask for `MAIN` could never be
+pointed at a chosen model: `MAIN` only ever meant *"whichever model happens to
+be the only one loaded"*, and with two loaded it was a hard 409.
+
+* Any name may now be assigned, `MAIN` included.
+* `MAIN` / `auto` keep their dynamic "sole loaded model" meaning **only while
+  unassigned**, so every client written against the old behaviour keeps
+  working. An actual assignment simply wins over it, and the ambiguity error
+  now tells you how to pin it.
+* Engine names are safe to assign because engines are named in their own field
+  (`engine` on `/admin/models/load`, `source` on `/admin/logs`), never in
+  `model`.
+
+**Conflicting nickname settings: largest context wins.** Two nicknames on one
+model with different load settings used to cancel out — `opts_for_model`
+returned `{}` rather than guess, so adding a second role silently threw away
+*both* roles' settings and the load fell to `default_ctx`. Refusing to choose
+is not neutral when the fallback is worse than either answer. Settings are
+merged instead: `ctx` takes the **maximum**, because a window large enough for
+the greediest role serves every other role too; any other key that disagrees
+keeps the first value set, and the conflict is logged.
+
+### Eager vs lazy is priced on the PROJECT, not the name count (2026-09-15)
+This used to be decided by how many nicknames a model happened to wear (2+ →
+inline the whole prompt system). That made an *anchor* change how every turn
+was prompted, which is not what an anchor is for. It is now decided by the
+project's own size against **the context the child is actually running**:
+
+> expanded system prompt ≤ `eager_prompt_ctx_fraction` (default **0.25**) of
+> the loaded window → **eager**; larger → **lazy**.
+
+Eager is the better deal whenever the project fits: it is paid once and then
+held in llama.cpp's prompt cache (measured: 26 and 30 tokens re-prefilled out
+of 460 and 418 when switching between two roles), where lazy costs a probe
+generation on *every* turn (measured 2.1× wall time). Lazy exists for the case
+that made it necessary — inlining a large project into a small window is a hard
+400 from the child. The decision, its arithmetic and the window it was priced
+against are written to the server log every time.
+
+Measured on this box at the two extremes:
+
+| Project | 2,048-token window (budget 512) | 143,360-token window (budget 35,840) |
+|---|---|---|
+| `General Use` (~183 tok) | eager | eager |
+| `SDNXT` (~450 tok) | eager | eager |
+| `chatroom` (~1,174 tok) | **lazy** | eager |
+| `dgaf` (~2,779 tok) | **lazy** | eager |
+
+**Eager never hides a reference.** Expansion inlines only the refs the system
+prompt actually *links* with `[[name]]`. A project whose refs are linked from
+nothing (the `SDNXT` shape: ten orphan notes) would otherwise go eager and
+leave every one of them unreachable — no inline copy, no manifest, no tools,
+where lazy would at least have offered them. Whatever is not inlined now still
+gets a manifest and the two navigation tools. The modes differ in **how** a
+reference arrives, never in **whether** it can be reached; the log says how
+many were inlined and how many are offered on demand.
+
 **Last-used settings are remembered.** Every successful load is recorded in
 `run/last_load.json` — per model (what it was last brought up with) and the
 last model overall. On the next load, unset fields fill in this order:
 explicit request → nickname settings → **the model's last-used settings** →
-defaults. A reload therefore comes back the way it was instead of silently
+defaults. The remembered set covers every load flag the console offers,
+`reasoning_effort` and `reasoning_budget` included (both were offered, applied
+on Load, and then silently dropped on the next reload until 2026-09-15). A reload therefore comes back the way it was instead of silently
 falling to `default_ctx`. `model_id: "last"` (or the console's **↺ Restore
 last** button) reloads the previous session in one explicit call — the
 explicit-load law is untouched; nothing loads by itself.
@@ -317,6 +426,55 @@ answers, and serves from the CPU, which is exactly what happened on
 **Alerts.** `GET /admin/alerts` returns operator-facing problems detected while
 serving; `DELETE` clears them. The first is context mismatch: a client sending
 more tokens than the loaded model holds. Repeats are counted, not duplicated.
+
+### Memory stores — assignable, role-bound
+Operator design, 2026-09-12, verbatim: *"create assignable stores for
+adonisllm. so when a model id is applied - its linked to its own memories no
+matter who wore them last."*
+
+A **memory store** is a named, append-only memory that belongs to a **name**
+(a nickname or a bare model id) the way a project does. The name carries the
+role; the role carries its memories; **whichever model file is loaded behind
+that name inherits them**. Swap the model, keep the memories.
+
+What it holds — plain files under `stores/<store>/`: `memories.jsonl` (one
+memory per line), `settings.json` (`recall`, `recall_chars`, `record`), and
+`.trash/memories.jsonl` (forgotten memories, never destroyed). Two kinds of
+memory: a **note** written on purpose ("remember this") and an **exchange**
+recorded automatically after each turn — what was said to the name, what it
+answered, and which model answered.
+
+At request time the server **recalls**: the newest `recall` memories plus up
+to `recall` older ones that share words with the latest user message (word
+overlap, no regex, glue words ignored), in time order, trimmed oldest-first to
+`recall_chars`, injected as **one system message after the project's system
+prompt**. The block names the store and the counts; the model log's intake
+line says `memory <store> (N recalled)` and the recorded exchange is logged as
+`· memory <store>: +1 exchange (<model>)`. Raw `/v1/completions` carries no
+messages and therefore no memory.
+
+API: `GET/POST /admin/stores` · `GET /admin/stores/{name}?limit=` ·
+`POST .../memories {text, tags?}` (a note) · `DELETE .../memories/{id}`
+(forget → trash) · `POST .../settings {recall, recall_chars, record}` ·
+`GET/POST /admin/stores/bindings {name, store|null}`. Precedence, as for
+projects: explicit `x_adonis_store` > binding on the name as asked > none;
+the sentinel `"none"` force-disables a binding for one request. **None is
+first-class** — a name with no store remembers nothing.
+
+In the UI: the **Names** tab lists every name this server answers to — every
+model id and every nickname — with its project and its memory store in one
+table, each settable from its own dropdown. Opening a name's memory gives the
+**remembers in** picker (+ New store creates one), what the name remembers
+newest-first, a note (**Remember**), forgetting (✕ → the store's trash) and the
+recall settings. In **Chat** you talk to a *name*, so the project and the store
+that name carries are applied by the server itself and shown in the bar above
+the conversation.
+
+Not built yet, deliberately: model-distilled memories (a summarising pass
+costs a generation on a shared GPU) and embedding recall (`/v1/embeddings`
+exists; a second loaded model costs VRAM) — see BUILD_MANIFEST.
+
+---
 
 ## Part IV — The engines
 

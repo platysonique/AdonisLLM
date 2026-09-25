@@ -68,6 +68,17 @@ class _SamplerSurface(BaseModel):
     x_adonis_speculative: bool = False
     x_adonis_autoload: bool = False   # opt-in JIT load; default: explicit load only
     x_adonis_project: str | None = None  # project whose refs expand [[names]]
+    x_adonis_store: str | None = None    # memory store to recall from / record to ("none" = off)
+    # THE CONVERSATION BOUNDARY, DECLARED. The server holds no conversation and
+    # cannot see where one ends, so the client says so -- once, on the first
+    # request of a fresh thread. It drops the condensed note for that engine and
+    # nothing else. It is DECLARED rather than read off the raw body because an
+    # undeclared field is silently dropped: MEASURED 2026-09-22, a request
+    # carrying an unknown key returned HTTP 200 with a normal answer and the key
+    # simply gone -- a client would mark a new conversation, see success, and
+    # keep the stale note forever. Never inferred from content, time, or a
+    # changed system prompt (operator spec: explicit only).
+    x_adonis_new_conversation: bool = False
     # Per-request opt OUT of the host tools. Nothing is removed from the server:
     # the tools stay available to every other caller and to this one on its next
     # message. It exists because attaching ~44 tool schemas costs a slow model a
@@ -208,6 +219,28 @@ class BindingSet(BaseModel):
         return (self.nickname or self.model_id or "").strip()
 
 
+class StoreCreate(BaseModel):
+    name: str
+
+
+class StoreBindingSet(BaseModel):
+    # A memory store belongs to a NAME (nickname or model id), like a project:
+    # the name carries the role, the role carries its memories. None = unbind.
+    name: str
+    store: str | None = None
+
+
+class MemoryAdd(BaseModel):
+    text: str
+    tags: list[str] | None = None
+
+
+class StoreSettingsPatch(BaseModel):
+    recall: int | None = None          # how many newest memories every turn gets
+    recall_chars: int | None = None    # the block's size cap, oldest trimmed first
+    record: bool | None = None         # write each turn into the store
+
+
 class ProjectCreate(BaseModel):
     name: str
 
@@ -219,6 +252,20 @@ class SystemSave(BaseModel):
 class RefSave(BaseModel):
     name: str
     content: str
+    # The one-line description that rides beside the link (stored as the ref's
+    # first line, which is what the model's manifest already reads).
+    definition: str | None = None
+    # The node this ref hangs off: "SYSTEM", or another ref's name. Operator
+    # spec 2026-09-19 -- a ref attaches where it was created from, NOT always
+    # back to the system prompt. None = save the ref, link nothing.
+    parent: str | None = None
+
+
+class RefMove(BaseModel):
+    # Where to hang the ref instead: "SYSTEM", or another ref's name. It is
+    # unlinked from wherever it sits now and linked in under this one, keeping
+    # its definition -- so a web can be rearranged without losing a wire.
+    to_parent: str = ""
 
 
 class ExpandPreview(BaseModel):

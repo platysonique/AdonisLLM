@@ -46,6 +46,7 @@ from .base import (
     GenerationResult,
     StreamDelta,
 )
+from ..brain import context_policy
 from .llamacpp_sycl import LlamaCppSyclEngine
 from .llamacpp_vulkan import LlamaCppVulkanEngine
 
@@ -256,7 +257,131 @@ class KaimeraEngine(Engine):
         self.last_error = None
 
     def vram_used_mb(self) -> int:
-        return self._prefill.vram_used_mb() + self._decode.vram_used_mb()
+        """Arc VRAM this engine really holds.
+
+        NOT the sum of the two children. Under v3 the decode child IMPORTS the
+        prefill child's weights and KV, so the big allocations are the SAME
+        physical memory mapped twice, and each child's fdinfo counts what it has
+        mapped. `process_vram_mb` already takes a max across fds to avoid
+        double-counting shared buffers WITHIN a process; the same shape applies
+        ACROSS the pair.
+
+        MEASURED 2026-09-22 with the Abliterated loaded: prefill 9,226 MB +
+        decode 8,467 MB = 17,693 MB on a 16,288 MB card -- 3,405 MB more than
+        the card physically has, while the model was loaded and serving at full
+        speed. A number that cannot be true is not a number to report, and this
+        one also feeds the VRAM admission guard, which refused two valid loads
+        that day.
+
+        The max is a lower bound (it misses the second child's own compute
+        buffers) rather than an impossibility. When the children are NOT sharing
+        (v2 slot handoff), the two allocations are genuinely separate and the
+        sum is right.
+        """
+        a, b = self._prefill.vram_used_mb(), self._decode.vram_used_mb()
+        return max(a, b) if getattr(self, "_shared_kv", False) else a + b
+
+    # ---- managed context -------------------------------------------------
+    # Kaimera is not a llama.cpp engine, it is a PAIR of them, so none of the
+    # managed-context surface is inherited. It is delegated to the DECODE child
+    # because that is the one that generates: the prefill child runs with
+    # n_predict=0 and never rolls anything. Both children still carry the
+    # preference so the flag reaches both argvs and the body builder pins
+    # n_keep wherever the request is finally served.
+    #
+    # The shared-prompt refusal (server-context.cpp:2901) does NOT apply here:
+    # it fires only for n_cmpl > 1 (:4305), and Kaimera's handoff is two
+    # ordinary single tasks in two processes. Nothing about the handoff assumes
+    # a growing prompt either -- every request re-renders and re-prefills from
+    # scratch, so a condensed, shorter prompt is simply another prompt.
+    @property
+    def manage_context(self) -> bool:
+        return getattr(self._decode, "manage_context", False)
+
+    @manage_context.setter
+    def manage_context(self, v) -> None:
+        self._prefill.manage_context = bool(v)
+        self._decode.manage_context = bool(v)
+
+    @property
+    def reserve_wanted(self):
+        return getattr(self._decode, "reserve_wanted", context_policy.AUTO)
+
+    @reserve_wanted.setter
+    def reserve_wanted(self, v) -> None:
+        self._prefill.reserve_wanted = v
+        self._decode.reserve_wanted = v
+
+    @property
+    def reserve_resolved(self) -> int:
+        return getattr(self._decode, "reserve_resolved", 0)
+
+    @reserve_resolved.setter
+    def reserve_resolved(self, v) -> None:
+        self._prefill.reserve_resolved = int(v or 0)
+        self._decode.reserve_resolved = int(v or 0)
+
+    @property
+    def reserve_note(self):
+        return getattr(self._decode, "reserve_note", None)
+
+    @reserve_note.setter
+    def reserve_note(self, v) -> None:
+        self._decode.reserve_note = v
+
+    @property
+    def _head_fp(self):
+        return getattr(self._decode, "_head_fp", None)
+
+    @_head_fp.setter
+    def _head_fp(self, v) -> None:
+        self._prefill._head_fp = v
+        self._decode._head_fp = v
+
+    @property
+    def context_shift(self) -> str:
+        return getattr(self._decode, "context_shift", context_policy.SHIFT_OFF)
+
+    @property
+    def loaded_slots(self) -> int:
+        return SHARED_KV_SLOTS if self._shared_kv else getattr(
+            self._decode, "loaded_slots", 1)
+
+    @staticmethod
+    def _msg(m) -> dict:
+        return LlamaCppSyclEngine._msg(m)
+
+    async def measure_head(self, payload: dict) -> int:
+        return await self._decode.measure_head(payload)
+
+    async def measure_prompt(self, payload: dict) -> int:
+        return await self._decode.measure_prompt(payload)
+
+    async def ensure_reserve(self, req) -> int:
+        n = await self._decode.ensure_reserve(req)
+        self._prefill.reserve_resolved = n     # both argvs pin the same head
+        return n
+
+    async def clear_context(self, slots: int = 0) -> dict:
+        """Empty the shared pool. Both children hold the SAME cells, so both are
+        erased -- clearing one and not the other leaves a half-truth behind."""
+        if not self.loaded_model:
+            raise EngineError("nothing is loaded on this engine")
+        n = slots or SHARED_KV_SLOTS
+        out = {"engine": self.name, "cleared_slots": [], "failed_slots": []}
+        for child in (self._prefill, self._decode):
+            try:
+                r = await child.clear_context(slots=n)
+                out["cleared_slots"] = sorted(set(out["cleared_slots"])
+                                              | set(r.get("cleared_slots", [])))
+                out["failed_slots"] = sorted(set(out["failed_slots"])
+                                             | set(r.get("failed_slots", [])))
+            except EngineError as exc:
+                out["failed_slots"].append(f"{child.name}: {exc}")
+        self._slot_tokens = [None] * SHARED_KV_SLOTS     # our own view, too
+        if not out["cleared_slots"]:
+            raise EngineError(f"neither child erased its slots: {out['failed_slots']}")
+        return out
 
     async def unload(self) -> None:
         # decode (importer) first: it must release the shared VRAM before the

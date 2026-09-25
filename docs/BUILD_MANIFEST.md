@@ -8,6 +8,157 @@ verified in the running server), then checked off. Newest status at top.
 
 ---
 
+## Phase 10 — MANAGED CONTEXT (operator, 2026-09-22) — BUILT + VERIFIED LIVE
+
+"a checkbox when loading a model that auto-clears context so it never fails on a
+full window ... specify how much context to reserve so that it never forgets its
+job/truncates its own instructions ... reserve a part of the context to never
+clear and keep the rest of the context rolling"
+
+- [x] `brain/context_policy.py` — the reserve, the four honest shift states, the
+      budget, the condense order (results -> calls -> dialogue, tool_call_id
+      kept). Regex-free.
+- [x] Two per-model prefs through all five places: `prefs.py` KEYS ·
+      `LoadRequest` · `_pref`/`_apply_prefs` (both load paths) · load dialog
+      (checkbox + "Reserve for instructions", placeholder auto) ·
+      `available_engines()` reports `manage_context`, the RESOLVED
+      `reserve_tokens`, `context_shift`, `slots`.
+- [x] Reserve measured on the RENDERED head via `/apply-template` + `/tokenize`
+      (lifted out of Kaimera's `_rendered_prompt`), never the raw text.
+- [x] Layer (a): `--context-shift` + per-request `n_keep`/`n_discard` in the ONE
+      shared body builder, so every subclass inherits it. **VERIFIED on Kaimera:
+      prompt 2,775 + generated 1,700 = 4,475 tokens through a 4,096-token
+      window; the same request unmanaged stopped at exactly 4,096.**
+- [x] Layer (b): condense. **VERIFIED: an 8,103-token history answered in a
+      4,096-token window — child saw 3,061 tokens — and the answer still named
+      the right row, person, invoice and amount.** Same result on SYCL and on
+      Kaimera.
+- [x] `x_adonis_new_conversation` DECLARED on ChatCompletionRequest; `n > 1`
+      refused on a managed model; `usage.context` on both response paths.
+- [x] Kaimera surface delegated to the decode child; both children get the flag;
+      `slots` reports 2. The handoff is clean after a roll (2 follow-ups, 0.3-0.4s).
+- [x] Unmanaged behaviour UNCHANGED — the honest refusal still happens, and
+      `usage.context` is absent.
+
+### Layer (b) rebuilt as the FROZEN FOLD (operator: "Why are you suggesting we go backwards?")
+
+- [x] **Fold once per crossing, freeze it, append.** The fold is stored per
+      model as `{notes, upto, signature}` and REUSED. It was re-derived every
+      request, which changed the prompt's prefix every request and made the
+      engine re-read the whole thing: MEASURED 36-92 s per round where the same
+      rounds cost seconds before the first fold.
+- [x] **The covered span is fingerprinted and CHECKED every request** (sha256).
+      Freezing is only sound while the client keeps resending the same older
+      turns; a moved thread is re-folded and reported as `"refolded": true`.
+      This guard has already caught a real cross-conversation collision.
+- [x] **Notes chain and are never re-summarised.** Each is written once from
+      ORIGINAL turns, each is its own message — a combined note would rewrite
+      its own text whenever one was added and invalidate the whole prefix.
+- [x] **Bounded slice, proportional budget.** MEASURED on 60 rows of real shape,
+      counting rows keeping NAME AND DATE: `8:1 -> 49/60 · 13:1 -> 28/60 ·
+      27:1 -> 15/60 · 54:1 -> 5/60` (at 200 tokens it keeps 31 names and only 5
+      dates — it drops the field she is most asked about). So `SLICE_TOKENS
+      8192`, `budget = slice/8` clamped `[256,1024]`; too much history means
+      MORE notes, never a tighter squeeze.
+- [x] **Fold ONLY when the prompt will not fit.** An 85% rule used to force one.
+      MEASURED on her real 28,812-token thread in a 32,768 window — it fit with
+      3,700 tokens to spare, was folded anyway, and the fold returned
+      "September 25, 2026" for an event the unfolded control dated correctly
+      "Sep 22, 2026". **A confidently wrong date is worse than a missing one.**
+      Preparing early is the 70% line's job, in the read gap, where it is free.
+- [x] Background trigger reads `sent_tokens`, not `thread_tokens`; plus an
+      independent guard that refuses to extend a fold which already fits. It
+      read the unfolded size and so believed the window was permanently full,
+      extending after every reply (notes 4 -> 6 -> 8, prompt crushed 24,642 ->
+      7,398 for no reason).
+- [x] VERIFIED: 40k thread, notes 4 -> 5 -> 5 then stable, frozen path first
+      token **2.2 s** against 115 s. Her real thread answers name, date and rule
+      correctly under management, identical to the unmanaged control.
+
+### STILL OPEN in this phase
+- [ ] **The frozen fold is keyed by ENGINE, so conversations on one model share
+      it.** Kaimera has two slots by design. Both sessions recommend an explicit
+      `x_adonis_thread_id` declared beside `x_adonis_new_conversation` — the
+      conversation's identity is the client's to state, never the house's to
+      infer. The head's signature does NOT work: a side job wears the same head
+      as the conversation. No id -> per-request fold, reported "unkeyed", never
+      a shared one. Operator's call.
+- [ ] **The warm.** After a fold the next request re-prefills the folded prompt
+      (~55 s). With the freeze this is once per crossing, not per request, and
+      belongs in the read gap. Not built: warming a prefix that changes every
+      request warms nothing, so it waited for the freeze — which now exists.
+- [ ] Not yet measured at Rozi's scale on the frozen build: the third run.
+
+## Found 2026-09-22 — defects measured, not yet fixed
+
+- [x] **`llamacpp_cpu` and Kaimera's prefill child both claimed port 11512** —
+      so the CPU engine could never run beside Kaimera, and the load was refused
+      with "port 11512 is already held". Found when the operator asked for the
+      condense writer to live on the CPU engine while his brain runs on Kaimera.
+      Fixed: CPU moved to 11514. Map is now 11510 SYCL · 11511 Vulkan ·
+      11512/11513 Kaimera · 11514 CPU.
+
+- [ ] **Kaimera's `vram_used_mb` double-counts the shared weights.**
+      `kaimera.py:259` returns `prefill.vram_used_mb() + decode.vram_used_mb()`,
+      but v3 shares ONE weight copy and ONE KV between the two children. OBSERVED
+      2026-09-22: with the ternary Abliterated loaded the console reported
+      17,697 MB for Kaimera and a total of 20,142 MB on a 16,288 MB card —
+      **-3,854 MB "free"**, which is arithmetically impossible and the model was
+      running fine. It matters beyond the display: the VRAM admission guard
+      reads these numbers, so a valid load can be refused as "insufficient
+      VRAM". Report the shared allocation once.
+- [ ] **The operator never approved Bonsai-27b-1bit-CRACK on his card.** His
+      words: *"they're both 1 bit. i never approved the crack one to be used in
+      the first place."* It was loaded on 2026-09-22 as a bench artifact and
+      then used for three acceptance runs by my choice, not his. Every
+      observation attributed to "the 1-bit" that day — the long-table row loop,
+      the wander on an open-ended "keep going", the invented owner name — is a
+      finding about CRACK and about nothing else. HIS brain is the
+      Ternary-Bonsai-27B Abliterated, and MEASURED on the same prompt it stops
+      on its own (`finish_reason=stop`, 89 tokens, where CRACK ran to the cap).
+      No model goes on his card without his word.
+
+- [ ] **Every model on this box runs with repetition control switched OFF, and
+      the per-model sampler the console shows never reaches a request.** VERIFIED
+      at source 2026-09-22: a request that carries no sampler gets pydantic
+      schema defaults — `repeat_penalty 1.0` (1.0 IS off), `dry_multiplier 0.0`
+      (off), `presence_penalty 0.0`, `frequency_penalty 0.0`, with
+      `repeat_last_n 64` scanning a window under a penalty of 1.0, i.e. nothing.
+      Meanwhile `brain/families.py:284 suggested_params()` has a real measured
+      answer per family (qwen3 -> T 0.7, top_p 0.8, top_k 20, min_p 0.0, sourced
+      to the Qwen model card) and is called in exactly two places, `app.py:930`
+      and `:2050` — BOTH GET endpoints that only DISPLAY it. The single path that
+      can inject sampling is a ProSys project carrying params
+      (`_apply_project`, `app.py:2089-2092`). OBSERVED CONSEQUENCE: the 1-bit
+      Bonsai looped on a long table, repeating a row with the date stepping a day
+      at a time toward the answer cap — a repeated SEQUENCE, which is what DRY
+      exists to catch and what a disabled repeat penalty cannot see.
+      Three separable fixes, none taken without the operator's word: (a) the
+      client sends DRY per turn — works today, puts brain tuning in the consumer;
+      (b) per-model SAMPLER prefs at load, the same five places as
+      manage_context — the right home; (c) deliver `suggested_params` as the
+      floor when a client sends nothing — changes every model on the box, so it
+      wants a measurement per family.
+
+- [ ] **Unknown request fields are swallowed at HTTP 200.** `schemas.py` declares
+      no extra-field policy, so Pydantic's default silently ignores anything it
+      does not recognise. MEASURED: a chat request carrying
+      `adonisllm_new_conversation: true` returned 200 and a normal answer with
+      the field simply gone — not forwarded, not rejected, not logged. Every
+      `x_adonis_*` knob a client misspells fails exactly this way: success, no
+      effect, no trace. Decide between rejecting unknowns (422) and logging them
+      once per name; silence is the one option that is wrong.
+- [ ] **`/props` does not report `ctx_shift`.** MEASURED on a live child: no key
+      at top level or in `default_generation_settings` mentions shifting. Any
+      feature that needs the child's true shift state must derive it (we know
+      when we passed an mmproj) or read the child's own startup warning
+      ("ctx_shift is not supported" — plain substring, no regex), and must be
+      able to say "unknown" rather than guess.
+- [ ] **Bench answers were graded while truncated.** Fixed in `brain/bench.py`
+      (`STOP = ["###END"]`, `MAX_TOKENS = 2000`, `truncated()`), but the lesson
+      is general: any measurement of generated output must record whether the
+      harness let it finish, and a cut-off sample is a void run, never a score.
+
 ## Phase 0 — Foundation
 - [x] Project scaffold, git init, proprietary LICENSE (© Adonis Carcamo)
 - [x] Architecture doc + thesis (Arc-aware multi-engine router)
@@ -106,10 +257,24 @@ tell the operator what exists, which is the only job it has.)*
 
 ## Phase 5 — The nightmare features (beyond LM Studio)
 - [ ] Per-model persistent configs + hot-swap without restart
+- [x] **Sampler delivery gap CLOSED 2026-09-13** — nine knobs accepted, stored and
+      never sent (see the official doc); seven now ship, two do not exist in this
+      llama.cpp and are refused honestly rather than sent into a void. DRY/XTC are
+      settable per project. Found while chasing "models get one idea stuck and
+      repeat": the real cause there was a reasoning model spending a 90-token cap
+      on its own thinking preamble, so the answer never began — `reasoning: off`
+      now pinned to the role's nickname.
 - [ ] Dispatch-amortization auto-tuner (ubatch/graph-capture sweep, pick best)
 - [x] Multi-model concurrent serving PROVEN (operator, 2026-08-31: second model on llamacpp_sycl while kaimera held another — separate children, one card) · smart VRAM eviction still todo
 - [ ] Live metrics dashboard (tok/s, VRAM, dispatch %, queue depth)
-- [ ] Memory substrate (earlier-project-derived) for stateful sessions
+- [x] **Memory substrate v1 — assignable memory STORES** (operator design
+      2026-09-12: "assignable stores … linked to its own memories no matter who
+      wore them last"). A store binds to a NAME like a project; every turn under
+      the name is recorded (note/exchange, model-stamped); recall = newest +
+      word-overlap matches as one system message after the project prompt;
+      forget → trash; UI picker + Memory section + HELP; `x_adonis_store`.
+      STILL OPEN: model-distilled memories (costs a generation), embedding
+      recall (costs a loaded embedder), per-store retention/decay.
 - [ ] Speculative/MTP auto-enable when acceptance > threshold — measured on
       Alchemist and it LOSES (6.87 vs 7.18 t/s, 4% slower), so auto-enable is
       deliberately not built; revisit on hardware where MTP pays

@@ -26,6 +26,10 @@ _LOCK = threading.Lock()
 # The load knobs worth remembering — exactly the LoadRequest fields.
 _FIELDS = ("engine", "ctx", "gpu_layers", "cache_type_k", "cache_type_v",
            "draft_model", "pooling", "reasoning_format", "reasoning",
+           # effort and budget are load-time child flags exactly like `reasoning`.
+           # Leaving them out meant the console offered both, applied both on
+           # Load, and then silently dropped them on the next reload / "last".
+           "reasoning_effort", "reasoning_budget",
            "chat_template", "chat_template_file", "chat_template_kwargs")
 
 
