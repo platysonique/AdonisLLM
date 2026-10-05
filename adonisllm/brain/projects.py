@@ -307,6 +307,10 @@ def expand(project: str, text: str) -> Expansion:
             if name in stack or len(stack) >= _MAX_DEPTH:
                 exp.cycles.append(name)
                 out.append(s[a:b + 2])            # verbatim, visibly broken
+            elif name in refs and name in exp.used:
+                # Each ref is pasted ONCE (his order, 2026-09-30, same as Rozi's ProSys). Every link pasted the whole
+                # ref again — in Rozi's web one note went in 12 times and two thirds of the prompt were copies.
+                out.append(name)                  # a later link is a plain mention of the ref already above
             elif name in refs:
                 exp.used.append(name)
                 out.append(walk(refs[name], stack + (name,)))

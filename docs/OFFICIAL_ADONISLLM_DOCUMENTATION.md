@@ -39,7 +39,8 @@ Proprietary. © Adonis Carcamo. Private repository, no remote.
 ### The machine it runs on
 Intel Arc A770 (Alchemist), 16GB VRAM, `xe` driver, oneAPI 2026.1. Port
 **11500** (chosen clear of LM Studio 1234, Ollama 11434, and the 8766-9024
-estate range). Children occupy 11510-11513.
+estate range). Children occupy 11510-11514: the SYCL child, Vulkan 11511,
+Kaimera's pair 11512/11513, and the CPU lane 11514.
 
 ---
 
@@ -47,38 +48,46 @@ estate range). Children occupy 11510-11513.
 
 ### Start / stop
 ```bash
-cd ~/Projects/AdonisLLM && .venv/bin/python -m adonisllm serve
+adonisllm                    # the launcher; ./run-adonisllm.sh in the repo is the same
 ```
+The launcher runs the server as a **transient systemd user unit** named
+`adonisllm` (`Restart=always`, `Nice=15`) and then follows its journal, so the
+log is live in that terminal — Ctrl+C closes the log view, not the server.
+`adonisllm --foreground` keeps the old terminal-bound behaviour.
+
 Console: **http://127.0.0.1:11500/ui** · Swagger: `/docs` · Health: `/health`.
 Shutdown reaps every child process — no orphans. On boot, interrupted
 downloads resume automatically.
 
-### The console (restructured 2026-09-15)
-Five tabs, each a whole workspace rather than a column competing for height:
+**Stopping it.** Use the console's **Restart** and **Shut down**, or
+`systemctl --user restart adonisllm`. Shut down is final: the unit is created
+with `--collect`, so stopping it *removes* it, and `systemctl --user start
+adonisllm` afterwards has nothing to start — run `adonisllm` again. For the
+same reason, never use `systemctl --user stop` when you mean restart.
 
-| Tab | What lives there |
+### The console
+A side rail of five pages. This replaced the 2026-09-15 tab layout when
+bindings were retired (see *Model ID and preferences*):
+
+| Page | What lives there |
 |---|---|
-| **Chat** | The conversation, full height. You talk to a **name**, and the bar above says exactly what is in force — name, model, engine, context, project, memory store. Reasoning streams into its own collapsible block. The right rail holds the sampler, structured output, and an optional per-conversation system override. |
-| **Models** | On-disk registry (filterable), engine strip, the model card, load controls with the measured context sizer, HuggingFace search and downloads, token and API key. |
-| **Names** | Every name the server answers to — every model id and every nickname — with the project and memory store bound to each, in one table. **Stale** rows are bindings on names nothing answers to any more; `clear` removes them. |
-| **Projects** | The prompt web: project library, the reference map, the editor, per-project sampler defaults, and which names answer with the project. Reachable with nothing loaded. |
-| **Logs** | The model / server / per-child log tail, full height, with export. |
+| **Chats** | The conversation, full height, with the model's reasoning streamed into its own collapsible block. |
+| **Models** | The on-disk registry, the model card, and the **Start dialog**: engine, context with the measured sizer, and the model's own preferences, each with its own **Remember for next load** tick. |
+| **ProSys** | The prompt web: the ProSys library, the reference map, the editor, and per-ProSys sampler defaults. Reachable with nothing loaded. |
+| **Activity** | The model / server / per-child log tail, full height. |
+| **Speed test** | The standard bench — one real prompt, timed **and** graded (see *The standard bench*). |
 
-What this replaced, and why: the console was three fixed columns plus an overlay.
-The prompt web could only be opened from a row that rendered when a model was
-loaded, so with nothing up there was no way into it; bindings on any name other
-than the loaded model's were invisible, and bindings on names that no longer
-existed were invisible *and* permanent; the chat area was whatever height the
-model card and log card left over; and the reasoning channel the server has
-always streamed was dropped on the floor, so a thinking model looked hung.
+The page lays out for a phone as well as a desktop (2026-09-24). It had no phone
+layout at all before: at 375 px the fixed columns left the ProSys pane 145 px
+wide, rows ran off the right edge, and a tap landed on nothing.
 
 ### Getting models
-UI: search → pick repo → pick quant file → Download. API:
+Through the API — the console no longer carries a download screen:
 `POST /admin/models/search` `{query}` · `POST /admin/models/files` `{repo_id}` ·
 `POST /admin/models/download` `{repo_id, filename}` · progress at
 `GET /admin/models/downloads`. Jobs persist in `run/downloads.json` and
-**survive server restarts** (kill-mid-download verified). Gated repos: save an
-HF token once in the UI; it lives server-side in `.env`.
+**survive server restarts** (kill-mid-download verified). Gated repos need an
+HF token, kept server-side in `.env`.
 
 ### Loading
 `POST /admin/models/load`:
@@ -86,16 +95,26 @@ HF token once in the UI; it lives server-side in `.env`.
 | field | meaning |
 |---|---|
 | `model_id` | id from `GET /admin/models` |
-| `engine` | `auto` (router decides, reason returned) · `llamacpp_sycl` · `llamacpp_vulkan` · `kaimera` |
+| `engine` | `auto` (router decides, reason returned) · `llamacpp_sycl` · `llamacpp_vulkan` · `kaimera` · `llamacpp_cpu` |
 | `ctx` | context window override |
 | `cache_type_k/v` | KV quant (default q8_0 — part of the generation contract, see D6) |
 | `draft_model` | speculative decoding draft |
 | `pooling` | embeddings pooling override |
 | `reasoning_format` | `<think>` handling (default auto) |
 | `reasoning` | `on`/`off`/`auto` — flips the template's thinking switch (Qwen/DeepSeek) |
+| `reasoning_effort` · `reasoning_budget` | effort `minimal`…`max`; budget in thinking tokens (`-1` = no limit, `0` = answer immediately) |
 | `model_id` = `"last"` | restore the last-loaded model **with the settings it had** (engine, ctx, KV…) — one explicit call brings the session back after a restart |
 | `chat_template` / `chat_template_file` | template override (bare names resolve against the 70-template library) |
 | `force` | bypass the VRAM guard |
+| `model_id_as` | the Model ID apps ask for; blank = the file's own id |
+| `prosys` | the ProSys this model answers with (`"none"`/`""` = none) |
+| `memory` | the memory store it recalls from and records to (`"none"`/`""` = none) |
+| `manage_context` · `reserve_tokens` | keep the conversation inside the window; how much of it is pinned for the instructions (see *Managed context*) |
+| `remember` | `{"prosys": true, …}` — which preferences to keep for next time |
+
+**Fill-in order.** A field the request leaves unset is filled from the model's
+saved preferences, then its alias settings, then what it was last loaded with,
+then defaults.
 
 The VRAM guard refuses over-budget loads **showing its arithmetic**. The
 response carries `routing_reason` (citable) and `fallback_errors` (verbatim).
@@ -105,11 +124,31 @@ A load also refuses to start on a port another process holds — naming the PID
 Unload: `POST /admin/models/unload` `{engine}` (omit engine = everything).
 Cancel a stuck load: `POST /admin/engines/cancel`.
 
-### Nicknames (models as roles)
-`POST /admin/aliases` maps a purpose-name ("MAIN", "coder") to a model.
-Callers ask for the role forever; you repoint it, optionally `hot_swap`. "MAIN"
-and "auto" also resolve to the sole loaded model automatically. Ambiguity
-(two models loaded) → honest 409 listing the candidates.
+### Model ID and preferences
+Operator law, 2026-09-19: *"No binding. No more of that bullshit. It saves to
+whatever i save it to."* There is no table mapping names to prompt systems or
+memory stores any more. **A model carries its own preferences**, set in the
+Start dialog before it starts:
+
+- **Model ID** (`model_id_as`) — the name apps ask for. Blank = the file's own
+  id. It must be unique only among the models **currently loaded**; the same ID
+  may be saved on several models and reused over time. A clash is refused:
+  *"Unique ID already loaded. Please choose another ID or leave blank to load."*
+- **ProSys** — the prompt system it answers with. A ProSys is owned by nothing:
+  two models may use the same one at once.
+- **Memory** — the store it recalls from and records to.
+- **Managed context** and its **reserve** — see *Managed context*.
+
+Each has its own **Remember for next load** tick. Ticked, the value is saved in
+`model_prefs.json` and comes back next start; unticked, it is removed and the
+field starts empty. Presence in the file *is* the remember flag — there is no
+separate switch to drift out of sync. `GET /admin/models/prefs` returns what
+every model carries.
+
+**Aliases remain** as plain routing anchors: `POST /admin/aliases` points a
+purpose-name ("coder") at a model, optionally `hot_swap`, and an alias can carry
+load settings (below). "MAIN" and "auto" resolve to the sole loaded model while
+unassigned; with two loaded that is an honest 409 listing the candidates.
 
 ---
 
@@ -129,8 +168,8 @@ separate from `content`. Tool calling is family-gated: certified families
 (fail-closed). `logprobs+tools+stream` is refused with a clear message
 (backend limitation, surfaced honestly). `x_adonis_store: "<store>"` (or the
 `X-Adonis-Store` header) names the memory store this turn recalls from and
-records to; `"none"` switches memory off for the turn even when the name is
-bound to a store (see *Memory stores* below).
+records to; `"none"` switches memory off for the turn even when the model was
+started with a store (see *Memory stores* below).
 
 ### POST /v1/completions
 Legacy raw completion — **no chat template**; the model continues your text
@@ -157,53 +196,58 @@ SYCL batch lane. A non-reranker model → 400 naming why.
 tokenizer. Use it to check context fit before sending a long document.
 
 ### GET /v1/models
-Loaded + local models as OpenAI cards, nickname roles included.
+Loaded + local models as OpenAI cards, alias roles included.
 
 ### Admin surface
 `/admin/hardware` (Arc detection + dispatch profile) · `/admin/engines`
 (live state: loaded model, loading flag, idle seconds, `last_error`,
-`last_decision`) · `/admin/models` (registry) · `/admin/models/card` ·
-`/admin/models/template` (inspect a model's embedded template) ·
-`/admin/chat_templates` (browse the 70-template library) · `/admin/prompts`
-(system-prompt presets) · `/admin/settings` · `/admin/server`.
+`last_decision`) · `/admin/engines/{name}/clear_context` (start the
+conversation over without reloading) · `/admin/models` (registry) ·
+`/admin/models/card` · `/admin/models/hf_card` · `/admin/models/template`
+(inspect a model's embedded template) · `/admin/models/prefs` ·
+`/admin/models/params` · `/admin/models/vram` · `/admin/chat_templates`
+(browse the 70-template library) · `/admin/params/meta` ·
+`/admin/context/folds` · `/admin/bench/prompt` · `/admin/bench/grade` ·
+`/admin/alerts` · `/admin/logs` (+ `/admin/logs/export`) · `/admin/loadavg` ·
+`/admin/settings` · `/admin/api_keys` · `/admin/server` ·
+`/admin/server/restart` · `/admin/shutdown`.
+
+The system-prompt preset library (`/admin/prompts`) is gone: a system prompt
+belongs to its ProSys and never transfers to another.
 
 ---
 
-### Projects & the prompt reference system
-A **project** is a named workspace: one system prompt + a library of named
-reference blocks, stored as plain files under `projects/<name>/`. Any prompt
-may embed `[[ref-name]]`; the server expands references **at request time,
-recursively** (refs may contain refs; cycle-safe, depth 16, 512KB cap) in the
-system prompt and in every message. Unknown names remain verbatim — a visible
-broken wire, never a silent deletion. Ref deletion moves the file to
-`.trash/`, never destroys it.
+### ProSys — the prompt reference system
+A **ProSys** (prompt system) is a named workspace: one starter system prompt +
+a library of named reference blocks, stored as plain files under
+`projects/<name>/`. The console says ProSys; the API paths and the folder keep
+their original name, `projects`. Any prompt may embed `[[ref-name]]`; the
+server expands references **at request time, recursively** (refs may contain
+refs; cycle-safe, depth 16, 512KB cap) in the system prompt and in every
+message. Unknown names remain verbatim — a visible broken wire, never a silent
+deletion. Ref deletion moves the file to `.trash/`, never destroys it.
 
-API: `GET/POST /admin/projects` · `GET /admin/projects/{name}` ·
-`POST .../system` · `POST .../refs` · `DELETE .../refs/{ref}` ·
-`POST .../expand` (preview with used/unknown/cycles report). Any generation
-request opts in with `x_adonis_project: "<name>"` — chat AND raw completions.
-In the UI: Project bar → + New, + Ref (list-or-create; saving a new ref
-auto-inserts `[[name]]` at the cursor), clickable pills.
+API: `GET/POST /admin/projects` · `GET /admin/projects/{name}` (+ `/map`,
+`/params`) · `POST .../system` · `POST .../refs` · `POST .../refs/{ref}/move` ·
+`POST .../refs/{ref}/retire` · `DELETE .../refs/{ref}` · `POST .../expand`
+(preview with used/unknown/cycles report).
 
-**Model bindings & the none law.** A project can be assigned to a model
-(`POST /admin/projects/bindings {model_id, project}`); every request for that
-model then inherits the network with no field set. Precedence: explicit
-`x_adonis_project` > binding > none. **None is always first-class** — a model
-with no binding gets no project, and the sentinel `"none"` force-disables even
-an existing binding for that one request. Nothing is ever forced on a system
-that arrives already designed.
+**Which ProSys a request gets.** Explicit request value > the ProSys the model
+was started with > none. A request names one with `x_adonis_project: "<name>"`
+(or the `X-Adonis-Project` header) — chat AND raw completions. **None is always
+first-class:** `"none"` or `""` on the request force-disables even the ProSys
+the model was started with. Nothing is ever forced on a system that arrives
+already designed.
 
-**The network map.** The console's **Projects** tab opens the project as a
+**The network map.** The console's **ProSys** page opens a ProSys as a
 living graph: nodes for the system prompt and every reference, curved lines
 showing what plugs into what, a draggable layout that wraps to the width of the
 canvas. A `[[name]]` that doesn't exist yet is a **red dashed wire to a red
 node — click it, write the content, Save, and the wire heals**. Select a node
 to edit it in place or insert it into the system prompt.
 
-Projects are reachable with **nothing loaded** (restructured 2026-09-15). They
-used to live in an overlay opened from a row that only rendered when a model was
-already up, and the 🕸 button this document described was never wired to
-anything — so with no model loaded there was no way into the prompt web at all.
+The ProSys page is reachable with **nothing loaded**. (Until 2026-09-15 the
+prompt web lived in an overlay that only opened when a model was already up.)
 
 **Every sampler a role carries actually reaches the model (fixed 2026-09-13).**
 Nine knobs were accepted by the schema, stored on a project, returned by the API
@@ -235,38 +279,6 @@ vendor-published family defaults; otherwise an honest none. The UI applies sugge
 a model and prints the source; your hand-set knobs are never silently
 overwritten mid-session.
 
-**A model with several names loads its whole prompt system.** A project's
-`[[references]]` reach a model one of two ways, and AdonisLLM picks by counting
-the names the model answers to -- its model id plus every nickname on it.
-
-    one name    -> lazy. The system prompt carries a MANIFEST of ref names plus
-                   two tools (list_prompt_refs / read_prompt_ref), and the model
-                   opens only what a turn needs. Cheap in prompt tokens, but it
-                   costs a probe generation every turn: the model must be allowed
-                   to answer once just to see whether it wants a ref.
-
-    many names  -> eager. Every reference is expanded into the system prompt up
-                   front, and no tools are attached, so there is no probe at all.
-
-The rule is the MODEL's, not the project's. Several names means several roles on
-one loaded model, and switching between roles is what makes eager the cheaper
-strategy: llama.cpp keeps each role's KV state in its RAM prompt cache
-(`--cache-ram`, 8 GiB, on by default) and restores it on a switch rather than
-re-prefilling. Measured switching back and forth between two roles on one model:
-26 and 30 tokens re-prefilled out of prompts of 460 and 418. So a many-named
-model pays each role's full prompt once and nothing after, where lazy would pay a
-doubled generation forever.
-
-A single-named model keeps lazy for the opposite reason: it has one prompt, it
-never switches, and inlining a large project would cost it prompt tokens on every
-turn with nothing to amortise them against.
-
-Eager expansion is not free of consequence: a large project inlined into a small
-context is a hard 400 from the child. The expansion is logged when it happens --
-project, name count, characters and approximate tokens -- so the cause is visible
-in the server log rather than buried in a stack trace. The console's **Names** tab
-says which way a model is loading before you send anything.
-
 **This server does not act on the box.** Host tools -- `sdnext_*`, `studio_*`,
 `fs_*`, `note_*`/`recipe_*`/`lore_*`, the model-slot tools and `tools_search` --
 were removed on the operator's call (2026-09-10): a model server serves models.
@@ -286,22 +298,16 @@ they are the lazy alternative to inlining every ref (measured on 'sdnext':
 14,158 tokens eager vs 1,452 lazy) and are governed by `lazy_refs`, not by any
 grant.
 
-`GET /admin/projects/<name>/tools` returns the grants, a namespace-grouped
-catalogue for pickers, and the `effective` tool list. `POST` the same path
-with `{"tools": [...]}` to set them. In the UI: **🔧 Tools** on the project
-row — eleven namespace checkboxes rather than fifty individual ones.
-
 **Editor clients.** VS Code-family extensions can set custom HEADERS but
 cannot add custom JSON body keys, which put the `x_adonis_*` knobs out of
-their reach. Each therefore has a header fallback — `X-Adonis-Tools`,
-`X-Adonis-Autoload`, `X-Adonis-Project` (accepting `true/false/1/0/yes/no/
-on/off`). The BODY still wins; the header is only consulted when the body
+their reach. Each therefore has a header fallback — `X-Adonis-Autoload`
+(accepting `true/false/1/0/yes/no/on/off`), `X-Adonis-Project`,
+`X-Adonis-Store`. The BODY still wins; the header is only consulted when the body
 left the field unset. `X-Adonis-Autoload` can only turn autoload ON, since
 its body default of `false` is indistinguishable from "unset".
 
-**A nickname can carry its load settings.** A nickname is the handle an app
-calls, so it is where a role is defined — not just WHICH model, but at what
-context:
+**An alias can carry load settings.** An alias is a handle an app calls, so
+it can define a role — not just WHICH model, but at what context:
 
     "NEOCODE": {"model": "…", "opts": {"ctx": 98304}}
 
@@ -309,12 +315,12 @@ context:
 `cache_type_k/v`, `draft_model`, `pooling`, `reasoning*`, `chat_template*`);
 `{}` strips them. Every path that brings the model up honours them — autoload,
 the UI, any client — and an explicit value in a load request still wins.
-Repointing the nickname keeps its settings, because they define the role.
+Repointing the alias keeps its settings, because they define the role.
 Without this, autoload fell back to `default_ctx` (32768), so a client
 configured for the larger window failed the moment anything reloaded.
 
-### Nicknames are anchors — nothing is reserved (2026-09-15)
-A nickname is **only an anchor tying a model to whatever app is looking for
+### Aliases are anchors — nothing is reserved (2026-09-15)
+An alias is **only an anchor tying a model to whatever app is looking for
 that model id**, so a model wears as many as you want and **no name is
 withheld**. `MAIN`, `auto` and the three engine names used to be refused
 outright, which meant an app hardcoded to ask for `MAIN` could never be
@@ -330,16 +336,7 @@ be the only one loaded"*, and with two loaded it was a hard 409.
   (`engine` on `/admin/models/load`, `source` on `/admin/logs`), never in
   `model`.
 
-**Conflicting nickname settings: largest context wins.** Two nicknames on one
-model with different load settings used to cancel out — `opts_for_model`
-returned `{}` rather than guess, so adding a second role silently threw away
-*both* roles' settings and the load fell to `default_ctx`. Refusing to choose
-is not neutral when the fallback is worse than either answer. Settings are
-merged instead: `ctx` takes the **maximum**, because a window large enough for
-the greediest role serves every other role too; any other key that disagrees
-keeps the first value set, and the conflict is logged.
-
-### Eager vs lazy is priced on the PROJECT, not the name count (2026-09-15)
+### Eager vs lazy is priced on the ProSys, not the name count (2026-09-15)
 This used to be decided by how many nicknames a model happened to wear (2+ →
 inline the whole prompt system). That made an *anchor* change how every turn
 was prompted, which is not what an anchor is for. It is now decided by the
@@ -377,15 +374,14 @@ many were inlined and how many are offered on demand.
 **Last-used settings are remembered.** Every successful load is recorded in
 `run/last_load.json` — per model (what it was last brought up with) and the
 last model overall. On the next load, unset fields fill in this order:
-explicit request → nickname settings → **the model's last-used settings** →
-defaults. The remembered set covers every load flag the console offers,
+explicit request → **the model's saved preferences** → alias settings →
+**the model's last-used settings** → defaults. The remembered set covers every load flag the console offers,
 `reasoning_effort` and `reasoning_budget` included (both were offered, applied
 on Load, and then silently dropped on the next reload until 2026-09-15). A reload therefore comes back the way it was instead of silently
-falling to `default_ctx`. `model_id: "last"` (or the console's **↺ Restore
-last** button) reloads the previous session in one explicit call — the
+falling to `default_ctx`. `model_id: "last"` reloads the previous session in one explicit call — the
 explicit-load law is untouched; nothing loads by itself.
 
-Renaming or removing a nickname keeps every other nickname's settings intact
+Renaming or removing an alias keeps every other alias's settings intact
 (an earlier `rename()` saved the *flattened* alias→model view and wiped all
 pins store-wide — fixed). `hot_swap` now carries the new occupant's settings
 too, instead of loading it bare at defaults.
@@ -427,52 +423,84 @@ answers, and serves from the CPU, which is exactly what happened on
 serving; `DELETE` clears them. The first is context mismatch: a client sending
 more tokens than the loaded model holds. Repeats are counted, not duplicated.
 
-### Memory stores — assignable, role-bound
+### Memory stores
 Operator design, 2026-09-12, verbatim: *"create assignable stores for
 adonisllm. so when a model id is applied - its linked to its own memories no
-matter who wore them last."*
-
-A **memory store** is a named, append-only memory that belongs to a **name**
-(a nickname or a bare model id) the way a project does. The name carries the
-role; the role carries its memories; **whichever model file is loaded behind
-that name inherits them**. Swap the model, keep the memories.
+matter who wore them last."* Since bindings were retired (2026-09-19) a store is
+chosen the way a ProSys is: it is one of the **model's own preferences**, set in
+the Start dialog and optionally remembered for next time.
 
 What it holds — plain files under `stores/<store>/`: `memories.jsonl` (one
 memory per line), `settings.json` (`recall`, `recall_chars`, `record`), and
 `.trash/memories.jsonl` (forgotten memories, never destroyed). Two kinds of
 memory: a **note** written on purpose ("remember this") and an **exchange**
-recorded automatically after each turn — what was said to the name, what it
-answered, and which model answered.
+recorded automatically after each turn — what was said, what was answered, and
+which model answered.
 
 At request time the server **recalls**: the newest `recall` memories plus up
 to `recall` older ones that share words with the latest user message (word
 overlap, no regex, glue words ignored), in time order, trimmed oldest-first to
-`recall_chars`, injected as **one system message after the project's system
-prompt**. The block names the store and the counts; the model log's intake
-line says `memory <store> (N recalled)` and the recorded exchange is logged as
+`recall_chars`. The block is **merged into the request's system message** (or
+becomes it, when there is none) — strict templates (Qwen3.5, Nemotron) refuse a
+second system message, so one is never added. The model log's intake line says
+`memory <store> (N recalled)` and the recorded exchange is logged as
 `· memory <store>: +1 exchange (<model>)`. Raw `/v1/completions` carries no
 messages and therefore no memory.
 
+**Which store a turn uses:** explicit `x_adonis_store` (or `X-Adonis-Store`) >
+the store the model was started with > none; `"none"` force-disables memory
+for one request. **None is first-class** — a model started with no store
+remembers nothing.
+
 API: `GET/POST /admin/stores` · `GET /admin/stores/{name}?limit=` ·
 `POST .../memories {text, tags?}` (a note) · `DELETE .../memories/{id}`
-(forget → trash) · `POST .../settings {recall, recall_chars, record}` ·
-`GET/POST /admin/stores/bindings {name, store|null}`. Precedence, as for
-projects: explicit `x_adonis_store` > binding on the name as asked > none;
-the sentinel `"none"` force-disables a binding for one request. **None is
-first-class** — a name with no store remembers nothing.
-
-In the UI: the **Names** tab lists every name this server answers to — every
-model id and every nickname — with its project and its memory store in one
-table, each settable from its own dropdown. Opening a name's memory gives the
-**remembers in** picker (+ New store creates one), what the name remembers
-newest-first, a note (**Remember**), forgetting (✕ → the store's trash) and the
-recall settings. In **Chat** you talk to a *name*, so the project and the store
-that name carries are applied by the server itself and shown in the bar above
-the conversation.
+(forget → trash) · `POST .../settings {recall, recall_chars, record}`.
 
 Not built yet, deliberately: model-distilled memories (a summarising pass
 costs a generation on a shared GPU) and embedding recall (`/v1/embeddings`
 exists; a second loaded model costs VRAM) — see BUILD_MANIFEST.
+
+### Managed context — instructions are never rolled away
+Operator spec, 2026-09-22: a tick at load that keeps a model working on a full
+window instead of failing, while reserving enough of it that the model never
+*"forgets its job/truncates its own instructions."*
+
+The window is two parts:
+
+    [ reserved — the head, pinned, never rolled ][ rolling — everything else ]
+
+The head is the system prompt **as the chat template renders it, tool schemas
+included**. Three layers keep a conversation inside the window, cheapest first:
+(a) mid-generation, the child's own context shift, pinned so it never discards
+the head; (b) between requests, old tool results are condensed into a short
+state note; (c) between tasks, an explicit boundary — never a guess.
+
+The reserve is **measured on the rendered prompt**, not the raw text: llama.cpp
+counts rendered tokens, so a reserve sized on raw text comes out short and the
+back of the instructions rolls away with no error at all. Measured on a live
+child: a 17-token system prompt renders to 35 tokens. Tool schemas widen the gap
+far more — on a 66-tool assistant they are four fifths of the head.
+
+Load fields: `manage_context` (the tick) and `reserve_tokens` (`"auto"` =
+measure the rendered head, or a number you choose; absent means auto, never 0 by
+accident). `GET /admin/context/folds` shows what each managed model has folded
+away and what the notes say; `POST /admin/engines/{name}/clear_context` starts
+the conversation over without reloading the model.
+
+### The standard bench
+Operator, 2026-09-19: *"create a test prompt that matters both in input and
+output."* The console's **Speed test** page runs it (`GET /admin/bench/prompt`,
+`POST /admin/bench/grade`).
+
+- **Input that matters** — ~1,500 tokens of real code. Short prompts do not
+  measure prefill; fixed per-request overhead dominates (measured: a 27-token
+  prompt reported 46.9 tok/s on a lane that really runs 467).
+- **Output that matters** — the task cannot be answered in a sentence: the
+  model must hold the whole file, find the one real defect among three
+  plausible decoys, and answer in a fixed shape.
+- **The answer is graded.** Speed alone is a vanity number — a model at 30
+  tok/s that blames the wrong function is worse than one at 10 that is right.
+  Grading is containment, no regex.
 
 ---
 
@@ -490,19 +518,55 @@ Placement is measurement-cited: every decision returns the report section
 that justifies it. Never double-park SYCL. Co-serving works (separate child
 processes; 20B+1B measured 115.3 t/s combined, mixed beats same-backend 2.3×).
 
+**The CPU lane — `llamacpp_cpu`.** A fourth engine runs a model entirely on the
+processor (`-ngl 0 --device none`, 16 threads by default, `threads` per load),
+on its own child port, so it can sit beside the GPU engines. It holds no VRAM
+and the VRAM guard skips it. It uses the GCC/Vulkan build for robustness over
+peak, with OpenMP's passive wait policy. **Measure it on a quiet box:** the
+first reading here put the SYCL build 7× slower, and the cause was the seismic
+fleet loading the machine, not the build — re-measured quiet, it reversed.
+Intel's OpenMP runtime spin-waits and collapses under contention.
+
 ### Kaimera
-One logical engine, two children: SYCL prefills, KV crosses the backend
-boundary, Vulkan decodes. v0 = slot save/restore via file. **v2 = zero-copy
-dma-buf** (Level-Zero export → `VK_EXT_external_memory_dma_buf`): handoff
-file 63,701,084 B → 13,916 B (4,578×), 5/5 byte-identical, warm 2.68-2.76s
-vs 3.32s SYCL-only. Gated behind `KAIMERA_V2=1` until promoted.
+One logical engine, two children: SYCL prefills, the conversation crosses the
+backend boundary, Vulkan decodes. v0 = slot save/restore via file. **v2 =
+zero-copy dma-buf** for the handoff (Level-Zero export →
+`VK_EXT_external_memory_dma_buf`): handoff file 63,701,084 B → 13,916 B
+(4,578×), 5/5 byte-identical, warm 2.68–2.76 s vs 3.32 s SYCL-only.
+
+**v3 = one model in memory, shared by both runtimes.** The Vulkan child imports
+the SYCL child's **weights** and, since 2026-09-18/19, its **KV cache** as its
+own storage — one weight copy and one KV cache on the card instead of two of
+each. Tensors are bound by name; a half-shared load refuses rather than fall
+back. Both children run two slots over the one cache, so a side request no
+longer evicts the main conversation, at no extra KV memory.
+
+Measured in the app (Ternary-Bonsai-27B, q8_0 KV): **208,896-token context,
+all resident, 15.36 GiB**; needle retrieval correct across a long handoff
+(13.4 s, was 92.6 s) and a 60,627-token prompt (SYCL 391 tok/s, then the decode
+child evaluates 1 prompt token). At 184,320 with tools, a main chat interrupted
+by side requests returns in 1.6–3.1 s (was 17 s). Hybrid/recurrent models
+(the Qwen3.5 family) work because the prefill child stops one token short — a
+recurrent state cannot step back a token. Every handoff is audited from the
+decode child's own prompt count (`HANDOFF MISSED` past 32 tokens).
+
+**Not yet run on the shared build:** streaming responses, tool calls through a
+real editor client, embed/rerank under the shared lock, multimodal, the v2
+byte-identity gate, 204K with two slots, three or more live conversations, and
+a soak.
+
+Switches: `KAIMERA_V2=1` (v2 handoff) · `kaimera_shared_weights` /
+`KAIMERA_V3=1` (v3 weights + KV) — **off by default**. Build notes,
+measurements and the full gate list: `kaimera_v3/README.md`.
 
 **Auto-engage**: each request is token-counted; <600 tokens (measured
 break-even) skips the handoff, ≥600 engages it. The decision is recorded in
 `/admin/engines.last_decision`. **v1 concurrency**: per-child locks — safe
 concurrent requests, prefill of N+1 overlaps decode of N. Measured verdict:
 no speedup at ≤8B on one card (contention ≈ overlap); the claim is
-correctness, not speed.
+correctness, not speed. Under v3's shared KV both rules change: every request
+is prefilled on SYCL (no threshold), and one lock covers the request, since
+both children write the one cache.
 
 ---
 
@@ -536,6 +600,8 @@ correctness, not speed.
 | gibberish from a template-less model | wrong chat format | check `template_reason`; override via `chat_template` |
 | thinking text in the answer | reasoning format off | load with `reasoning_format:"auto"` (default) |
 | slow small model | wrong lane | let `engine:"auto"` route it (Vulkan wins small-model decode) |
+| `systemctl --user start adonisllm`: unit not found | the unit is transient; stopping removed it | run `adonisllm` |
+| 409 "Unique ID already loaded…" | another loaded model already answers to that Model ID | choose another ID, or leave it blank |
 
 Child logs: `run/<engine>.log`. Server identity in `ps`: `adonisllm-<engine>`.
 
@@ -551,9 +617,11 @@ Child logs: `run/<engine>.log`. Server identity in `ps`: `adonisllm-<engine>`.
 | docs/BUILD_MANIFEST.md | the work queue (done/open, with reasons) |
 | docs/ARCHITECTURE.md | module shape + design laws |
 | docs/KAIMERA_ENGINE.md | the invention ladder v0→v1→v2 + verdicts |
+| kaimera_v3/README.md | v3: shared weights + shared KV — build, measurements, gates |
 | docs/INVENTION_INVENTORY.md | claims register (tiered, append-only) |
 | docs/INSTALL.md | build recipes (SYCL toolchain traps included) |
 | docs/RESEARCH_FINDINGS.md · MATRIX_BENCH_REPORT.md | archived research + raw matrices |
 
-*Established 2026-09-01. Maintained under the same-commit discipline: a
+*Established 2026-09-01. Last refreshed 2026-10-04 against the code at
+`7c29ae3`. Maintained under the same-commit discipline: a
 behavior change lands with its documentation or it does not land.*

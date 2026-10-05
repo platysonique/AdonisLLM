@@ -2345,11 +2345,20 @@ def create_app() -> FastAPI:
                     # two tools so it opens only what this turn needs. Eagerly
                     # expanding 'sdnext' produced ~14k tokens of system prompt
                     # before the user had said anything.
-                    content = prompt_tools.strip_links(sys_text)
-                    man = prompt_tools.manifest(project)
+                    # The refs the starter links DIRECTLY are the core (who it is, its laws): they come whole even
+                    # here; only what hangs below them waits to be opened (his order, 2026-09-30, same as Rozi's —
+                    # lazy used to strip those to titles too, and a role lost its own core the moment it outgrew).
+                    refs_ = (prompt_projects.get_project(project) or {}).get("refs") or {}
+                    core = [n for n in dict.fromkeys(prompt_projects.links(sys_text)) if n in refs_]
+                    content = sys_text
+                    for name_ in core:
+                        content = content.replace(f"[[{name_}]]", refs_[name_])
+                    content = prompt_tools.strip_links(content)
+                    rest = set(refs_) - set(core)
+                    man = prompt_tools.manifest(project, only=rest) if rest else ""
                     if man:
                         content = f"{content}\n\n{man}"
-                    extra = prompt_tools.tools_for(project)
+                    extra = prompt_tools.tools_for(project, only=rest) if rest else []
                     if extra:
                         req.tools = list(req.tools or []) + extra
                     logging.getLogger("adonisllm").info(
