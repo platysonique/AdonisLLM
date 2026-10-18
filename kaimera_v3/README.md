@@ -425,3 +425,38 @@ Measured in the app @184320: main chat (8K, with tools) → side request → ret
 (was 17 s re-read), through three different side requests and two mid-stream hang-ups; every
 answer and the tool call correct; every decode evaluated 1 prompt token; 0 refused mirrors.
 NOT yet run: 204K with two slots (expect ~15.6 GiB), three-plus live conversations, a soak.
+
+## 2026-10-18 — Kaimera moved onto upstream `547208dca` (2026-10-17); children rebuilt with the 2026 shader compiler
+
+What changed and why: the A/B benches of 2026-10-18 on the A770 showed the box's 2023 shader compiler compiled the
+integer-dot shaders out of every Vulkan build (Qwen3.5-9B Q8_0: 272 → 651 pp512, 22.5 → 33.4 tg128 with the LunarG
+SDK 1.4.363 `glslc`), and upstream's Q1_0 Vulkan kernels had moved since 09-19 (Bonsai-27B-Q1_0 tg128 24 tok/s on
+plain Vulkan). His order: "update kaimera when we get the best numbers."
+
+The vendored tree (`vendor/llama.cpp`, git-ignored here, its own git) is now on branch `kaimera-on-547208d`, commit
+`ecf45add4` — the eleven Kaimera commits of `dfa94cf41` squashed onto upstream `547208dca`. Upstream had split
+`ggml-vulkan.cpp` into six files, so the Vulkan hunks were re-placed: `kaimera_imported` → `ggml-vulkan-types.h`;
+importer helpers, the extern "C" entry points and `get_proc_address` → `ggml-vulkan.cpp`; device extensions in
+`ggml_vk_get_device`; guards in memset/set/set_2d/cpy/clear/set_2d_async; `alloc_buffer`/alignment/max_size/alloc_size.
+SYCL merged with upstream's DNNL detection and BMG-G31 max-alloc workaround (the `kaimera_weight_export_on()` cap first).
+`flash_attn.comp` masked-cells fix and the llama-side state/KV/loader changes applied clean three-way. The September
+source is kept on branch `kaimera-sep19-dfa94cf41`; its builds are parked as `build-v3-sycl.sep19` / `build-v3-vulkan.sep19`.
+
+The authoritative delta, kept in THIS repo (the vendor tree is ignored): `kaimera-on-547208dca.patch` (diff against
+upstream `547208dca`) and `kaimera-on-547208dca.mbox` (the commit, `git am`-able).
+
+Rebuild (both children into their FINAL folder names — the RUNPATH bakes the absolute build dir, so never build-then-rename):
+```
+cd vendor/llama.cpp && git checkout kaimera-on-547208d          # or: git checkout 547208dca && git am ../../kaimera_v3/kaimera-on-547208dca.mbox
+# Vulkan child — clean env, SDK glslc
+env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin bash -c "cmake -S . -B build-v3-vulkan -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=ON -DGGML_RPC=OFF -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DVulkan_GLSLC_EXECUTABLE=$HOME/Projects/tools/vulkan-sdk/1.4.363.0/x86_64/bin/glslc && cmake --build build-v3-vulkan --config Release -j 10 --target llama-server llama-bench"
+# SYCL child — compiler, MKL and TBB pinned to ONE oneAPI release (2026.1); never 'latest'
+source /opt/intel/oneapi/compiler/2026.1/env/vars.sh; source /opt/intel/oneapi/mkl/2026.1/env/vars.sh; source /opt/intel/oneapi/tbb/2023.1/env/vars.sh
+cmake -S . -B build-v3-sycl -DCMAKE_BUILD_TYPE=Release -DGGML_SYCL=ON -DGGML_SYCL_TARGET=INTEL -DGGML_SYCL_F16=ON -DGGML_SYCL_GRAPH=ON -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=ON -DGGML_RPC=OFF -DCMAKE_C_COMPILER=/opt/intel/oneapi/compiler/2026.1/bin/icx -DCMAKE_CXX_COMPILER=/opt/intel/oneapi/compiler/2026.1/bin/icpx -DMKL_DIR=/opt/intel/oneapi/mkl/2026.1/lib/cmake/mkl -DMKL_ROOT=/opt/intel/oneapi/mkl/2026.1
+cmake --build build-v3-sycl --config Release -j 8 --target llama-server llama-bench
+```
+Proven live 2026-10-18 08:35: her tagger reloaded on `kaimera`, both children's `/proc/<pid>/exe` = the final folders, a
+completion answered, dmesg clean; same commit earlier loaded Bonsai-27B-Q1_0 at ctx 32768 with the slot handoff in both
+children's logs, 10,547 MiB on the card vs 10,531 on the September pair, identical greedy answer. NOT checked: the
+"kaimera v3: imported/exported" lines — neither build prints them at the server's child log level. Full record in his
+memory database (tags kaimera, 2026-10-18) and in earlier-project `docs/offline-lane/2026-10-18/`.
