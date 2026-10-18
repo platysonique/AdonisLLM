@@ -572,6 +572,19 @@ class KaimeraEngine(Engine):
             # so neither child may keep a belief about this slot.
             await self._forget_slot(sid, client)
             return None, sid
+        fname = await self._place_tokens(toks, sid, client)
+        if fname is None:
+            return None, sid
+        self.last_decision = (f"handoff engaged: prompt {n_tok} tok, slot {sid} — SYCL prefill → "
+                              "shared KV (mirrored cell layout) → Vulkan decode"
+                              + (f" — SYCL read {self.last_prefill_n} new token(s)" if getattr(self, "last_prefill_n", None) is not None else ""))
+        return fname, sid
+
+    async def _place_tokens(self, toks: list[int], sid: int, client: httpx.AsyncClient) -> str | None:
+        """Read `toks` (all but the last) into slot `sid` on the SYCL child and mirror
+        the cells to the Vulkan child. Returns the state file, or None after two
+        failures (every slot forgotten on both sides). Used by the request path and
+        by the gap pre-read of a fold (fold-and-flip, his design 2026-10-17)."""
         self._seq += 1
         fname = f"kaimera_h{self._seq}.bin"
         for attempt in (1, 2):
@@ -582,6 +595,12 @@ class KaimeraEngine(Engine):
                     r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion", json={
                         "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
                     r.raise_for_status()
+                    # how much the SYCL child actually read: with the slot's prefix already
+                    # in the cache this is the new tail only — the number that proves a flip
+                    try:
+                        self.last_prefill_n = int((r.json().get("timings") or {}).get("prompt_n") or 0)
+                    except Exception:
+                        self.last_prefill_n = None
                     await self._slot_action(self._prefill, sid, "save", client, fname)
                 await self._slot_action(self._decode, sid, "restore", client, fname)
                 break
@@ -603,11 +622,42 @@ class KaimeraEngine(Engine):
                 self.last_error = f"handoff failed twice ({type(e).__name__}: {e}); plain decode on slot {sid}"
                 self.last_decision = self.last_error
                 await self._forget_all_slots(client)
-                return None, sid
+                return None
         self._slot_tokens[sid] = toks[:-1]
-        self.last_decision = (f"handoff engaged: prompt {n_tok} tok, slot {sid} — SYCL prefill → "
-                              "shared KV (mirrored cell layout) → Vulkan decode")
-        return fname, sid
+        return fname
+
+    # ---- FOLD-AND-FLIP, step one: pre-read the fold in the gap (his design 2026-10-17) --
+    # The folded conversation (head + notes + recent tail) is read into the OTHER slot
+    # while he reads the last reply, under the decode lock so it never races a
+    # generation. The next request renders to the same prefix, _pick_slot lands it on
+    # that slot, and the SYCL child reads only the new tail: no re-read at request
+    # time. If a request arrives mid pre-read it waits for the lock — the one cost
+    # left, and the reason step two (true overlap: per-slot cells) exists.
+    async def preread(self, req: GenerationRequest) -> dict:
+        if not (self._shared_kv and self.loaded_model):
+            return {"skipped": "not shared-KV or nothing loaded"}
+        import time as _t
+        t0 = _t.monotonic()
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with self._decode_lock:
+                try:
+                    prompt, n_tok = await self._rendered_prompt(req, client)
+                    toks = list(self._last_tokens)
+                except (httpx.HTTPError, KeyError) as e:
+                    return {"skipped": f"render failed ({type(e).__name__}: {e})"}
+                if n_tok < 2:
+                    return {"skipped": "nothing to read"}
+                sid = self._pick_slot(toks)
+                fname = await self._place_tokens(toks, sid, client)
+                if fname is None:
+                    return {"failed": self.last_error, "slot": sid}
+                self._drop_state_file(fname)
+                out = {"slot": sid, "tokens": n_tok, "read": getattr(self, "last_prefill_n", None),
+                       "seconds": round(_t.monotonic() - t0, 1)}
+                self.last_preread = out
+                self.last_decision = (f"fold pre-read: {n_tok} tok into slot {sid} in {out['seconds']} s "
+                                      f"(SYCL read {out['read']}) — the next request lands on it")
+                return out
 
     async def _finish_and_release(self, fname: str | None, sid: int) -> None:
         """_shared_finish + release of the decode lock, as ONE un-cancellable unit.

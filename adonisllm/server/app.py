@@ -1492,7 +1492,7 @@ def create_app() -> FastAPI:
             return await _write_note(engine, eaten, budget), "itself (fallback)"
 
     async def _condense_in_read_gap(engine, messages, ctx, reserve, room,
-                                    t_trigger: float) -> None:
+                                    t_trigger: float, req_tpl=None) -> None:
         """Extend the frozen fold off the request path, in the gap the operator
         spends reading. Adds ONE bounded note; existing notes are carried
         forward untouched, so the next request re-reads only from the new note
@@ -1528,6 +1528,22 @@ def create_app() -> FastAPI:
                      "%d tokens, written while the reply was being read",
                      _CONDENSE_SECONDS[name], len(fold.notes),
                      fold.covered_tokens)
+            # FOLD-AND-FLIP, step one (his design 2026-10-17): the note exists, so
+            # the folded conversation is read into the engine's other slot NOW, in
+            # the same gap, instead of on his next request. The next request renders
+            # to the same prefix and lands on that slot; only the new tail is read.
+            if req_tpl is not None and hasattr(engine, "preread"):
+                import dataclasses as _dc
+                folded = _dc.replace(req_tpl, messages=_as_messages(
+                    context_policy.apply_frozen(messages, fold)), stream=False)
+                got = await engine.preread(folded)
+                _PREREAD[name] = {**got, "notes": len(fold.notes)}
+                if "slot" in got and "failed" not in got:
+                    log.info("context: fold pre-read into slot %s — %s tokens in %.1f s "
+                             "(SYCL read %s); the next request lands on it",
+                             got["slot"], got["tokens"], got["seconds"], got.get("read"))
+                else:
+                    log.warning("context: fold pre-read did not happen: %s", got)
         except Exception as exc:
             if not _CONDENSE_ALERTED.get(name):
                 _CONDENSE_ALERTED[name] = True
@@ -1570,9 +1586,11 @@ def create_app() -> FastAPI:
             _condense_in_read_gap(engine, snapshot, ctx,
                                   int(info.get("reserve") or 0),
                                   int(info.get("room") or 512),
-                                  time.monotonic()))
+                                  time.monotonic(), req_tpl=req))
 
     _FOLD: dict[str, context_policy.FrozenFold] = {}
+    # fold-and-flip: the last gap pre-read per engine (slot, tokens, seconds, read)
+    _PREREAD: dict[str, dict] = {}
     # The last UNFOLDED message list seen per engine. The background fold must
     # extend from the originals or its signature describes a thread the client
     # never sends.
@@ -1662,6 +1680,7 @@ def create_app() -> FastAPI:
         if getattr(body, "x_adonis_new_conversation", False):
             _FOLD.pop(engine.name, None)
             _CONDENSE_SECONDS.pop(engine.name, None)
+            _PREREAD.pop(engine.name, None)
             info["new_conversation"] = True
 
         # APPLY THE FROZEN FOLD. Verified, never assumed: if the client's older
@@ -1679,6 +1698,8 @@ def create_app() -> FastAPI:
             info["condensed"] = True
             info["notes"] = len(fold.notes)
             info["note_from"] = "frozen"
+            if _PREREAD.get(engine.name):
+                info["preread"] = _PREREAD[engine.name]     # the slot already holding this fold
 
         # thread_tokens -- the UNFOLDED size -- is a REPORT, not an input: every
         # decision below uses the folded size. It used to be measured on every
