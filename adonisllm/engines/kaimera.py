@@ -530,6 +530,24 @@ class KaimeraEngine(Engine):
         for sid in range(len(self._slot_tokens)):
             await self._forget_slot(sid, client)
 
+    def _evicts(self, sid: int, toks: list[int]) -> bool:
+        """True when placing `toks` into `sid` throws away a different conversation.
+        Then the slot must be ERASED ON BOTH CHILDREN first: the SYCL child frees its
+        own cells when it reuses the slot, but the Vulkan child still books the old
+        occupant's cells as taken and refuses the mirror (seen live 2026-10-18: the
+        fold pre-read was refused with a 400, every slot was reset and 18,715
+        tokens were read twice). Erasing first costs nothing and keeps the pair
+        agreeing; a slot that already holds this conversation's prefix is kept."""
+        held = self._slot_tokens[sid]
+        if not held:
+            return False
+        n = 0
+        for x, y in zip(held, toks):
+            if x != y:
+                break
+            n += 1
+        return n * 2 < len(held)
+
     def _pick_slot(self, toks: list[int]) -> int:
         """The slot already holding this conversation; else an empty one; else the
         slot holding the FEWEST tokens (least recently used breaks a tie). What is
@@ -567,6 +585,8 @@ class KaimeraEngine(Engine):
             self.last_decision = f"render failed ({type(e).__name__}); plain decode"
         sid = self._pick_slot(toks)
         self._decode._force_slot = sid
+        if n_tok >= 2 and self._evicts(sid, toks):
+            await self._forget_slot(sid, client)          # both children agree: empty
         if n_tok < 2:
             # nothing to hand over. The Vulkan child will place this prompt itself,
             # so neither child may keep a belief about this slot.
@@ -648,6 +668,8 @@ class KaimeraEngine(Engine):
                 if n_tok < 2:
                     return {"skipped": "nothing to read"}
                 sid = self._pick_slot(toks)
+                if self._evicts(sid, toks):
+                    await self._forget_slot(sid, client)      # both children agree: empty
                 fname = await self._place_tokens(toks, sid, client)
                 if fname is None:
                     return {"failed": self.last_error, "slot": sid}
