@@ -80,7 +80,8 @@ class _PrefillChild(LlamaCppSyclEngine):
         if getattr(self, "_kaimera_kv_role", None):
             opts["parallel"] = SHARED_KV_SLOTS
         flags = super()._launch_flags(model_path, **opts)
-        if getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags:
+        if (getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags
+                and not getattr(self, "_kaimera_split_cells", False)):
             flags = flags + ["-kvu"]     # ONE pool of cells for all slots
         slot_dir = s.run_dir / "kaimera_slots"
         slot_dir.mkdir(parents=True, exist_ok=True)
@@ -109,7 +110,8 @@ class _DecodeChild(LlamaCppVulkanEngine):
         if getattr(self, "_kaimera_kv_role", None):
             opts = {**opts, "parallel": SHARED_KV_SLOTS}
         flags = super()._launch_flags(model_path, **opts)
-        if getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags:
+        if (getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags
+                and not getattr(self, "_kaimera_split_cells", False)):
             flags = flags + ["-kvu"]     # ONE pool of cells for all slots
         # The decode child only GENERATES from the KV it is handed; the vision
         # tower (mmproj) is used during PREFILL (image encoding), which runs on
@@ -154,7 +156,8 @@ class _DecodeChildSycl(LlamaCppSyclEngine):
         if getattr(self, "_kaimera_kv_role", None):
             opts = {**opts, "parallel": SHARED_KV_SLOTS}
         flags = super()._launch_flags(model_path, **opts)
-        if getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags:
+        if (getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags
+                and not getattr(self, "_kaimera_split_cells", False)):
             flags = flags + ["-kvu"]     # ONE pool of cells for all slots
         if "--mmproj" in flags:          # text-only talker, same reason as the Vulkan child
             i = flags.index("--mmproj")
@@ -198,6 +201,8 @@ class KaimeraEngine(Engine):
         #     child can overwrite; whenever that happens outside a handoff the
         #     stale side is erased before it is used again.
         self._shared_kv = False
+        self._split_cells = False                 # each slot its own cells (true overlap)
+        self._busy_slot: int | None = None        # the slot a request is generating on
         self._slot_tokens: list[list[int] | None] = [None] * SHARED_KV_SLOTS   # what each slot holds
         self._slot_used = [0] * SHARED_KV_SLOTS
         self._tick = 0
@@ -250,6 +255,13 @@ class KaimeraEngine(Engine):
         # Which child talks: Vulkan (the September shape) or a second SYCL child
         # (his 2026-10-18 design). Chosen per load: {"decode_backend": "sycl"}.
         want_sycl = str(opts.pop("decode_backend", "") or "").lower() == "sycl"
+        # TRUE OVERLAP (fold-and-flip step two, his design): kv_unified=false gives
+        # each slot its OWN range of cells (llama.cpp: n_ctx / n_slots each), so a
+        # read on one slot can never take cells the talking slot is growing into —
+        # and the pre-read of a fold no longer waits for the request in flight.
+        self._split_cells = (opts.pop("kv_unified", None) is False)
+        self._prefill._kaimera_split_cells = self._split_cells
+        self._decode._kaimera_split_cells = self._split_cells
         if want_sycl and not isinstance(self._decode, _DecodeChildSycl):
             if self._decode.loaded_model:
                 await self._decode.unload()
@@ -629,6 +641,7 @@ class KaimeraEngine(Engine):
             self.last_decision = f"render failed ({type(e).__name__}); plain decode"
         sid = self._pick_slot(toks)
         self._decode._force_slot = sid
+        self._busy_slot = sid
         if n_tok >= 2 and self._evicts(sid, toks):
             await self._forget_slot(sid, client)          # both children agree: empty
         if n_tok < 2:
@@ -681,11 +694,17 @@ class KaimeraEngine(Engine):
                     logging.getLogger("adonisllm.kaimera").warning(
                         "kaimera shared KV: mirror refused (%s) — resetting all slots on both children and retrying (reset #%d)",
                         e, self.mirror_resets)
-                    await self._forget_all_slots(client)
+                    if self._split_cells and self._busy_slot is not None:
+                        await self._forget_slot(sid, client)      # never touch the slot that is talking
+                    else:
+                        await self._forget_all_slots(client)
                     continue
                 self.last_error = f"handoff failed twice ({type(e).__name__}: {e}); plain decode on slot {sid}"
                 self.last_decision = self.last_error
-                await self._forget_all_slots(client)
+                if self._split_cells and self._busy_slot is not None:
+                    await self._forget_slot(sid, client)
+                else:
+                    await self._forget_all_slots(client)
                 return None
         self._slot_tokens[sid] = toks[:-1]
         return fname
@@ -703,27 +722,42 @@ class KaimeraEngine(Engine):
         import time as _t
         t0 = _t.monotonic()
         async with httpx.AsyncClient(timeout=None) as client:
+            if self._split_cells:
+                # TRUE OVERLAP: the fold is read on the slot that is NOT talking, while
+                # the talker keeps streaming on its own cells. No decode lock.
+                return await self._preread_body(req, client, t0, overlap=True)
             async with self._decode_lock:
-                try:
-                    prompt, n_tok = await self._rendered_prompt(req, client)
-                    toks = list(self._last_tokens)
-                except (httpx.HTTPError, KeyError) as e:
-                    return {"skipped": f"render failed ({type(e).__name__}: {e})"}
-                if n_tok < 2:
-                    return {"skipped": "nothing to read"}
-                sid = self._pick_slot(toks)
-                if self._evicts(sid, toks):
-                    await self._forget_slot(sid, client)      # both children agree: empty
-                fname = await self._place_tokens(toks, sid, client)
-                if fname is None:
-                    return {"failed": self.last_error, "slot": sid}
-                self._drop_state_file(fname)
-                out = {"slot": sid, "tokens": n_tok, "read": getattr(self, "last_prefill_n", None),
-                       "seconds": round(_t.monotonic() - t0, 1)}
-                self.last_preread = out
-                self.last_decision = (f"fold pre-read: {n_tok} tok into slot {sid} in {out['seconds']} s "
-                                      f"(SYCL read {out['read']}) — the next request lands on it")
-                return out
+                return await self._preread_body(req, client, t0, overlap=False)
+
+    async def _preread_body(self, req: GenerationRequest, client: httpx.AsyncClient,
+                            t0: float, overlap: bool) -> dict:
+        import time as _t
+        try:
+            prompt, n_tok = await self._rendered_prompt(req, client)
+            toks = list(self._last_tokens)
+        except (httpx.HTTPError, KeyError) as e:
+            return {"skipped": f"render failed ({type(e).__name__}: {e})"}
+        if n_tok < 2:
+            return {"skipped": "nothing to read"}
+        sid = self._pick_slot(toks)
+        if overlap and sid == self._busy_slot:
+            others = [i for i in range(len(self._slot_tokens)) if i != self._busy_slot]
+            sid = others[0]
+            self._tick += 1
+            self._slot_used[sid] = self._tick
+        if self._evicts(sid, toks):
+            await self._forget_slot(sid, client)      # both children agree: empty
+        fname = await self._place_tokens(toks, sid, client)
+        if fname is None:
+            return {"failed": self.last_error, "slot": sid}
+        self._drop_state_file(fname)
+        out = {"slot": sid, "tokens": n_tok, "read": getattr(self, "last_prefill_n", None),
+               "seconds": round(_t.monotonic() - t0, 1), "overlap": overlap,
+               "while_talking_on": self._busy_slot if overlap else None}
+        self.last_preread = out
+        self.last_decision = (f"fold pre-read: {n_tok} tok into slot {sid} in {out['seconds']} s "
+                              f"(SYCL read {out['read']}){' beside the talker' if overlap else ''} — the next request lands on it")
+        return out
 
     async def _finish_and_release(self, fname: str | None, sid: int) -> None:
         """_shared_finish + release of the decode lock, as ONE un-cancellable unit.
@@ -760,6 +794,7 @@ class KaimeraEngine(Engine):
                 await self._forget_slot(sid, client)
         finally:
             self._decode._force_slot = None
+            self._busy_slot = None
             if fname:
                 self._drop_state_file(fname)
 
