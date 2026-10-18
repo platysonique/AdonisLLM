@@ -864,6 +864,23 @@ def create_app() -> FastAPI:
             detail="no engine could load the model — " + ("; ".join(errors) or
                    "no engines available"))
 
+    @app.post("/admin/context/preread")
+    async def context_preread(body: dict):
+        """Fire the fold pre-read NOW for the given messages (research trigger,
+        2026-10-18): read them into the idle slot while the talker keeps talking.
+        What the gap pre-read does by itself, made callable so the overlap can be
+        measured on its own: a long reply streaming on one slot, this on the other.
+        Returns the engine's own report (slot, tokens, seconds)."""
+        from ..engines.base import GenerationRequest as _GR
+        model = str(body.get("model") or "")
+        msgs = _as_messages(body.get("messages") or [])
+        if not model or not msgs:
+            raise HTTPException(status_code=400, detail="model and messages are required")
+        engine = await _resolve_engine(_GR(model=model, messages=msgs), autoload=False)
+        if not hasattr(engine, "preread"):
+            raise HTTPException(status_code=400, detail=f"{engine.name} has no pre-read")
+        return await engine.preread(_GR(model=model, messages=msgs))
+
     @app.get("/admin/context/folds")
     async def list_folds(name: str | None = None):
         """What each managed model has folded away, and what the notes SAY.
