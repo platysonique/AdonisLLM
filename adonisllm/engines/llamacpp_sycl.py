@@ -245,7 +245,12 @@ class LlamaCppSyclEngine(Engine):
         #   => +45% decode, +4.7% prefill. For reference, Vulkan the same day on
         #   the same model: pp512 276, tg128 33.8 — so with this set, SYCL now
         #   beats Vulkan at BOTH phases (see docs/RESEARCH_FINDINGS.md).
-        env["UR_L0_USE_IMMEDIATE_COMMANDLISTS"] = "0"
+        # Research knob 2026-10-18: ADONISLLM_L0_IMMEDIATE=1 puts immediate command
+        # lists back ON for the children. Hypothesis under test: the batched lists
+        # (the +45% decode win above) hand the card long uninterruptible submissions
+        # that her voice's small jobs starve behind — voice ran 3-6x real time under
+        # this engine's SYCL reads against 1.3x under llama-bench's default (immediate ON).
+        env["UR_L0_USE_IMMEDIATE_COMMANDLISTS"] = "1" if os.environ.get("ADONISLLM_L0_IMMEDIATE") == "1" else "0"
         if getattr(self, "_kaimera_sock", None):
             env["KAIMERA_KV_SOCK"] = self._kaimera_sock   # v2 zero-copy handoff
         role = getattr(self, "_kaimera_weight_role", None)   # v3 shared weights
