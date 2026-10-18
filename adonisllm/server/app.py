@@ -1587,7 +1587,7 @@ def create_app() -> FastAPI:
                         break
                     if _now <= ctx * _fold_to:
                         break
-                    more = await _extend_fold(engine, writer, who, messages, fold, keep_last)
+                    more = await _extend_fold(engine, writer, who, messages, fold, _KEEP_LAST)
                     if more is None:
                         break
                 log.info("context: fold-to %.2f — %d note(s) cover %d tokens", _fold_to, len(fold.notes), fold.covered_tokens)
