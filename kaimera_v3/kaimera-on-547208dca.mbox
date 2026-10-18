@@ -1,10 +1,10 @@
 From ecf45add46a40b06e4b22bf784d8bd1549dac771 Mon Sep 17 00:00:00 2001
 From: Adonis <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 01:16:01 -0500
-Subject: [PATCH] Kaimera v2+v3 ported onto upstream 547208dca (2026-10-17):
- shared weights + shared KV + dma-buf import re-placed into the split Vulkan
- sources (ggml-vulkan.cpp / -types.h), SYCL exporter merged with upstream's
- DNNL and BMG-G31 changes, flash_attn masked-cells fix, llama-side
+Subject: [PATCH 1/3] Kaimera v2+v3 ported onto upstream 547208dca
+ (2026-10-17): shared weights + shared KV + dma-buf import re-placed into the
+ split Vulkan sources (ggml-vulkan.cpp / -types.h), SYCL exporter merged with
+ upstream's DNNL and BMG-G31 changes, flash_attn masked-cells fix, llama-side
  state/KV/loader changes applied clean. Squash of dfa94cf41's 11 commits;
  originals kept on the old branch.
 
@@ -1857,6 +1857,736 @@ index bc93c6f9e..d17ca8a38 100644
          // unmap offloaded tensors and metadata
          if (use_mmap) {
              for (uint32_t idx = 0; idx < mappings.size(); idx++) {
+-- 
+2.43.0
+
+
+From 8bd59c456fb57535a87e3392684086c17554f46c Mon Sep 17 00:00:00 2001
+From: platysonique <platysonique@gmail.com>
+Date: Sun, 18 Oct 2026 04:47:39 -0500
+Subject: [PATCH 2/3] Kaimera v3 on two SYCL children: a Level Zero dma-buf
+ importer in ggml-sycl (twin of the Vulkan importer), the loader and KV cache
+ finding it by name; GGML_SYCL_QUEUE_PRIORITY=low|high on every SYCL queue
+ (the model can be lowered under her voice on i915).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ ggml/src/ggml-sycl/dpct/helper.hpp |  61 ++++++++++-
+ ggml/src/ggml-sycl/ggml-sycl.cpp   | 164 ++++++++++++++++++++++++++++-
+ ggml/src/ggml-sycl/kaimera_arena.h |  43 ++++++++
+ src/llama-kv-cache.cpp             |   3 +
+ src/llama-model-loader.cpp         |   2 +
+ 5 files changed, 265 insertions(+), 8 deletions(-)
+
+diff --git a/ggml/src/ggml-sycl/dpct/helper.hpp b/ggml/src/ggml-sycl/dpct/helper.hpp
+index 85af4cab6..9cf613429 100644
+--- a/ggml/src/ggml-sycl/dpct/helper.hpp
++++ b/ggml/src/ggml-sycl/dpct/helper.hpp
+@@ -797,6 +797,37 @@ namespace dpct
+         _saved_queue = default_queue();
+       }
+ 
++      // GGML_SYCL_QUEUE_PRIORITY=low|normal|high (2026-10-18, Rozi GPU
++      // queue-priority experiment, kaimera-on-547208d). Adds the Intel
++      // extension property sycl::ext::oneapi::property::queue::priority_low /
++      // priority_high to every queue this backend creates. On Level Zero that
++      // becomes ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_LOW / _HIGH; on i915
++      // "low" lands as context priority -1023 (the kernel's LOW bucket).
++      // Unset, empty or "normal" = unchanged behaviour. Returns -1 / 0 / +1.
++      static int queue_priority_from_env() {
++        static const int cached = [] {
++          const char *v = getenv("GGML_SYCL_QUEUE_PRIORITY");
++          if (v == nullptr || *v == '\0') {
++            return 0;
++          }
++          std::string s(v);
++          for (auto &c : s) {
++            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
++          }
++          if (s == "low") {
++            return -1;
++          }
++          if (s == "high") {
++            return 1;
++          }
++          if (s != "normal") {
++            fprintf(stderr, "ggml-sycl: GGML_SYCL_QUEUE_PRIORITY=%s ignored (use low|normal|high)\n", v);
++          }
++          return 0;
++        }();
++        return cached;
++      }
++
+       /// Caller should acquire resource \p m_mutex before calling this
+       /// function.
+       template <class... Properties>
+@@ -806,13 +837,24 @@ namespace dpct
+         if (enable_exception_handler) {
+           eh = exception_handler;
+         }
+-        _queues.push_back(sycl::queue(
++        // GGML_SYCL_QUEUE_PRIORITY: extra... is empty (unchanged) or one priority property.
++        auto make_queue = [&](auto... extra) {
++          return sycl::queue(
+             *this, eh,
+             sycl::property_list(
+ #ifdef DPCT_PROFILING_ENABLED
+                 sycl::property::queue::enable_profiling(),
+ #endif
+-                properties...)));
++                properties..., extra...));
++        };
++        const int prio = queue_priority_from_env();
++        if (prio < 0) {
++          _queues.push_back(make_queue(sycl::ext::oneapi::property::queue::priority_low()));
++        } else if (prio > 0) {
++          _queues.push_back(make_queue(sycl::ext::oneapi::property::queue::priority_high()));
++        } else {
++          _queues.push_back(make_queue());
++        }
+ 
+         return _queues.back();
+       }
+@@ -825,13 +867,24 @@ namespace dpct
+         if (enable_exception_handler) {
+           eh = exception_handler;
+         }
+-        _queues.push_back(sycl::queue(
++        // GGML_SYCL_QUEUE_PRIORITY: extra... is empty (unchanged) or one priority property.
++        auto make_queue = [&](auto... extra) {
++          return sycl::queue(
+             device, eh,
+                         sycl::property_list(
+ #ifdef DPCT_PROFILING_ENABLED
+                             sycl::property::queue::enable_profiling(),
+ #endif
+-                            properties...)));
++                            properties..., extra...));
++        };
++        const int prio = queue_priority_from_env();
++        if (prio < 0) {
++          _queues.push_back(make_queue(sycl::ext::oneapi::property::queue::priority_low()));
++        } else if (prio > 0) {
++          _queues.push_back(make_queue(sycl::ext::oneapi::property::queue::priority_high()));
++        } else {
++          _queues.push_back(make_queue());
++        }
+ 
+         return _queues.back();
+       }
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index 7149cd7f3..a7f645d11 100644
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -99,6 +99,10 @@ int g_ggml_sycl_enable_optimize = 1;
+ // rewrites Q4_K/Q4_0/... blocks in place at first matmul, which the Vulkan
+ // reader cannot decode. So when exporting, reorder is disabled at the source.
+ static bool kaimera_weight_export_on() { return getenv("KAIMERA_WEIGHT_EXPORT") != nullptr; }
++// KAIMERA v3 on TWO SYCL children (his design 2026-10-18): this child may instead IMPORT
++// the other SYCL child's weights and KV over dma-buf, exactly as the Vulkan child does.
++static bool kaimera_weight_import_on() { return getenv("KAIMERA_WEIGHT_IMPORT") != nullptr; }
++static bool kaimera_kv_import_on()     { return getenv("KAIMERA_KV_IMPORT") != nullptr; }
+ // KAIMERA v3 shared weight-buffer cap: both backends pool weights into buffers
+ // no larger than this, so their allocation walks split at identical points AND
+ // every shared buffer is small enough for Vulkan to create (Arc Vulkan
+@@ -249,7 +253,7 @@ static ggml_sycl_device_info ggml_sycl_init() {
+             100 * prop.get_major_version() + 10 * prop.get_minor_version();
+         info.devices[i].nsm = prop.get_max_compute_units() / 16; //16: Number of Xe Cores
+         info.devices[i].opt_feature.reorder = device.ext_oneapi_architecture_is(syclex::arch_category::intel_gpu)
+-                                              && !kaimera_weight_export_on();   // KAIMERA v3: shared weights stay canonical
++                                              && !kaimera_weight_export_on() && !kaimera_weight_import_on();   // KAIMERA v3: shared weights stay canonical (both sides)
+ #if GGML_SYCL_DNNL
+         info.devices[i].opt_feature.onednn_optimized_gemm = ggml_sycl_dnnl_detect_optimized_gemm(i);
+ #endif
+@@ -723,6 +727,74 @@ static bool kaimera_enabled() {
+ 
+ // ===== end KAIMERA v2 helpers =====
+ 
++// ===== KAIMERA v3 importer on SYCL — two SYCL children, one copy (c) 2026 Adonis Carcamo =====
++// Twin of the Vulkan importer (ggml-vulkan.cpp "KAIMERA v3 importer helpers"): the
++// same handshake, the same layout rules, the same "sizes must match" refusal; the
++// only difference is HOW a dma-buf becomes device memory — here through Level Zero
++// (ze_external_memory_import_fd_t on zeMemAllocDevice) on this process's own context.
++struct kaimera_sycl_import_state {
++    std::mutex            mu;
++    bool                  tried = false, ready = false;
++    uint64_t              align = 0, max_size = 0;
++    std::vector<uint64_t> sizes;
++    std::vector<int>      fds;
++    size_t                next = 0;
++    std::vector<ggml_backend_buffer_t> imported_buf;   // buffer k, at the exporter's index k
++};
++static kaimera_sycl_import_state & kaimera_simp()   { static kaimera_sycl_import_state st; return st; }
++static kaimera_sycl_import_state & kaimera_skvimp() { static kaimera_sycl_import_state st; return st; }
++static std::atomic<bool> g_kaimera_sycl_kv_phase{false};
++static bool kaimera_sycl_recv(kaimera_sycl_import_state & st, const char * env, const char * what) {
++    std::lock_guard<std::mutex> lk(st.mu);
++    if (st.tried) return st.ready;
++    st.tried = true;
++    const char * sock = getenv(env);
++    if (!sock) return false;
++    st.ready = kaimera_weights_recv(sock, &st.align, &st.max_size, st.sizes, st.fds);
++    if (!st.ready) {
++        GGML_LOG_ERROR("kaimera v3 (sycl importer): %s handshake failed on %s\n", what, sock);
++    } else {
++        GGML_LOG_INFO("kaimera v3 (sycl importer): received %zu %s buffer(s) (align %llu, max %llu)\n",
++                      st.sizes.size(), what, (unsigned long long) st.align, (unsigned long long) st.max_size);
++    }
++    return st.ready;
++}
++static bool kaimera_sycl_weights_pending() {
++    if (!kaimera_weight_import_on()) return false;
++    if (!kaimera_sycl_recv(kaimera_simp(), "KAIMERA_WEIGHT_IMPORT", "weight")) return false;
++    auto & st = kaimera_simp();
++    std::lock_guard<std::mutex> lk(st.mu);
++    return st.next < st.sizes.size();
++}
++static bool kaimera_sycl_kv_pending() {
++    if (!g_kaimera_sycl_kv_phase.load() || !kaimera_kv_import_on()) return false;
++    if (!kaimera_sycl_recv(kaimera_skvimp(), "KAIMERA_KV_IMPORT", "KV")) return false;
++    auto & st = kaimera_skvimp();
++    std::lock_guard<std::mutex> lk(st.mu);
++    return st.next < st.sizes.size();
++}
++static bool kaimera_sycl_layout_pending() { return kaimera_sycl_weights_pending() || kaimera_sycl_kv_pending(); }
++// Import one dma-buf as device memory on this process's Level Zero context. No
++// copy: the bytes the exporting child uploaded ARE this child's weights/KV.
++static void * kaimera_import_dmabuf(sycl::queue & q, size_t size, int fd) {
++    auto ze_ctx = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_context());
++    auto ze_dev = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(q.get_device());
++    ze_external_memory_import_fd_t imp = {
++        ZE_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMPORT_FD, nullptr,
++        ZE_EXTERNAL_MEMORY_TYPE_FLAG_DMA_BUF, fd };
++    ze_device_mem_alloc_desc_t mad = {
++        ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC, &imp, 0, 0 };
++    void * ptr = nullptr;
++    ze_result_t r = zeMemAllocDevice(ze_ctx, &mad, size, 4096, ze_dev, &ptr);
++    if (r != ZE_RESULT_SUCCESS) {
++        GGML_LOG_ERROR("kaimera v3 (sycl importer): dma-buf import failed (ze 0x%x) for %zu B, fd %d\n",
++                       (unsigned) r, size, fd);
++        return nullptr;
++    }
++    return ptr;
++}
++// ===== end KAIMERA v3 SYCL importer helpers =====
++
+ struct ggml_backend_sycl_buffer_context {
+     // pinned staging for uploads; the host fills one slot while the previous one transfers
+     static constexpr size_t staging_slot_size = 8*1024*1024;
+@@ -742,6 +814,7 @@ struct ggml_backend_sycl_buffer_context {
+     std::vector<ggml_tensor_extra_gpu *> tensor_extras;
+     host_staging staging;
+     bool is_usm_system;
++    bool kaimera_imported = false;   // KAIMERA v3: bytes owned by the exporting child
+ 
+     ggml_backend_sycl_buffer_context(int device, void * dev_ptr, queue_ptr stream, bool is_usm_system) :
+         device(device), dev_ptr(dev_ptr), stream(stream), is_usm_system(is_usm_system) {
+@@ -868,6 +941,7 @@ static void ggml_backend_sycl_buffer_set_tensor(ggml_backend_buffer_t buffer,
+     GGML_SYCL_DEBUG("%s", debug_get_tensor_str(": tensor", tensor).c_str());
+     GGML_SYCL_DEBUG(" size=%zu offset=%zu\n", size, offset);
+     ggml_backend_sycl_buffer_context * ctx = ( ggml_backend_sycl_buffer_context *)buffer->context;
++    if (ctx->kaimera_imported) return;   // KAIMERA v3: bytes already resident, owned by the exporting child
+     ggml_sycl_set_device(ctx->device);
+ 
+     // copy through pinned memory so the device never reads mmap()ed pages directly
+@@ -1076,6 +1150,7 @@ static void ggml_backend_sycl_buffer_clear(ggml_backend_buffer_t buffer,
+                                            uint8_t value) try {
+     GGML_SYCL_DEBUG("[SYCL] call %s: size=%zu\n", __func__, buffer->size);
+     ggml_backend_sycl_buffer_context * ctx = (ggml_backend_sycl_buffer_context *) buffer->context;
++    if (ctx->kaimera_imported) return;   // KAIMERA v3: never scribble on shared bytes
+ 
+     ggml_sycl_set_device(ctx->device);
+     queue_ptr stream = ctx->stream;
+@@ -1104,6 +1179,7 @@ static void ggml_backend_sycl_buffer_memset_tensor(ggml_backend_buffer_t buffer,
+     GGML_SYCL_DEBUG("%s", debug_get_tensor_str(": tensor", tensor).c_str());
+     GGML_SYCL_DEBUG(" size=%zu offset=%zu value=%u\n", size, offset, value);
+     ggml_backend_sycl_buffer_context * ctx = (ggml_backend_sycl_buffer_context *) buffer->context;
++    if (ctx->kaimera_imported) return;   // KAIMERA v3: bytes already resident, owned by the exporting child
+     SYCL_CHECK(ggml_sycl_set_device(ctx->device));
+     auto stream = &(dpct::dev_mgr::instance().get_device(ctx->device).default_queue());
+     if (size == 0) {
+@@ -1202,6 +1278,7 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
+     bool use_usm_system = check_usm_system(buft_ctx->device, aligned_size);
+ 
+     void * dev_ptr;
++    bool kaimera_imported = false, kaimera_imported_kv = false;   // KAIMERA v3 (sycl importer)
+     if (use_usm_system) {
+         GGML_SYCL_DEBUG("[SYCL] allocating %zu Bytes with USM system\n", size);
+         dev_ptr = (void *)aligned_malloc_host(alignment, aligned_size);
+@@ -1209,6 +1286,41 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
+             GGML_LOG_ERROR("%s: can't allocate %zu Bytes of memory on host\n", __func__, size);
+             return nullptr;
+         }
++    } else if (kaimera_sycl_weights_pending()) {
++        // KAIMERA v3 (sycl importer): while exported weight buffers remain, every
++        // allocation on this buffer type IS the next weight buffer. A size that
++        // does not match is not a shared weight (mmproj, a probe): own copy, the
++        // shared sequence untouched. Same rule as the Vulkan importer.
++        auto & st = kaimera_simp();
++        std::lock_guard<std::mutex> lk(st.mu);
++        if ((uint64_t) size != st.sizes[st.next]) {
++            GGML_LOG_WARN("kaimera v3 (sycl importer): alloc %zu B != next shared weight buffer %zu (%llu B) — own copy\n",
++                          size, st.next, (unsigned long long) st.sizes[st.next]);
++            SYCL_CHECK(CHECK_TRY_ERROR(dev_ptr = (void *)ggml_sycl_malloc_device(size, *stream, GGML_SYCL_MEM_BUFFER)));
++            if (!dev_ptr) return nullptr;
++        } else {
++            dev_ptr = kaimera_import_dmabuf(*stream, size, st.fds[st.next]);
++            if (!dev_ptr) return nullptr;
++            st.next++;
++            kaimera_imported = true;
++            GGML_LOG_INFO("kaimera v3 (sycl importer): imported weight buffer %zu/%zu (%zu B) zero-copy\n", st.next, st.sizes.size(), size);
++        }
++    } else if (kaimera_sycl_kv_pending()) {
++        // KAIMERA v3 shared KV on the SYCL importer: inside the KV constructor's
++        // bracket every allocation IS the next KV buffer; no own-copy fallback.
++        auto & st = kaimera_skvimp();
++        std::lock_guard<std::mutex> lk(st.mu);
++        if ((uint64_t) size != st.sizes[st.next]) {
++            GGML_LOG_ERROR("kaimera v3 (sycl importer): KV alloc %zu B != exported KV buffer %zu (%llu B) — the two children disagree on the KV layout\n",
++                           size, st.next, (unsigned long long) st.sizes[st.next]);
++            return nullptr;
++        }
++        dev_ptr = kaimera_import_dmabuf(*stream, size, st.fds[st.next]);
++        if (!dev_ptr) return nullptr;
++        st.next++;
++        kaimera_imported = true;
++        kaimera_imported_kv = true;
++        GGML_LOG_INFO("kaimera v3 (sycl importer): imported KV buffer %zu/%zu (%zu B) zero-copy\n", st.next, st.sizes.size(), size);
+     } else if (kaimera_enabled()) {
+         // KAIMERA v2: exportable allocation so this buffer's VRAM can be
+         // handed to the Vulkan child zero-copy.
+@@ -1225,7 +1337,15 @@ ggml_backend_sycl_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft,
+         }
+     }
+     ggml_backend_sycl_buffer_context * ctx = new  ggml_backend_sycl_buffer_context(buft_ctx->device, dev_ptr, buft_ctx->stream, use_usm_system);
+-    return ggml_backend_buffer_init(buft, ggml_backend_sycl_buffer_interface, ctx, size);
++    ctx->kaimera_imported = kaimera_imported;
++    ggml_backend_buffer_t out = ggml_backend_buffer_init(buft, ggml_backend_sycl_buffer_interface, ctx, size);
++    if (kaimera_imported) {
++        // KAIMERA v3: record at the exporter's index so the name-based fixup binds by (bufidx, offset)
++        auto & st = kaimera_imported_kv ? kaimera_skvimp() : kaimera_simp();
++        std::lock_guard<std::mutex> lk(st.mu);
++        st.imported_buf.push_back(out);
++    }
++    return out;
+ }
+ catch (sycl::exception const &exc) {
+   std::cerr << exc.what() << "Exception caught at file:" << __FILE__
+@@ -1236,7 +1356,7 @@ catch (sycl::exception const &exc) {
+ static size_t ggml_backend_sycl_buffer_type_get_alignment(ggml_backend_buffer_type_t buft) {
+     // KAIMERA v3: exporter and importer must place tensors identically.
+     // 4096 is dma-buf/page aligned and a multiple of both backends' minimums.
+-    if (kaimera_weight_export_on()) return 4096;
++    if (kaimera_weight_export_on() || kaimera_sycl_layout_pending()) return 4096;   // KAIMERA v3: both sides place identically
+     return SYCL_BUFFER_ALIGNMENT;
+     GGML_UNUSED(buft);
+ }
+@@ -1246,7 +1366,7 @@ bool is_bmg_g31_arch(int device) {
+ }
+ 
+ static size_t ggml_backend_sycl_buffer_type_get_max_size(ggml_backend_buffer_type_t buft) {
+-    if (kaimera_weight_export_on()) return KAIMERA_WEIGHT_BUF_CAP;   // KAIMERA v3: shared cap
++    if (kaimera_weight_export_on() || kaimera_sycl_layout_pending()) return KAIMERA_WEIGHT_BUF_CAP;   // KAIMERA v3: shared cap (both sides)
+     ggml_backend_sycl_buffer_type_context * ctx = (ggml_backend_sycl_buffer_type_context *)buft->context;
+     int device = ctx->device;
+     // use the buft device, the current device may differ on multi-GPU systems
+@@ -7891,7 +8011,43 @@ extern "C" bool ggml_backend_sycl_kaimera_export_kv(void ** bufs, int n, const c
+ }
+ // ===== end KAIMERA v3 export =====
+ 
++// ===== KAIMERA v3 importer procs on SYCL (c) 2026 Adonis Carcamo — same names as the Vulkan ones, sycl spelled =====
++extern "C" bool ggml_backend_sycl_kaimera_buffer_is_imported(ggml_backend_buffer_t buf) {
++    if (!buf || !ggml_backend_buffer_is_sycl(buf)) return false;
++    return ((ggml_backend_sycl_buffer_context *) buf->context)->kaimera_imported;
++}
++static bool kaimera_sycl_place(kaimera_sycl_import_state & st, struct ggml_tensor * t, uint32_t bufidx, uint64_t offset) {
++    if (!t) return false;
++    std::lock_guard<std::mutex> lk(st.mu);
++    if (bufidx >= st.imported_buf.size() || st.imported_buf[bufidx] == nullptr) return false;
++    ggml_backend_buffer_t b = st.imported_buf[bufidx];
++    t->buffer = b;
++    t->data   = (void *) ((uint8_t *) ((ggml_backend_sycl_buffer_context *) b->context)->dev_ptr + offset);
++    return true;
++}
++extern "C" bool ggml_backend_sycl_kaimera_place_tensor(struct ggml_tensor * t, uint32_t bufidx, uint64_t offset) {
++    return kaimera_sycl_place(kaimera_simp(), t, bufidx, offset);
++}
++extern "C" bool ggml_backend_sycl_kaimera_kv_phase(bool on) {
++    g_kaimera_sycl_kv_phase.store(on);
++    return kaimera_kv_import_on();
++}
++extern "C" bool ggml_backend_sycl_kaimera_kv_complete(void) {
++    auto & st = kaimera_skvimp();
++    std::lock_guard<std::mutex> lk(st.mu);
++    return st.ready && !st.sizes.empty() && st.next == st.sizes.size();
++}
++extern "C" bool ggml_backend_sycl_kaimera_kv_place_tensor(struct ggml_tensor * t, uint32_t bufidx, uint64_t offset) {
++    return kaimera_sycl_place(kaimera_skvimp(), t, bufidx, offset);
++}
++// ===== end KAIMERA v3 importer procs =====
++
+ static void *ggml_backend_sycl_reg_get_proc_address(ggml_backend_reg_t reg, const char *name) {
++    if (strcmp(name, "ggml_backend_sycl_kaimera_buffer_is_imported") == 0) return (void *) ggml_backend_sycl_kaimera_buffer_is_imported;   // KAIMERA v3 sycl importer
++    if (strcmp(name, "ggml_backend_sycl_kaimera_place_tensor") == 0)       return (void *) ggml_backend_sycl_kaimera_place_tensor;
++    if (strcmp(name, "ggml_backend_sycl_kaimera_kv_phase") == 0)           return (void *) ggml_backend_sycl_kaimera_kv_phase;
++    if (strcmp(name, "ggml_backend_sycl_kaimera_kv_complete") == 0)        return (void *) ggml_backend_sycl_kaimera_kv_complete;
++    if (strcmp(name, "ggml_backend_sycl_kaimera_kv_place_tensor") == 0)    return (void *) ggml_backend_sycl_kaimera_kv_place_tensor;
+     if (strcmp(name, "ggml_backend_sycl_kaimera_export") == 0) {
+         return (void *) ggml_backend_sycl_kaimera_export;
+     }
+diff --git a/ggml/src/ggml-sycl/kaimera_arena.h b/ggml/src/ggml-sycl/kaimera_arena.h
+index 7b68afd60..1d442e901 100644
+--- a/ggml/src/ggml-sycl/kaimera_arena.h
++++ b/ggml/src/ggml-sycl/kaimera_arena.h
+@@ -201,3 +201,46 @@ inline void kaimera_kv_serve_forever(const char * sock_path, const std::vector<i
+     kaimera_fds_serve_forever(kaimera_kvch(), sock_path, fds, align, max_size, sizes);
+ }
+ // ===== end KAIMERA v3 weights channel =====
++
++// ===== KAIMERA v3 (two SYCL children): receive the shared buffers (c) 2026 Adonis Carcamo =====
++// The SAME wire format the Vulkan importer reads (ggml-vulkan/kaimera_arena.h):
++// uint64 hdr[4] = { 'KAIMERA3', align, max_size, n } + uint64 sizes[n], with the n
++// dma-buf fds attached as SCM_RIGHTS. Blocks until the exporter serves.
++static inline bool kaimera_weights_recv(const char * sock_path, uint64_t * align, uint64_t * max_size,
++                                        std::vector<uint64_t> & sizes, std::vector<int> & fds,
++                                        int max_wait_ms = 20 * 60 * 1000) {
++    int s = socket(AF_UNIX, SOCK_STREAM, 0);
++    if (s < 0) return false;
++    struct sockaddr_un a; memset(&a, 0, sizeof(a)); a.sun_family = AF_UNIX;
++    strncpy(a.sun_path, sock_path, sizeof(a.sun_path) - 1);
++    bool connected = false;
++    for (int waited = 0; waited < max_wait_ms; waited += 100) {
++        if (connect(s, (struct sockaddr *) &a, sizeof(a)) == 0) { connected = true; break; }
++        usleep(100 * 1000);
++    }
++    if (!connected) { close(s); return false; }
++    const size_t max_n = 64;
++    std::vector<uint64_t> words(4 + max_n);
++    std::vector<char>     cbuf(CMSG_SPACE(sizeof(int) * max_n));
++    struct msghdr m; memset(&m, 0, sizeof(m));
++    struct iovec io = { words.data(), words.size() * sizeof(uint64_t) };
++    m.msg_iov = &io; m.msg_iovlen = 1;
++    m.msg_control = cbuf.data(); m.msg_controllen = cbuf.size();
++    ssize_t r = recvmsg(s, &m, 0);
++    if (r < (ssize_t) (4 * sizeof(uint64_t)) || words[0] != 0x4B41494D45524133ULL) { close(s); return false; }
++    const uint64_t n = words[3];
++    if (n == 0 || n > max_n || r < (ssize_t) ((4 + n) * sizeof(uint64_t))) { close(s); return false; }
++    *align = words[1]; *max_size = words[2];
++    sizes.assign(words.begin() + 4, words.begin() + 4 + n);
++    for (struct cmsghdr * cm = CMSG_FIRSTHDR(&m); cm != NULL; cm = CMSG_NXTHDR(&m, cm)) {
++        if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS) continue;
++        size_t cnt = (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int);
++        for (size_t i = 0; i < cnt; i++) {
++            int fd; memcpy(&fd, CMSG_DATA(cm) + i * sizeof(int), sizeof(int));
++            fds.push_back(fd);
++        }
++    }
++    close(s);
++    return fds.size() == n;
++}
++// ===== end KAIMERA v3 receive =====
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 3b047b94d..c35b14736 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -128,6 +128,8 @@ static void kaimera_kv_import_fixup(ggml_context * ctx, ggml_backend_buffer_type
+     typedef bool (*done_t)(void);
+     place_t place = (place_t) kaimera_kv_proc(buft, "ggml_backend_vk_kaimera_kv_place_tensor");
+     done_t  done  = (done_t)  kaimera_kv_proc(buft, "ggml_backend_vk_kaimera_kv_complete");
++    if (!place) place = (place_t) kaimera_kv_proc(buft, "ggml_backend_sycl_kaimera_kv_place_tensor");   // two SYCL children
++    if (!done)  done  = (done_t)  kaimera_kv_proc(buft, "ggml_backend_sycl_kaimera_kv_complete");
+     if (!place || !done) throw std::runtime_error("kaimera v3: this backend cannot import the KV cache");
+     if (!done()) throw std::runtime_error("kaimera v3: not every exported KV buffer was imported");
+     struct ent { uint32_t bufidx; uint64_t off; uint64_t nbytes; };
+@@ -394,6 +396,7 @@ llama_kv_cache::llama_kv_cache(
+         kaimera_phase_t kaimera_phase = nullptr;
+         if (kaimera_kv && kaimera_imp) {
+             kaimera_phase = (kaimera_phase_t) kaimera_kv_proc(buft, "ggml_backend_vk_kaimera_kv_phase");
++            if (!kaimera_phase) kaimera_phase = (kaimera_phase_t) kaimera_kv_proc(buft, "ggml_backend_sycl_kaimera_kv_phase");   // two SYCL children
+             if (!kaimera_phase || !kaimera_phase(true)) {
+                 throw std::runtime_error("kaimera v3: this backend cannot import the KV cache");
+             }
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index d17ca8a38..336e35534 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1571,6 +1571,7 @@ static void * kaimera_v3_proc(ggml_backend_buffer_t buf, const char * name) {
+ static bool kaimera_v3_buffer_is_imported(ggml_backend_buffer_t buf) {
+     typedef bool (*fn_t)(ggml_backend_buffer_t);
+     fn_t fn = (fn_t) kaimera_v3_proc(buf, "ggml_backend_vk_kaimera_buffer_is_imported");
++    if (!fn) fn = (fn_t) kaimera_v3_proc(buf, "ggml_backend_sycl_kaimera_buffer_is_imported");   // two SYCL children
+     return fn && fn(buf);
+ }
+ // exporter: every weight is resident — publish the buffers to the decode child
+@@ -1653,6 +1654,7 @@ static bool kaimera_v3_import_fixup(struct ggml_context * ctx, const char * sock
+         if (!t->buffer || ggml_backend_buffer_is_host(t->buffer)) continue;
+         if (!kaimera_v3_buffer_is_imported(t->buffer)) continue;   // only shared tensors; mmproj/own copies untouched
+         if (!place) place = (place_t) kaimera_v3_proc(t->buffer, "ggml_backend_vk_kaimera_place_tensor");
++        if (!place) place = (place_t) kaimera_v3_proc(t->buffer, "ggml_backend_sycl_kaimera_place_tensor");   // two SYCL children
+         if (!place) { LLAMA_LOG_ERROR("kaimera v3: no place proc on backend\n"); return false; }
+         auto it = manifest.find(ggml_get_name(t));
+         if (it == manifest.end()) { missing++; continue; }   // not shared (own copy already correct)
+-- 
+2.43.0
+
+
+From 790be63a64a09f366e2ba63e921c3a4e9d8e5526 Mon Sep 17 00:00:00 2001
+From: platysonique <platysonique@gmail.com>
+Date: Sun, 18 Oct 2026 14:30:26 -0500
+Subject: [PATCH 3/3] Kaimera step three, the RAM cell (his design 2026-10-18):
+ slot save/restore with "bytes": true carries the K/V bytes on a shared-KV
+ child and restores them into cells the restoring child allocates itself (KMRB
+ header beside KMRC).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ include/llama.h                 |  6 +++
+ src/llama-kv-cache.cpp          | 79 +++++++++++++++++++++------------
+ src/llama-kv-cache.h            |  1 +
+ tools/server/server-context.cpp |  6 +++
+ tools/server/server-task.h      |  1 +
+ 5 files changed, 65 insertions(+), 28 deletions(-)
+
+diff --git a/include/llama.h b/include/llama.h
+index 3af6e2223..692621d9e 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -903,6 +903,12 @@ extern "C" {
+                           size_t   size,
+                     llama_seq_id   dest_seq_id);
+ 
++    // KAIMERA step three — the RAM cell (his design 2026-10-18): with the switch ON a
++    // slot save carries the K/V BYTES even on a shared-KV child, and a slot restore
++    // reads them into cells this child allocates itself (no mirrored layout). Off by
++    // default; the server flips it around one save/restore when asked ("bytes": true).
++    LLAMA_API void   llama_kaimera_bytes_mode(bool on);
++
+     LLAMA_API size_t llama_state_seq_save_file(
+             struct llama_context * ctx,
+                       const char * filepath,
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index c35b14736..a7b38b084 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -76,6 +76,11 @@ static void ggml_gen_hadamard(ggml_tensor * tensor) {
+ #include <cstdlib>
+ #include <string>
+ static bool g_kaimera_kv_claimed = false;
++// KAIMERA step three: bytes mode (see llama.h llama_kaimera_bytes_mode)
++#include <atomic>
++static std::atomic<bool> g_kaimera_bytes{false};
++extern "C" void llama_kaimera_bytes_mode(bool on) { g_kaimera_bytes.store(on); }
++static bool kaimera_bytes_on() { return g_kaimera_bytes.load(); }
+ 
+ static void * kaimera_kv_proc(ggml_backend_buffer_type_t buft, const char * name) {
+     ggml_backend_dev_t dev = buft ? ggml_backend_buft_get_device(buft) : nullptr;
+@@ -2280,8 +2285,9 @@ void llama_kv_cache::state_write(llama_io_write_i & io, llama_seq_id seq_id, lla
+         // VRAM the peer shares — so the stream must say WHICH CELLS they sit in.
+         // With more than one conversation in a unified pool a sequence is no longer
+         // cells [0, n): write its cell ranges, in the order the meta below walks them.
+-        if (kaimera_shared) {
+-            const uint32_t magic    = 0x4B4D5243; // 'KMRC' — kaimera cell ranges
++        if (kaimera_shared || kaimera_bytes_on()) {
++            // 'KMRB' = the K/V bytes follow (the RAM cell); 'KMRC' = shared, cells only
++            const uint32_t magic    = kaimera_bytes_on() ? 0x4B4D5242u : 0x4B4D5243u;
+             const uint32_t n_ranges = (uint32_t) cr.data.size();
+             io.write(&magic,    sizeof(magic));
+             io.write(&n_ranges, sizeof(n_ranges));
+@@ -2361,33 +2367,50 @@ const slot_info_vec_t *   sinfos_in) {
+         // bookkeeping disagreeing is a fault, never something to paper over).
+         slot_info kaimera_sinfo;
+         const slot_info * kaimera_sinfo_in = nullptr;
+-        if (kaimera_shared) {
++        bool kaimera_bytes_in = false;   // step three: this file carries the K/V bytes (the RAM cell)
++        if (kaimera_shared || kaimera_bytes_on()) {
+             uint32_t magic = 0, n_ranges = 0;
+             io.read(&magic,    sizeof(magic));
+             io.read(&n_ranges, sizeof(n_ranges));
+-            if (magic != 0x4B4D5243) {
+-                throw std::runtime_error("kaimera v3: shared-KV state has no cell layout (peer built without it?)");
+-            }
+-            kaimera_sinfo.s0 = strm;
+-            kaimera_sinfo.s1 = strm;
+-            kaimera_sinfo.strm = { (llama_seq_id) strm };
+-            kaimera_sinfo.idxs.resize(1);
+-            for (uint32_t r = 0; r < n_ranges; ++r) {
+-                uint32_t r0 = 0, r1 = 0;
+-                io.read(&r0, sizeof(r0));
+-                io.read(&r1, sizeof(r1));
+-                if (r1 < r0 || r1 > v_cells[strm].size()) {
+-                    throw std::runtime_error("kaimera v3: shared-KV cell range is outside this cache");
++            if (magic == 0x4B4D5242u) {
++                // 'KMRB': the bytes are in the stream. The writer's cell ranges are
++                // skipped — THIS child places the cells with its own allocator
++                // (state_read_meta with no layout), so nothing it is growing into can
++                // be touched, and the writer may be any child, shared or not.
++                kaimera_bytes_in = true;
++                for (uint32_t r = 0; r < n_ranges; ++r) {
++                    uint32_t r0 = 0, r1 = 0;
++                    io.read(&r0, sizeof(r0));
++                    io.read(&r1, sizeof(r1));
++                }
++            } else if (magic == 0x4B4D5243u) {
++                // 'KMRC': shared, no bytes — restore onto EXACTLY the peer's cells;
++                // state_read_meta refuses if any of them is taken here (the two
++                // children's bookkeeping disagreeing is a fault, never papered over).
++                kaimera_sinfo.s0 = strm;
++                kaimera_sinfo.s1 = strm;
++                kaimera_sinfo.strm = { (llama_seq_id) strm };
++                kaimera_sinfo.idxs.resize(1);
++                for (uint32_t r = 0; r < n_ranges; ++r) {
++                    uint32_t r0 = 0, r1 = 0;
++                    io.read(&r0, sizeof(r0));
++                    io.read(&r1, sizeof(r1));
++                    if (r1 < r0 || r1 > v_cells[strm].size()) {
++                        throw std::runtime_error("kaimera v3: shared-KV cell range is outside this cache");
++                    }
++                    for (uint32_t i = r0; i < r1; ++i) {
++                        kaimera_sinfo.idxs[0].push_back(i);
++                    }
+                 }
+-                for (uint32_t i = r0; i < r1; ++i) {
+-                    kaimera_sinfo.idxs[0].push_back(i);
++                if (kaimera_sinfo.idxs[0].size() != cell_count) {
++                    throw std::runtime_error("kaimera v3: shared-KV cell layout does not match the cell count");
+                 }
++                kaimera_sinfo_in = &kaimera_sinfo;
++            } else {
++                throw std::runtime_error("kaimera v3: shared-KV state has no cell layout (peer built without it?)");
+             }
+-            if (kaimera_sinfo.idxs[0].size() != cell_count) {
+-                throw std::runtime_error("kaimera v3: shared-KV cell layout does not match the cell count");
+-            }
+-            kaimera_sinfo_in = &kaimera_sinfo;
+         }
++        kaimera_bytes_read = kaimera_bytes_in;   // state_read_data reads the bytes only then
+ 
+         bool res = true;
+         res = res && state_read_meta(io, strm, cell_count, sinfo, seq_id,
+@@ -2476,7 +2499,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
+         for (const auto & range : cr.data) {
+             const size_t range_size = range.second - range.first;
+             const size_t buf_size = range_size * k_size_row;
+-            if (!kaimera_shared) { io.write_tensor(k, range.first * k_size_row, buf_size); }   // KAIMERA v3: shared KV moves no bytes
++            if (!kaimera_shared || kaimera_bytes_on()) { io.write_tensor(k, range.first * k_size_row, buf_size); }   // KAIMERA v3: shared KV moves no bytes
+         }
+     }
+ 
+@@ -2503,7 +2526,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
+             for (const auto & range : cr.data) {
+                 const size_t range_size = range.second - range.first;
+                 const size_t buf_size = range_size * v_size_row;
+-                if (!kaimera_shared) { io.write_tensor(v, range.first * v_size_row, buf_size); }   // KAIMERA v3: shared KV moves no bytes
++                if (!kaimera_shared || kaimera_bytes_on()) { io.write_tensor(v, range.first * v_size_row, buf_size); }   // KAIMERA v3: shared KV moves no bytes
+             }
+         }
+     } else {
+@@ -2538,7 +2561,7 @@ void llama_kv_cache::state_write_data(llama_io_write_i & io, const cell_ranges_t
+                     const size_t range_size = range.second - range.first;
+                     const size_t src_offset = (range.first + j * kv_size) * v_size_el;
+                     const size_t buf_size = range_size * v_size_el;
+-                    if (!kaimera_shared) { io.write_tensor(v, src_offset, buf_size); }   // KAIMERA v3: shared KV moves no bytes
++                    if (!kaimera_shared || kaimera_bytes_on()) { io.write_tensor(v, src_offset, buf_size); }   // KAIMERA v3: shared KV moves no bytes
+                 }
+             }
+         }
+@@ -2807,7 +2830,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
+         }
+ 
+         for (const auto & r : runs) {
+-            if (!kaimera_shared) { io.read_tensor(k, (size_t) r.from * k_size_row, (size_t) (r.to - r.from) * k_size_row); }   // KAIMERA v3: bytes already here
++            if (!kaimera_shared || kaimera_bytes_read) { io.read_tensor(k, (size_t) r.from * k_size_row, (size_t) (r.to - r.from) * k_size_row); }   // KAIMERA v3: bytes already here
+         }
+     }
+ 
+@@ -2841,7 +2864,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
+             }
+ 
+             for (const auto & r : runs) {
+-                if (!kaimera_shared) { io.read_tensor(v, (size_t) r.from * v_size_row, (size_t) (r.to - r.from) * v_size_row); }   // KAIMERA v3: bytes already here
++                if (!kaimera_shared || kaimera_bytes_read) { io.read_tensor(v, (size_t) r.from * v_size_row, (size_t) (r.to - r.from) * v_size_row); }   // KAIMERA v3: bytes already here
+             }
+         }
+     } else {
+@@ -2885,7 +2908,7 @@ bool llama_kv_cache::state_read_data(llama_io_read_i & io, uint32_t strm, uint32
+             for (uint32_t j = 0; j < n_embd_v_gqa; ++j) {
+                 for (const auto & r : runs) {
+                     const size_t dst_offset = ((size_t) r.from + j * cells.size()) * v_size_el;
+-                    if (!kaimera_shared) { io.read_tensor(v, dst_offset, (size_t) (r.to - r.from) * v_size_el); }   // KAIMERA v3: bytes already here
++                    if (!kaimera_shared || kaimera_bytes_read) { io.read_tensor(v, dst_offset, (size_t) (r.to - r.from) * v_size_el); }   // KAIMERA v3: bytes already here
+                 }
+             }
+         }
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+index c5ffd890b..2ebf9c4c4 100644
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -272,6 +272,7 @@ private:
+     // peer backend child (SYCL exports, Vulkan imports). The bytes are already on
+     // both sides, so a sequence save/restore carries metadata only.
+     bool kaimera_shared = false;
++    bool kaimera_bytes_read = false;   // KAIMERA step three: the file being restored carries K/V bytes
+ 
+     const uint32_t n_seq_max = 1;
+     const uint32_t n_stream  = 1;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index a18b7542c..7f6920d4f 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -3018,9 +3018,11 @@ private:
+                     }
+ 
+                     GGML_ASSERT(packed.size() % sizeof(llama_token) == 0);
++                    llama_kaimera_bytes_mode(task.slot_action.bytes);   // KAIMERA step three
+                     const size_t nwrite = llama_state_seq_save_file(
+                         ctx_tgt, filepath.c_str(), slot->id,
+                         reinterpret_cast<const llama_token *>(packed.data()), packed.size() / sizeof(llama_token));
++                    llama_kaimera_bytes_mode(false);
+                     if (nwrite == 0) {
+                         send_error(task, "Unable to save slot", ERROR_TYPE_SERVER);
+                         break;
+@@ -3075,11 +3077,13 @@ private:
+                     try {
+                         size_t n_packed = 0;
+                         llama_tokens packed;
++                        llama_kaimera_bytes_mode(task.slot_action.bytes);   // KAIMERA step three
+                         nread = llama_state_seq_load_file(ctx_tgt, filepath.c_str(), slot->id, nullptr, 0, &n_packed);
+                         if (nread != 0) {
+                             packed.resize(std::max<size_t>(1, n_packed));
+                             nread = llama_state_seq_load_file(ctx_tgt, filepath.c_str(), slot->id, packed.data(), packed.size(), &n_packed);
+                         }
++                        llama_kaimera_bytes_mode(false);
+                         if (nread == 0) {
+                             throw std::runtime_error("No available space in KV cache or invalid slot save file");
+                         }
+@@ -6036,6 +6040,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_save(const ser
+         task.slot_action.id_slot  = id_slot;
+         task.slot_action.filename = filename;
+         task.slot_action.filepath = filepath;
++        task.slot_action.bytes    = request_data.value("bytes", false);   // KAIMERA step three
+         rd.post_task(std::move(task));
+     }
+ 
+@@ -6072,6 +6077,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_restore(const
+         task.slot_action.id_slot  = id_slot;
+         task.slot_action.filename = filename;
+         task.slot_action.filepath = filepath;
++        task.slot_action.bytes    = request_data.value("bytes", false);   // KAIMERA step three
+         rd.post_task(std::move(task));
+     }
+ 
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+index e7bb04398..165b79a0b 100644
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -169,6 +169,7 @@ struct server_task {
+         int id_slot;
+         std::string filename;
+         std::string filepath;
++        bool bytes = false;   // KAIMERA step three: carry/read the K/V bytes (the RAM cell)
+     };
+     slot_action slot_action;
+ 
 -- 
 2.43.0
 
