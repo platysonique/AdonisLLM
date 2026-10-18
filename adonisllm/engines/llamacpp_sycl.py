@@ -291,6 +291,8 @@ class LlamaCppSyclEngine(Engine):
             # for the NEW tokens instead of re-prefilling the whole thing each turn.
             "--cache-reuse", str(opts.get("cache_reuse", 256)),
         ]
+        if opts.get("kv_unified"):
+            flags += ["-kvu"]           # one pool of cells shared by every slot
         if opts.get("reranker"):
             # Reranker: --reranking = embedding mode + RANK pooling (verified
             # in server-context.cpp — post_rerank requires exactly this). No
@@ -443,6 +445,12 @@ class LlamaCppSyclEngine(Engine):
             self.loaded_slots = int(flags[flags.index("-np") + 1])
         except (ValueError, IndexError):
             self.loaded_slots = 1
+        # Without -kvu each slot gets its own share of the cells: llama.cpp sets
+        # a sequence's context to n_ctx / n_seq_max (llama-context: n_ctx_seq),
+        # and that share is the context a CONVERSATION actually has, which is
+        # what the managed-context budget must measure against.
+        if self.loaded_ctx and self.loaded_slots > 1 and "-kvu" not in flags:
+            self.loaded_ctx = self.loaded_ctx // self.loaded_slots
         # Same rule as the context: report what the CHILD actually got, read
         # back out of its own argv. A console that shows the box you last
         # ticked rather than the flag that is running is a console that lies.
@@ -870,6 +878,66 @@ class LlamaCppSyclEngine(Engine):
             results = r.json().get("results", [])
         return sorted(results, key=lambda x: x.get("relevance_score", 0.0),
                       reverse=True)
+
+    # ---- fold pre-read on ONE server (his design 2026-10-17; this shape 2026-10-18) --
+    async def preread(self, req: GenerationRequest) -> dict:
+        """Read the folded conversation into the slot the live conversation is
+        NOT in, so the next request lands on it and reads only its own tail.
+
+        One child, two slots (-np 2). The live slot is the one that served the
+        latest task (GET /slots, highest id_task); the other is the target and
+        is named by id_slot, because left to choose, the child would match the
+        fold's shared head against the live slot and evict the live tail. After
+        the pre-read the child's own rule (server-context.cpp, "selected slot by
+        LCP similarity") sends the next request to the slot holding the fold:
+        it shares the whole fold, the live slot shares only the head.
+
+        No lock here: a reply in flight keeps streaming while the read batches
+        beside it (measured 2026-10-18: the reply slows, it never waits). Reads
+        toks[:-1] so the request's own last token is left to it, as Kaimera does.
+        """
+        import time as _time
+        if not self.loaded_model:
+            return {"skipped": "no model loaded"}
+        if int(self.loaded_slots or 1) < 2:
+            return {"skipped": "needs two slots (parallel=2)"}
+        t0 = _time.monotonic()
+        async with httpx.AsyncClient(timeout=None) as client:
+            r = await client.get(f"{self._base}/slots")
+            r.raise_for_status()
+            slots = r.json()
+            live = max(slots, key=lambda x: x.get("id_task", -1))
+            others = [x for x in slots
+                      if x["id"] != live["id"] and not x.get("is_processing")]
+            if not others:
+                return {"skipped": "no free slot beside the live one"}
+            sid = min(others, key=lambda x: x.get("n_prompt_tokens", 0))["id"]
+            if req.prompt is not None:
+                prompt = req.prompt
+            else:
+                r = await client.post(f"{self._base}/apply-template",
+                                      json=self._payload(req, False))
+                r.raise_for_status()
+                prompt = r.json()["prompt"]
+            r = await client.post(f"{self._base}/tokenize",
+                                  json={"content": prompt, "add_special": True})
+            r.raise_for_status()
+            toks = list(r.json().get("tokens", []))
+            if len(toks) < 2:
+                return {"skipped": "empty fold"}
+            r = await client.post(f"{self._base}/completion", json={
+                "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
+            if r.status_code >= 400:
+                self.last_error = _child_error(r.status_code, r.text)
+                return {"failed": self.last_error, "slot": sid}
+            t = r.json().get("timings") or {}
+        out = {"slot": sid, "live_slot": live["id"], "tokens": len(toks),
+               "read": t.get("prompt_n"), "seconds": round(_time.monotonic() - t0, 1)}
+        self.last_preread = out
+        self.last_decision = (f"fold pre-read: {len(toks)} tokens into slot {sid} "
+                              f"({t.get('prompt_n')} read, {out['seconds']} s); "
+                              f"live slot {live['id']}")
+        return out
 
     # ---- managed context -------------------------------------------------
     def _shift_state(self) -> str:
