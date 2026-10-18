@@ -200,6 +200,7 @@ class Engine(abc.ABC):
 
     name: str = "base"
     last_error: str | None = None   # most recent load/runtime failure, for honest UI
+    preread_running: bool = False   # a fold pre-read (or park) is reading on this engine right now
     last_used: float | None = None  # monotonic ts of last inference (eviction hints)
 
     @property

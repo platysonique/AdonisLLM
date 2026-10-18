@@ -764,7 +764,11 @@ class KaimeraEngine(Engine):
             self._slot_used[sid] = self._tick
         if self._evicts(sid, toks):
             await self._forget_slot(sid, client)      # both children agree: empty
-        fname = await self._place_tokens(toks, sid, client)
+        self.preread_running = True           # her side reads this (brain/loop.py working_quietly, side_job.idle)
+        try:
+            fname = await self._place_tokens(toks, sid, client)
+        finally:
+            self.preread_running = False
         if fname is None:
             return {"failed": self.last_error, "slot": sid}
         self._drop_state_file(fname)
@@ -808,6 +812,7 @@ class KaimeraEngine(Engine):
                 await self._forget_slot(sid, client)
                 self._seq += 1
                 fname = f"kaimera_cell{self._seq}.bin"
+                self.preread_running = True       # the park is a pre-read too, for her side
                 try:
                     async with self._prefill_lock:
                         r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion", json={
@@ -822,6 +827,8 @@ class KaimeraEngine(Engine):
                     self._drop_state_file(fname)
                     await self._forget_slot(sid, client)
                     return {"failed": f"park failed ({type(e).__name__}: {e})", "slot": sid}
+                finally:
+                    self.preread_running = False
                 await self._forget_slot(sid, client)       # the pool holds nothing for the fold now
                 size = 0
                 try:

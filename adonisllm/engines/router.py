@@ -100,6 +100,7 @@ def available_engines() -> list[dict]:
                                         if eng.loaded_model else None),
             "last_error": eng.last_error,
             "last_decision": getattr(eng, "last_decision", None),
+            "preread_running": bool(getattr(eng, "preread_running", False)),   # her side's idle check reads this
         })
     return out
 

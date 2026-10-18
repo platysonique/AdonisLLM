@@ -956,8 +956,12 @@ class LlamaCppSyclEngine(Engine):
             toks = list(r.json().get("tokens", []))
             if len(toks) < 2:
                 return {"skipped": "empty fold"}
-            r = await client.post(f"{self._base}/completion", json={
-                "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
+            self.preread_running = True       # her side reads this (brain/loop.py working_quietly, side_job.idle)
+            try:
+                r = await client.post(f"{self._base}/completion", json={
+                    "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
+            finally:
+                self.preread_running = False
             if r.status_code >= 400:
                 self.last_error = _child_error(r.status_code, r.text)
                 return {"failed": self.last_error, "slot": sid}
