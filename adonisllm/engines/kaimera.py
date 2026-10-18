@@ -853,7 +853,13 @@ class KaimeraEngine(Engine):
             if x != y:
                 break
             n += 1
-        return n == len(held)
+        # The parked fold is the head + notes + tail the next request will carry
+        # verbatim; only its last token or two can differ (a question's end merges
+        # differently with what follows). Seen live 2026-10-18: a one-token
+        # difference at the end made the match fail and the fold was re-read in
+        # full (10.5 s). Nearly all of it matching is the fold; the child's own
+        # prefix reuse reads the rest.
+        return n >= max(len(held) - 16, int(len(held) * 0.95))
 
     async def _swap_in(self, sid: int, client: httpx.AsyncClient) -> bool:
         """The flip: the talker pulls the parked fold from RAM into slot `sid` with
