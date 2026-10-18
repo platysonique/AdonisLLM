@@ -260,8 +260,6 @@ class KaimeraEngine(Engine):
         # read on one slot can never take cells the talking slot is growing into —
         # and the pre-read of a fold no longer waits for the request in flight.
         self._split_cells = (opts.pop("kv_unified", None) is False)
-        self._prefill._kaimera_split_cells = self._split_cells
-        self._decode._kaimera_split_cells = self._split_cells
         if want_sycl and not isinstance(self._decode, _DecodeChildSycl):
             if self._decode.loaded_model:
                 await self._decode.unload()
@@ -270,6 +268,11 @@ class KaimeraEngine(Engine):
             if self._decode.loaded_model:
                 await self._decode.unload()
             self._decode = _DecodeChild()
+        # set AFTER the talker is chosen, so the flag lands on the child that launches
+        # (seen live 2026-10-18 05:1x: the flag went to the old Vulkan child and the
+        # SYCL talker came up with -kvu while the reader had split cells)
+        self._prefill._kaimera_split_cells = self._split_cells
+        self._decode._kaimera_split_cells = self._split_cells
         if s.kaimera_shared_weights or _os.environ.get("KAIMERA_V3") == "1":
             # v3 SHARED WEIGHTS: SYCL child exports its weight VRAM, the talking
             # child imports it as its own weight storage — one copy on the card.
