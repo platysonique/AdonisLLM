@@ -203,6 +203,7 @@ class KaimeraEngine(Engine):
         self._shared_kv = False
         self._split_cells = False                 # each slot its own cells (true overlap)
         self._cell: dict | None = None            # step three: a fold parked in RAM
+        self._park_slot: int | None = None        # the slot that keeps her head warm between folds
         self._busy_slot: int | None = None        # the slot a request is generating on
         self._slot_tokens: list[list[int] | None] = [None] * SHARED_KV_SLOTS   # what each slot holds
         self._slot_used = [0] * SHARED_KV_SLOTS
@@ -651,8 +652,11 @@ class KaimeraEngine(Engine):
             self.last_decision = f"render failed ({type(e).__name__}); plain decode"
         swapped = False
         if n_tok >= 2 and self._cell_matches(toks):
-            # step three: the parked fold becomes this conversation's cells now
-            sid = self._pick_slot(toks)
+            # step three: the parked fold becomes this conversation's cells now — in
+            # the live slot (the fold replaces the conversation it folded); the park
+            # slot keeps her warm head for the next fold
+            park = getattr(self, "_park_slot", None)
+            sid = [i for i in range(len(self._slot_tokens)) if i != park][0] if park is not None else self._pick_slot(toks)
             swapped = await self._swap_in(sid, client)
         else:
             sid = self._pick_slot(toks)
@@ -806,10 +810,17 @@ class KaimeraEngine(Engine):
                     return {"skipped": f"render failed ({type(e).__name__}: {e})"}
                 if n_tok < 2:
                     return {"skipped": "nothing to read"}
-                sid = self._pick_slot(toks)
-                if self._busy_slot is not None and sid == self._busy_slot:
-                    sid = [i for i in range(len(self._slot_tokens)) if i != self._busy_slot][0]
-                await self._forget_slot(sid, client)
+                # ONE PARK SLOT, HER HEAD KEPT WARM IN IT (worst case 2026-10-18: every
+                # pre-read re-read her 22,736-token head because the other slot was
+                # empty, 42K tokens in 112 s). The park slot is the one the live
+                # conversation is not in; after the park it is trimmed back to the
+                # head, not erased, so the next park reads only the note and the tail.
+                live = self._busy_slot if self._busy_slot is not None else self._pick_slot(toks)
+                sid = [i for i in range(len(self._slot_tokens)) if i != live][0]
+                self._park_slot = sid
+                held = self._slot_tokens[sid]
+                if held and not (len(held) <= len(toks) and all(a == b for a, b in zip(held, toks))):
+                    await self._forget_slot(sid, client)     # something else sits there: start clean
                 self._seq += 1
                 fname = f"kaimera_cell{self._seq}.bin"
                 self.preread_running = True       # the park is a pre-read too, for her side
@@ -829,7 +840,27 @@ class KaimeraEngine(Engine):
                     return {"failed": f"park failed ({type(e).__name__}: {e})", "slot": sid}
                 finally:
                     self.preread_running = False
-                await self._forget_slot(sid, client)       # the pool holds nothing for the fold now
+                # trim the park slot back to her head (the cells of the note and the
+                # tail are freed; the head's stay, warm, on both children)
+                head_n = min(len(toks) - 1, int(getattr(self._prefill, "reserve_resolved", 0) or 0))
+                kept = False
+                if head_n >= 256:
+                    try:
+                        async with self._prefill_lock:
+                            r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion", json={
+                                "prompt": toks[:head_n], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
+                            r.raise_for_status()
+                            self._seq += 1
+                            mirror = f"kaimera_h{self._seq}.bin"
+                            await self._slot_action(self._prefill, sid, "save", client, mirror)     # cells only
+                        await self._slot_action(self._decode, sid, "restore", client, mirror)
+                        self._drop_state_file(mirror)
+                        self._slot_tokens[sid] = toks[:head_n]
+                        kept = True
+                    except (httpx.HTTPError, KeyError):
+                        kept = False
+                if not kept:
+                    await self._forget_slot(sid, client)   # the pool holds nothing for the fold now
                 size = 0
                 try:
                     size = os.path.getsize(_fast_dir("kaimera_slots") / fname)
@@ -837,7 +868,8 @@ class KaimeraEngine(Engine):
                     pass
                 self._cell = {"file": fname, "tokens": toks[:-1], "n_tok": n_tok, "bytes": size}
                 out = {"parked": fname, "tokens": n_tok, "read": getattr(self, "last_prefill_n", None),
-                       "bytes": size, "seconds": round(_t.monotonic() - t0, 1)}
+                       "bytes": size, "seconds": round(_t.monotonic() - t0, 1),
+                       "park_slot": sid, "head_kept_warm": kept}
                 self.last_preread = out
                 self.last_decision = (f"fold parked in RAM: {n_tok} tok, {size/1e6:.0f} MB, "
                                       f"{out['seconds']} s (SYCL read {out['read']})")
