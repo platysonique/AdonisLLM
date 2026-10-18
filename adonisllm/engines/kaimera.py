@@ -202,6 +202,7 @@ class KaimeraEngine(Engine):
         #     stale side is erased before it is used again.
         self._shared_kv = False
         self._split_cells = False                 # each slot its own cells (true overlap)
+        self._cell: dict | None = None            # step three: a fold parked in RAM
         self._busy_slot: int | None = None        # the slot a request is generating on
         self._slot_tokens: list[list[int] | None] = [None] * SHARED_KV_SLOTS   # what each slot holds
         self._slot_used = [0] * SHARED_KV_SLOTS
@@ -278,10 +279,13 @@ class KaimeraEngine(Engine):
             # child imports it as its own weight storage — one copy on the card.
             wsock = str(s.run_dir / "kaimera_weights.sock")
             # v3 children run the v3-built binaries; single-engine stays on v2.
-            self._prefill.default_bin = ROOT / "vendor/llama.cpp/build-v3-sycl/bin/llama-server"
+            # ADONISLLM_KAIMERA_BUILD=s3 picks the step-three builds (the RAM cell:
+            # slot save/restore with "bytes": true); unset = the live builds.
+            _suffix = "-s3" if _os.environ.get("ADONISLLM_KAIMERA_BUILD") == "s3" else ""
+            self._prefill.default_bin = ROOT / f"vendor/llama.cpp/build-v3-sycl{_suffix}/bin/llama-server"
             self._decode.default_bin  = (ROOT / "vendor/llama.cpp/build-v3-sycl-ss/bin/llama-server"
                                          if want_sycl else
-                                         ROOT / "vendor/llama.cpp/build-v3-vulkan/bin/llama-server")
+                                         ROOT / f"vendor/llama.cpp/build-v3-vulkan{_suffix}/bin/llama-server")
             self._prefill._kaimera_weight_role = ("export", wsock)
             self._decode._kaimera_weight_role = ("import", wsock)
             # ...and ONE KV cache. At long context the KV, not the weights, is the
@@ -569,9 +573,12 @@ class KaimeraEngine(Engine):
     # on both sides. Equal again, always.
 
     async def _slot_action(self, child, sid: int, action: str, client: httpx.AsyncClient,
-                           fname: str | None = None) -> None:
+                           fname: str | None = None, bytes_: bool = False) -> None:
         url = f"http://127.0.0.1:{child.child_port}/slots/{sid}?action={action}"
-        r = await client.post(url, json={"filename": fname} if fname else None)
+        body = {"filename": fname} if fname else None
+        if body is not None and bytes_:
+            body["bytes"] = True          # KAIMERA step three: the RAM cell carries the K/V bytes
+        r = await client.post(url, json=body)
         r.raise_for_status()
 
     async def _forget_slot(self, sid: int, client: httpx.AsyncClient) -> None:
@@ -642,10 +649,16 @@ class KaimeraEngine(Engine):
         except (httpx.HTTPError, KeyError) as e:
             toks, n_tok = [], 0
             self.last_decision = f"render failed ({type(e).__name__}); plain decode"
-        sid = self._pick_slot(toks)
+        swapped = False
+        if n_tok >= 2 and self._cell_matches(toks):
+            # step three: the parked fold becomes this conversation's cells now
+            sid = self._pick_slot(toks)
+            swapped = await self._swap_in(sid, client)
+        else:
+            sid = self._pick_slot(toks)
         self._decode._force_slot = sid
         self._busy_slot = sid
-        if n_tok >= 2 and self._evicts(sid, toks):
+        if n_tok >= 2 and not swapped and self._evicts(sid, toks):
             await self._forget_slot(sid, client)          # both children agree: empty
         if n_tok < 2:
             # nothing to hand over. The Vulkan child will place this prompt itself,
@@ -657,6 +670,7 @@ class KaimeraEngine(Engine):
             return None, sid
         self.last_decision = (f"handoff engaged: prompt {n_tok} tok, slot {sid} — SYCL prefill → "
                               "shared KV (mirrored cell layout) → Vulkan decode"
+                              + (f" — swapped from the RAM cell in {self.last_swap['seconds']} s" if swapped and getattr(self, "last_swap", None) else "")
                               + (f" — SYCL read {self.last_prefill_n} new token(s)" if getattr(self, "last_prefill_n", None) is not None else ""))
         return fname, sid
 
@@ -761,6 +775,104 @@ class KaimeraEngine(Engine):
         self.last_decision = (f"fold pre-read: {n_tok} tok into slot {sid} in {out['seconds']} s "
                               f"(SYCL read {out['read']}){' beside the talker' if overlap else ''} — the next request lands on it")
         return out
+
+    # ---- FOLD-AND-FLIP, step three: THE RAM CELL (his design 2026-10-18) -----------
+    # "hold a copy of the conversation in actual RAM as an artificial cell; one engine
+    #  runs compaction in memory and swaps it in right when it's needed."
+    # PARK: the reader computes the fold in a slot, saves it WITH its bytes into a
+    # file in RAM (/dev/shm), and the slot is erased on both children — the pool
+    # holds nothing for the fold until it is due. SWAP: when a request renders to
+    # the parked fold's prefix, the TALKER restores the bytes into cells it
+    # allocates itself (no mirrored layout, so nothing it was growing into can be
+    # touched), then the reader adopts the talker's placement through the usual
+    # metadata handoff run in reverse. The pool stays shared (-kvu): the live
+    # conversation can use nearly all of it; the fold costs cells only from the
+    # moment of the swap. Needs the step-three builds (ADONISLLM_KAIMERA_BUILD=s3).
+    async def park(self, req: GenerationRequest) -> dict:
+        if not (self._shared_kv and self.loaded_model):
+            return {"skipped": "not shared-KV or nothing loaded"}
+        import time as _t
+        t0 = _t.monotonic()
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with self._decode_lock:                    # the compute still takes the lock (read gap)
+                try:
+                    prompt, n_tok = await self._rendered_prompt(req, client)
+                    toks = list(self._last_tokens)
+                except (httpx.HTTPError, KeyError) as e:
+                    return {"skipped": f"render failed ({type(e).__name__}: {e})"}
+                if n_tok < 2:
+                    return {"skipped": "nothing to read"}
+                sid = self._pick_slot(toks)
+                if self._busy_slot is not None and sid == self._busy_slot:
+                    sid = [i for i in range(len(self._slot_tokens)) if i != self._busy_slot][0]
+                await self._forget_slot(sid, client)
+                self._seq += 1
+                fname = f"kaimera_cell{self._seq}.bin"
+                try:
+                    async with self._prefill_lock:
+                        r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion", json={
+                            "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
+                        r.raise_for_status()
+                        try:
+                            self.last_prefill_n = int((r.json().get("timings") or {}).get("prompt_n") or 0)
+                        except Exception:
+                            self.last_prefill_n = None
+                        await self._slot_action(self._prefill, sid, "save", client, fname, bytes_=True)
+                except (httpx.HTTPError, KeyError) as e:
+                    self._drop_state_file(fname)
+                    await self._forget_slot(sid, client)
+                    return {"failed": f"park failed ({type(e).__name__}: {e})", "slot": sid}
+                await self._forget_slot(sid, client)       # the pool holds nothing for the fold now
+                size = 0
+                try:
+                    size = os.path.getsize(_fast_dir("kaimera_slots") / fname)
+                except OSError:
+                    pass
+                self._cell = {"file": fname, "tokens": toks[:-1], "n_tok": n_tok, "bytes": size}
+                out = {"parked": fname, "tokens": n_tok, "read": getattr(self, "last_prefill_n", None),
+                       "bytes": size, "seconds": round(_t.monotonic() - t0, 1)}
+                self.last_preread = out
+                self.last_decision = (f"fold parked in RAM: {n_tok} tok, {size/1e6:.0f} MB, "
+                                      f"{out['seconds']} s (SYCL read {out['read']})")
+                return out
+
+    def _cell_matches(self, toks: list[int]) -> bool:
+        cell = getattr(self, "_cell", None)
+        if not cell:
+            return False
+        held = cell["tokens"]
+        n = 0
+        for x, y in zip(held, toks):
+            if x != y:
+                break
+            n += 1
+        return n == len(held)
+
+    async def _swap_in(self, sid: int, client: httpx.AsyncClient) -> bool:
+        """The flip: the talker pulls the parked fold from RAM into slot `sid` with
+        its own allocator; the reader then adopts the talker's placement."""
+        cell = self._cell
+        self._cell = None
+        import time as _t
+        t0 = _t.monotonic()
+        try:
+            await self._forget_slot(sid, client)
+            await self._slot_action(self._decode, sid, "restore", client, cell["file"], bytes_=True)
+            self._seq += 1
+            mirror = f"kaimera_h{self._seq}.bin"
+            await self._slot_action(self._decode, sid, "save", client, mirror)       # metadata only
+            await self._slot_action(self._prefill, sid, "restore", client, mirror)   # the reverse mirror
+            self._drop_state_file(mirror)
+        except (httpx.HTTPError, KeyError) as e:
+            self._drop_state_file(cell["file"])
+            await self._forget_slot(sid, client)
+            self.last_decision = f"swap failed ({type(e).__name__}: {e}); plain read"
+            return False
+        self._drop_state_file(cell["file"])
+        self._slot_tokens[sid] = list(cell["tokens"])
+        self.last_swap = {"slot": sid, "tokens": cell["n_tok"], "bytes": cell["bytes"],
+                          "seconds": round(_t.monotonic() - t0, 2)}
+        return True
 
     async def _finish_and_release(self, fname: str | None, sid: int) -> None:
         """_shared_finish + release of the decode lock, as ONE un-cancellable unit.

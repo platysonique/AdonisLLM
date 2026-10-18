@@ -881,6 +881,21 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=f"{engine.name} has no pre-read")
         return await engine.preread(_GR(model=model, messages=msgs))
 
+    @app.post("/admin/context/park")
+    async def context_park(body: dict):
+        """Step three of fold-and-flip (his RAM cell, 2026-10-18): compute the fold now
+        and park it in RAM as bytes; the next request that starts with it swaps it
+        into the talker's own cells. Research trigger, same body as /preread."""
+        from ..engines.base import GenerationRequest as _GR
+        model = str(body.get("model") or "")
+        msgs = _as_messages(body.get("messages") or [])
+        if not model or not msgs:
+            raise HTTPException(status_code=400, detail="model and messages are required")
+        engine = await _resolve_engine(_GR(model=model, messages=msgs), autoload=False)
+        if not hasattr(engine, "park"):
+            raise HTTPException(status_code=400, detail=f"{engine.name} has no RAM cell")
+        return await engine.park(_GR(model=model, messages=msgs))
+
     @app.get("/admin/context/folds")
     async def list_folds(name: str | None = None):
         """What each managed model has folded away, and what the notes SAY.
@@ -1554,11 +1569,12 @@ def create_app() -> FastAPI:
             # the folded conversation is read into the engine's other slot NOW, in
             # the same gap, instead of on his next request. The next request renders
             # to the same prefix and lands on that slot; only the new tail is read.
-            if req_tpl is not None and hasattr(engine, "preread"):
+            _park = os.environ.get("ADONISLLM_FOLD_MODE") == "park" and hasattr(engine, "park")
+            if req_tpl is not None and (_park or hasattr(engine, "preread")):
                 import dataclasses as _dc
                 folded = _dc.replace(req_tpl, messages=_as_messages(
                     context_policy.apply_frozen(messages, fold)), stream=False)
-                got = await engine.preread(folded)
+                got = await (engine.park(folded) if _park else engine.preread(folded))
                 _PREREAD[name] = {**got, "notes": len(fold.notes)}
                 if "slot" in got and "failed" not in got:
                     log.info("context: fold pre-read into slot %s — %s tokens in %.1f s "
