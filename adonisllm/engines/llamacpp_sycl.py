@@ -282,7 +282,10 @@ class LlamaCppSyclEngine(Engine):
         # bytes are shared and must stay in the canonical layout.
         if role and role[0] == "import":
             env["KAIMERA_WEIGHT_IMPORT"] = role[1]
-            env["GGML_SYCL_ENABLE_OPT"] = "0"
+            # research knob 2026-10-18: ADONISLLM_TALKER_OPT=1 leaves the SYCL
+            # optimisation on for the importer (safe for Q1_0: it has no reorder path)
+            if os.environ.get("ADONISLLM_TALKER_OPT") != "1":
+                env["GGML_SYCL_ENABLE_OPT"] = "0"
         if kv_role and kv_role[0] == "import":
             env["KAIMERA_KV_IMPORT"] = kv_role[1]
         return env

@@ -150,7 +150,10 @@ class _DecodeChildSycl(LlamaCppSyclEngine):
     def _launch_flags(self, model_path: str, **opts):
         opts = {**opts, "gpu_layers": 999}     # a shared layer must live in VRAM
         if getattr(self, "_kaimera_kv_role", None) and "ubatch" not in opts:
-            opts = {**opts, "ubatch": SHARED_KV_DECODE_UBATCH}
+            # research knob 2026-10-18: ADONISLLM_TALKER_UBATCH overrides the small
+            # micro-batch the Vulkan talker used (isolating the SYCL talker's loss)
+            import os as _os
+            opts = {**opts, "ubatch": int(_os.environ.get("ADONISLLM_TALKER_UBATCH") or SHARED_KV_DECODE_UBATCH)}
         if getattr(self, "_kaimera_kv_role", None):
             opts = {**opts, "parallel": SHARED_KV_SLOTS}
         flags = super()._launch_flags(model_path, **opts)
