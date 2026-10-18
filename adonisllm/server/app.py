@@ -1545,11 +1545,19 @@ def create_app() -> FastAPI:
             # whether there is anything to do. Two separate mistakes would have
             # to line up for the over-folding to come back.
             try:
-                now = await engine.measure_prompt(
-                    {"messages": [engine._msg(m) for m in
-                                  _as_messages(context_policy.apply_frozen(messages, fold))]})
+                # MEASURE WHAT IS SENT: the tool schemas ride in every request
+                # (her head carries 43 of them, 7,412 tokens). Measured without
+                # them this guard under-counts by that much and returns in
+                # silence: the worst-case run of 2026-10-18 crossed the 70% line
+                # at 45,989 sent tokens and no note was ever written.
+                _probe = {"messages": [engine._msg(m) for m in
+                                       _as_messages(context_policy.apply_frozen(messages, fold))]}
+                if req_tpl is not None and getattr(req_tpl, "tools", None):
+                    _probe["tools"] = req_tpl.tools
+                now = await engine.measure_prompt(_probe)
                 if not context_policy.Budget(ctx=ctx, reserve=reserve, room=room,
                                              prompt_tokens=now).should_condense:
+                    log.info("context: not folding — measured %s of %s with the fold applied", now, ctx)
                     return
             except Exception:
                 pass                       # cannot measure -> fall through
