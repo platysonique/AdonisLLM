@@ -90,6 +90,7 @@ class LoadRequest(BaseModel):
     model_id_as: str | None = None   # the name apps ask for; blank = the file id
     parallel: int | None = None      # slots on one child (-np); 2 = fold-and-flip on one server
     kv_unified: bool | None = None   # one pool of cells for all slots (-kvu); off = each slot its own
+    decode_backend: str | None = None  # kaimera only: "sycl" = two SYCL children (talker imports over Level Zero); default Vulkan talker
     prosys: str | None = None        # prompt system, "none"/"" = none
     memory: str | None = None        # memory store,  "none"/"" = none
     # MANAGED CONTEXT (operator spec 2026-09-22). The model keeps itself inside
@@ -786,6 +787,7 @@ def create_app() -> FastAPI:
             "chat_template_file": body.chat_template_file,
             "chat_template_kwargs": body.chat_template_kwargs,
             "parallel": body.parallel, "kv_unified": body.kv_unified,
+            "decode_backend": body.decode_backend,
         }.items() if v is not None}
         if m.is_reranker:
             opts["reranker"] = True

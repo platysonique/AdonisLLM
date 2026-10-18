@@ -257,6 +257,15 @@ class LlamaCppSyclEngine(Engine):
         kv_role = getattr(self, "_kaimera_kv_role", None)    # v3 shared KV
         if kv_role and kv_role[0] == "export":
             env["KAIMERA_KV_EXPORT"] = kv_role[1]
+        # Kaimera on TWO SYCL children (his design 2026-10-18): this child is the
+        # importer, reading the other SYCL child's weights and KV over dma-buf
+        # through Level Zero. The reorder optimisation stays off here too: the
+        # bytes are shared and must stay in the canonical layout.
+        if role and role[0] == "import":
+            env["KAIMERA_WEIGHT_IMPORT"] = role[1]
+            env["GGML_SYCL_ENABLE_OPT"] = "0"
+        if kv_role and kv_role[0] == "import":
+            env["KAIMERA_KV_IMPORT"] = kv_role[1]
         return env
 
     def _launch_flags(self, model_path: str, **opts) -> list[str]:

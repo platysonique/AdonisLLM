@@ -137,6 +137,37 @@ class _DecodeChild(LlamaCppVulkanEngine):
         return flags + ["--slot-save-path", str(slot_dir), "--cache-ram", "0"]
 
 
+class _DecodeChildSycl(LlamaCppSyclEngine):
+    """Kaimera on TWO SYCL children (his design 2026-10-18: "can we run two sycls on
+    kaimera instead of s and k?"). The talking child is a second SYCL process that
+    IMPORTS the reading child's weights and KV over dma-buf through Level Zero —
+    the same one-copy shape as the Vulkan child, with no second runtime on the
+    card. It runs the build that carries the SYCL importer (build-v3-sycl-ss), so
+    her tagger's binaries are never touched."""
+    name = "kaimera_decode_sycl"
+    child_port = 11515          # 11514 is the CPU child
+
+    def _launch_flags(self, model_path: str, **opts):
+        opts = {**opts, "gpu_layers": 999}     # a shared layer must live in VRAM
+        if getattr(self, "_kaimera_kv_role", None) and "ubatch" not in opts:
+            opts = {**opts, "ubatch": SHARED_KV_DECODE_UBATCH}
+        if getattr(self, "_kaimera_kv_role", None):
+            opts = {**opts, "parallel": SHARED_KV_SLOTS}
+        flags = super()._launch_flags(model_path, **opts)
+        if getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags:
+            flags = flags + ["-kvu"]     # ONE pool of cells for all slots
+        if "--mmproj" in flags:          # text-only talker, same reason as the Vulkan child
+            i = flags.index("--mmproj")
+            del flags[i:i + 2]
+        s = get_settings()
+        slot_dir = s.run_dir / "kaimera_slots"
+        slot_dir.mkdir(parents=True, exist_ok=True)
+        if "--slot-save-path" in flags:
+            i = flags.index("--slot-save-path")
+            del flags[i:i + 2]
+        return flags + ["--slot-save-path", str(slot_dir), "--cache-ram", "0"]
+
+
 # Measured break-even (docs/KAIMERA_ENGINE.md): at 4B the handoff pays for
 # itself from ~600 prompt tokens; at 8B/820 it clearly wins. Below the line,
 # save+restore costs more than SYCL prefill saves — go straight to decode.
@@ -216,13 +247,26 @@ class KaimeraEngine(Engine):
             self._prefill._kaimera_sock = None
             self._decode._kaimera_sock = None
         s = get_settings()
+        # Which child talks: Vulkan (the September shape) or a second SYCL child
+        # (his 2026-10-18 design). Chosen per load: {"decode_backend": "sycl"}.
+        want_sycl = str(opts.pop("decode_backend", "") or "").lower() == "sycl"
+        if want_sycl and not isinstance(self._decode, _DecodeChildSycl):
+            if self._decode.loaded_model:
+                await self._decode.unload()
+            self._decode = _DecodeChildSycl()
+        elif not want_sycl and not isinstance(self._decode, _DecodeChild):
+            if self._decode.loaded_model:
+                await self._decode.unload()
+            self._decode = _DecodeChild()
         if s.kaimera_shared_weights or _os.environ.get("KAIMERA_V3") == "1":
-            # v3 SHARED WEIGHTS: SYCL child exports its weight VRAM, Vulkan
+            # v3 SHARED WEIGHTS: SYCL child exports its weight VRAM, the talking
             # child imports it as its own weight storage — one copy on the card.
             wsock = str(s.run_dir / "kaimera_weights.sock")
             # v3 children run the v3-built binaries; single-engine stays on v2.
             self._prefill.default_bin = ROOT / "vendor/llama.cpp/build-v3-sycl/bin/llama-server"
-            self._decode.default_bin  = ROOT / "vendor/llama.cpp/build-v3-vulkan/bin/llama-server"
+            self._decode.default_bin  = (ROOT / "vendor/llama.cpp/build-v3-sycl-ss/bin/llama-server"
+                                         if want_sycl else
+                                         ROOT / "vendor/llama.cpp/build-v3-vulkan/bin/llama-server")
             self._prefill._kaimera_weight_role = ("export", wsock)
             self._decode._kaimera_weight_role = ("import", wsock)
             # ...and ONE KV cache. At long context the KV, not the weights, is the
