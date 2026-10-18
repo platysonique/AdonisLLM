@@ -47,7 +47,7 @@ from .base import (
     StreamDelta,
 )
 from ..brain import context_policy
-from .llamacpp_sycl import LlamaCppSyclEngine
+from .llamacpp_sycl import LlamaCppSyclEngine, _fast_dir
 from .llamacpp_vulkan import LlamaCppVulkanEngine
 
 
@@ -83,8 +83,7 @@ class _PrefillChild(LlamaCppSyclEngine):
         if (getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags
                 and not getattr(self, "_kaimera_split_cells", False)):
             flags = flags + ["-kvu"]     # ONE pool of cells for all slots
-        slot_dir = s.run_dir / "kaimera_slots"
-        slot_dir.mkdir(parents=True, exist_ok=True)
+        slot_dir = _fast_dir("kaimera_slots")      # in memory, never the SATA disk (2026-10-18)
         flags = flags + ["--slot-save-path", str(slot_dir)]
         if getattr(self, "_kaimera_kv_role", None) and "--cache-ram" not in flags:
             # SHARED KV: the server's host-RAM prompt cache must be OFF here too.
@@ -125,8 +124,7 @@ class _DecodeChild(LlamaCppVulkanEngine):
             i = flags.index("--mmproj")
             del flags[i:i + 2]              # remove the flag and its path arg
         s = get_settings()
-        slot_dir = s.run_dir / "kaimera_slots"
-        slot_dir.mkdir(parents=True, exist_ok=True)
+        slot_dir = _fast_dir("kaimera_slots")      # in memory, never the SATA disk (2026-10-18)
         # Disable the server prompt cache on the DECODE child. It is on by
         # default and, on every new task, saves the idle slot and then CLEARS it
         # (server-context.cpp get_available_slot) — which wipes the KV we just
@@ -163,8 +161,7 @@ class _DecodeChildSycl(LlamaCppSyclEngine):
             i = flags.index("--mmproj")
             del flags[i:i + 2]
         s = get_settings()
-        slot_dir = s.run_dir / "kaimera_slots"
-        slot_dir.mkdir(parents=True, exist_ok=True)
+        slot_dir = _fast_dir("kaimera_slots")      # in memory, never the SATA disk (2026-10-18)
         if "--slot-save-path" in flags:
             i = flags.index("--slot-save-path")
             del flags[i:i + 2]
@@ -547,7 +544,7 @@ class KaimeraEngine(Engine):
             # The slot file has served its purpose; leaving them behind fills
             # the slot dir (tmpfs) at ~60MB per v0 handoff.
             try:
-                os.unlink(get_settings().run_dir / "kaimera_slots" / fname)
+                os.unlink(_fast_dir("kaimera_slots") / fname)
             except OSError:
                 pass
         return ok
@@ -803,7 +800,7 @@ class KaimeraEngine(Engine):
 
     def _drop_state_file(self, fname: str) -> None:
         try:
-            os.unlink(get_settings().run_dir / "kaimera_slots" / fname)
+            os.unlink(_fast_dir("kaimera_slots") / fname)
         except OSError:
             pass
 

@@ -127,13 +127,27 @@ def _oneapi_env(setvars: str) -> dict[str, str]:
     return _ONEAPI_ENV
 
 
-def _slot_dir(engine_name: str):
-    """Where a child may write slot state. Created on demand; erase writes
-    nothing, but llama.cpp refuses every slot action unless the path is set."""
-    from ..config import get_settings
-    d = get_settings().run_dir / "slots" / engine_name
+def _fast_dir(name: str):
+    """A directory for state files that must never touch the SATA disk.
+
+    FOUND 2026-10-18 05:3x: run/kaimera_slots sat on the SSD, so every Kaimera
+    handoff wrote a 150-785 MB checkpoint file at the disk's 24-45 MB/s and read
+    it back — 40 to 160 s per handoff, and the disk traffic starved her voice to
+    3-6x real time. The handoff was designed for tmpfs; this puts it there.
+    /dev/shm (48 GB on this box) first, the run dir only as a last resort."""
+    import os as _os
+    base = Path("/dev/shm")
+    if base.is_dir() and _os.access(base, _os.W_OK):
+        d = base / "adonisllm" / name
+    else:
+        d = get_settings().run_dir / name
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _slot_dir(engine_name: str):
+    """Per-engine slot-save directory, in memory (see _fast_dir)."""
+    return _fast_dir(f"slots/{engine_name}")
 
 
 class LlamaCppSyclEngine(Engine):
