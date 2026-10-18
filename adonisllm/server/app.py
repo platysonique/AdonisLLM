@@ -1481,7 +1481,7 @@ def create_app() -> FastAPI:
         async def one(text: str) -> str:
             sub = GenerationRequest(
                 model=writer._model or "", messages=[
-                    _CM(role="system", content=context_policy.CONDENSE_INSTRUCTION),
+                    _CM(role="system", content=_condense_instruction()),
                     _CM(role="user", content=text)],
                 sampling=_SP(max_tokens=int(budget), temperature=0.0),
                 extra={"internal": True})
@@ -1562,10 +1562,35 @@ def create_app() -> FastAPI:
             except Exception:
                 pass                       # cannot measure -> fall through
             writer, who = await _condense_engine(engine)
+            # FOLD-TO (worst case 2026-10-18): one minimal note left a 90K
+            # conversation at 88K folded, and the RAM cell parked all of it in 7
+            # minutes. ADONISLLM_FOLD_TO=0.45 keeps adding notes in this same gap
+            # until the folded prompt measures at or under that share of the
+            # window (or nothing old enough is left). Each note stays bounded.
+            _fold_to = 0.0
+            try:
+                _fold_to = float(os.environ.get("ADONISLLM_FOLD_TO") or 0)
+            except ValueError:
+                _fold_to = 0.0
             added = await _extend_fold(engine, writer, who, messages, fold,
                                        keep_last=_KEEP_LAST)
             if added is None:
                 return
+            if _fold_to > 0:
+                for _extra in range(12):           # bounded: at most 12 more notes in one gap
+                    try:
+                        _now = await engine.measure_prompt({
+                            "messages": [engine._msg(m) for m in
+                                         _as_messages(context_policy.apply_frozen(messages, fold))],
+                            **({"tools": req_tpl.tools} if req_tpl is not None and getattr(req_tpl, "tools", None) else {})})
+                    except Exception:
+                        break
+                    if _now <= ctx * _fold_to:
+                        break
+                    more = await _extend_fold(engine, writer, who, messages, fold, keep_last)
+                    if more is None:
+                        break
+                log.info("context: fold-to %.2f — %d note(s) cover %d tokens", _fold_to, len(fold.notes), fold.covered_tokens)
             _FOLD[name] = fold
             _CONDENSE_SECONDS[name] = time.monotonic() - t_trigger
             _CONDENSE_ALERTED.pop(name, None)
@@ -1658,6 +1683,20 @@ def create_app() -> FastAPI:
                         tool_call_id=m.get("tool_call_id"))
             out.append(m)
         return out
+
+    def _condense_instruction() -> str:
+        """The note's instruction: his file when ADONISLLM_CONDENSE_INSTRUCTION_FILE
+        names one (her own words about what her memory must keep, read fresh each
+        time so he can edit it live), else the engine's generic one."""
+        f = os.environ.get("ADONISLLM_CONDENSE_INSTRUCTION_FILE")
+        if f:
+            try:
+                t = open(f, encoding="utf-8").read().strip()
+                if t:
+                    return t
+            except OSError as exc:
+                log.warning("context: instruction file %s unreadable (%s); engine's own used", f, exc)
+        return context_policy.CONDENSE_INSTRUCTION
 
     async def _extend_fold(engine, writer, who, messages, fold, keep_last: int):
         """Fold ONE more bounded slice into a NEW note. Existing notes are
