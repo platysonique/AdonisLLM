@@ -1584,7 +1584,10 @@ def create_app() -> FastAPI:
                     context_policy.apply_frozen(messages, fold)), stream=False)
                 got = await (engine.park(folded) if _park else engine.preread(folded))
                 _PREREAD[name] = {**got, "notes": len(fold.notes)}
-                if "slot" in got and "failed" not in got:
+                if "parked" in got:
+                    log.info("context: fold parked in RAM — %s tokens, %.0f MB, %.1f s (SYCL read %s); the next request swaps it in",
+                             got.get("tokens"), (got.get("bytes") or 0) / 1e6, got.get("seconds") or 0, got.get("read"))
+                elif "slot" in got and "failed" not in got:
                     log.info("context: fold pre-read into slot %s — %s tokens in %.1f s "
                              "(SYCL read %s); the next request lands on it",
                              got["slot"], got["tokens"], got["seconds"], got.get("read"))
