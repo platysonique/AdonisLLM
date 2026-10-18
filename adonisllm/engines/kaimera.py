@@ -825,6 +825,7 @@ class KaimeraEngine(Engine):
                 fname = f"kaimera_cell{self._seq}.bin"
                 self.preread_running = True       # the park is a pre-read too, for her side
                 try:
+                  try:
                     async with self._prefill_lock:
                         r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion", json={
                             "prompt": toks[:-1], "n_predict": 0, "cache_prompt": True, "id_slot": sid})
@@ -834,10 +835,20 @@ class KaimeraEngine(Engine):
                         except Exception:
                             self.last_prefill_n = None
                         await self._slot_action(self._prefill, sid, "save", client, fname, bytes_=True)
-                except (httpx.HTTPError, KeyError) as e:
+                  except (httpx.HTTPError, KeyError) as e:
                     self._drop_state_file(fname)
                     await self._forget_slot(sid, client)
                     return {"failed": f"park failed ({type(e).__name__}: {e})", "slot": sid}
+                  except asyncio.CancelledError:
+                    # her words won: the half-read park slot is erased on both
+                    # children (its cells go back to the pool) and the file dropped
+                    self._drop_state_file(fname)
+                    try:
+                        async with httpx.AsyncClient(timeout=30) as c2:
+                            await self._forget_slot(sid, c2)
+                    except Exception:
+                        pass
+                    raise
                 finally:
                     self.preread_running = False
                 # trim the park slot back to her head (the cells of the note and the

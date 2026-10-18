@@ -1618,6 +1618,10 @@ def create_app() -> FastAPI:
                              got["slot"], got["tokens"], got["seconds"], got.get("read"))
                 else:
                     log.warning("context: fold pre-read did not happen: %s", got)
+        except asyncio.CancelledError:
+            _CONDENSE_INFLIGHT.pop(name, None)
+            log.info("context: fold work on %s stopped for a request; it resumes in the next gap", name)
+            raise
         except Exception as exc:
             if not _CONDENSE_ALERTED.get(name):
                 _CONDENSE_ALERTED[name] = True
@@ -1656,13 +1660,29 @@ def create_app() -> FastAPI:
         # next request -- MEASURED 2026-09-22: it re-folded on every turn and the
         # freeze bought nothing (115 s where the frozen path costs 2.5 s).
         snapshot = list(_ARRIVED.get(engine.name) or req.messages or [])
-        asyncio.get_running_loop().create_task(
+        _CONDENSE_TASK[engine.name] = asyncio.get_running_loop().create_task(
             _condense_in_read_gap(engine, snapshot, ctx,
                                   int(info.get("reserve") or 0),
                                   int(info.get("room") or 512),
                                   time.monotonic(), req_tpl=req))
 
     _FOLD: dict[str, context_policy.FrozenFold] = {}
+    _CONDENSE_TASK: dict[str, asyncio.Task] = {}   # the gap's note/park, so a request can make it yield
+
+    def _yield_condense(engine) -> bool:
+        """HER WORDS WIN (his law 2026-09-21: a slow task never holds her). A note
+        being written, or a fold being parked, is background work on the one
+        model; a person's message cancels it — the child's generation stops
+        when its request is closed — and the fold carries on from where it was
+        in the next gap (notes chain; a half-written note is simply dropped).
+        Measured need 2026-10-18 run 4: messages landing inside the notes waited
+        up to 66 s."""
+        t = _CONDENSE_TASK.get(engine.name)
+        if t is not None and not t.done():
+            t.cancel()
+            log.info("context: note/park yielded to a request on %s", engine.name)
+            return True
+        return False
     # fold-and-flip: the last gap pre-read per engine (slot, tokens, seconds, read)
     _PREREAD: dict[str, dict] = {}
     # The last UNFOLDED message list seen per engine. The background fold must
@@ -1743,6 +1763,8 @@ def create_app() -> FastAPI:
         info = {"managed": False}
         if not getattr(engine, "manage_context", False):
             return info
+        if not (req.extra or {}).get("internal"):
+            _yield_condense(engine)            # her words win over a note or a park in progress
         ctx = int(getattr(engine, "loaded_ctx", 0) or 0)
         reserve = await engine.ensure_reserve(req)
         room = context_policy.answer_room(
