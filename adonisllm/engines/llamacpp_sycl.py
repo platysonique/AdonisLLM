@@ -172,7 +172,20 @@ class LlamaCppSyclEngine(Engine):
     loaded_reasoning: str | None = None            # --reasoning the child got
     loaded_reasoning_effort: str | None = None     # --reasoning-effort, if any
     loaded_reasoning_budget: str | None = None     # --reasoning-budget, if any
-    default_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
+    # THE BUILD THIS ENGINE RUNS (his order 2026-11-01: "it should definitely be
+    # also the standalone version"): the same October build Kaimera's reader
+    # runs — upstream 547208d of 2026-10-17 with the restored ESIMD FFN kernels
+    # and October's SYCL work — not the September 1 build in build/ that this
+    # path pointed at until today (0.3.0-dev, commit b0c461455, upstream base
+    # 2026-08-31). ADONISLLM_KAIMERA_BUILD=s3 picks the step-three build exactly
+    # as kaimera.py:285 does, so both engines always run the same binary. The
+    # September build stays as the LAST fallback in _find_binary so a box
+    # without the October builds still starts. All 33 flags this engine passes
+    # were checked against the October build's --help on 2026-11-01.
+    _SYCL_BUILD = ("build-v3-sycl-s3" if os.environ.get("ADONISLLM_KAIMERA_BUILD") == "s3"
+                   else "build-v3-sycl")
+    default_bin = ROOT / "vendor" / "llama.cpp" / _SYCL_BUILD / "bin" / "llama-server"
+    september_bin = ROOT / "vendor" / "llama.cpp" / "build" / "bin" / "llama-server"
     child_port = _INTERNAL_PORT
 
     def __init__(self) -> None:
@@ -185,7 +198,7 @@ class LlamaCppSyclEngine(Engine):
     def _find_binary(self) -> str | None:
         s = get_settings()
         for cand in (s.llama_server_bin, str(self.default_bin),
-                     shutil.which("llama-server")):
+                     str(self.september_bin), shutil.which("llama-server")):
             if cand and Path(cand).exists():
                 return str(cand)
         return None
