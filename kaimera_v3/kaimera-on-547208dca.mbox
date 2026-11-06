@@ -1,7 +1,7 @@
 From ecf45add46a40b06e4b22bf784d8bd1549dac771 Mon Sep 17 00:00:00 2001
 From: Adonis <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 01:16:01 -0500
-Subject: [PATCH 1/4] Kaimera v2+v3 ported onto upstream 547208dca
+Subject: [PATCH 1/5] Kaimera v2+v3 ported onto upstream 547208dca
  (2026-10-17): shared weights + shared KV + dma-buf import re-placed into the
  split Vulkan sources (ggml-vulkan.cpp / -types.h), SYCL exporter merged with
  upstream's DNNL and BMG-G31 changes, flash_attn masked-cells fix, llama-side
@@ -1864,7 +1864,7 @@ index bc93c6f9e..d17ca8a38 100644
 From 8bd59c456fb57535a87e3392684086c17554f46c Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 04:47:39 -0500
-Subject: [PATCH 2/4] Kaimera v3 on two SYCL children: a Level Zero dma-buf
+Subject: [PATCH 2/5] Kaimera v3 on two SYCL children: a Level Zero dma-buf
  importer in ggml-sycl (twin of the Vulkan importer), the loader and KV cache
  finding it by name; GGML_SYCL_QUEUE_PRIORITY=low|high on every SYCL queue
  (the model can be lowered under her voice on i915).
@@ -2333,7 +2333,7 @@ index d17ca8a38..336e35534 100644
 From 790be63a64a09f366e2ba63e921c3a4e9d8e5526 Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 14:30:26 -0500
-Subject: [PATCH 3/4] Kaimera step three, the RAM cell (his design 2026-10-18):
+Subject: [PATCH 3/5] Kaimera step three, the RAM cell (his design 2026-10-18):
  slot save/restore with "bytes": true carries the K/V bytes on a shared-KV
  child and restores them into cells the restoring child allocates itself (KMRB
  header beside KMRC).
@@ -2594,7 +2594,7 @@ index e7bb04398..165b79a0b 100644
 From 7a1fd205db6bc128da012fb9102d5a9c08d34acb Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Thu, 5 Nov 2026 20:12:11 -0600
-Subject: [PATCH 4/4] Kaimera hold gate (THE ORDER step 1, 2026-11-05): her
+Subject: [PATCH 4/5] Kaimera hold gate (THE ORDER step 1, 2026-11-05): her
  voice takes the card through one shared signal, /dev/shm/rozi_gpu_hold.
  Before every llama_process decode the child checks ASK > FREE; if held it
  syncs, writes ACK and waits (8 s safety cap). BUSY words let an idle child
@@ -2704,6 +2704,136 @@ index 7f6920d4f..65342da0c 100644
          int ret = 0;
          queue_tasks.yield_to_queue([&]() {
              ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
+-- 
+2.43.0
+
+
+From b8fb3520a53163a1e3f145ca9b73522698c8574a Mon Sep 17 00:00:00 2001
+From: platysonique <platysonique@gmail.com>
+Date: Thu, 5 Nov 2026 20:28:47 -0600
+Subject: [PATCH 5/5] Kaimera hold gate, two fixes found in the Coordinator's
+ 180K run (2026-11-05): (1) BUSY cleared whenever an update pass released the
+ last working slot (it stayed 1 after a request, so her voice waited its full
+ second); (2) the SYCL reader honours the hold BETWEEN LAYERS (before each
+ FLASH_ATTN_EXT / GATED_DELTA_NET it waits for the card, then checks the
+ shared words) - one 512-token read step at 180K is ~10 s, too long to wait
+ for.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-sycl/ggml-sycl.cpp | 51 ++++++++++++++++++++++++++++++++
+ tools/server/server-context.cpp  | 13 ++++++++
+ 2 files changed, 64 insertions(+)
+
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index a7f645d11..d02557472 100644
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -6726,8 +6726,54 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
+     return skip;
+ }
+ 
++// ---- KAIMERA HOLD GATE, inside a step (THE ORDER step 1, 2026-11-05) ----
++// The server's gate sits between steps; at 180K one 512-token read step is ~10 s, too long for
++// her voice to wait. Here the reader stops between LAYERS: before each layer's mixing op (flash
++// attention or the gated delta net) it lets the card finish what it was given, then honours a
++// hold on the same shared words (/dev/shm/rozi_gpu_hold, layout in tools/server/server-context.cpp).
++// Only when KAIMERA_HOLD_FILE is set; costs one queue wait per layer then.
++#if !defined(_WIN32)
++#include <sys/mman.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <atomic>
++#include <thread>
++#include <chrono>
++struct kaimera_sycl_gate {
++    std::atomic<uint64_t> * w = nullptr;
++    int role = 0;
++    kaimera_sycl_gate() {
++        const char * path = getenv("KAIMERA_HOLD_FILE");
++        if (!path || !*path) return;
++        const char * r = getenv("KAIMERA_HOLD_ROLE");
++        role = (r && r[0] == '1') ? 1 : 0;
++        int fd = open(path, O_RDWR | O_CREAT, 0666);
++        if (fd < 0) return;
++        if (ftruncate(fd, 64) != 0 && lseek(fd, 0, SEEK_END) < 64) { close(fd); return; }
++        void * m = mmap(nullptr, 64, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        close(fd);
++        if (m != MAP_FAILED) w = reinterpret_cast<std::atomic<uint64_t> *>(m);
++    }
++    void at_layer(sycl::queue * q) {
++        q->wait();                                   // the card has done the layer before this one
++        const uint64_t ask = w[0].load();
++        if (ask <= w[1].load()) return;
++        w[2 + role].store(ask);                      // quiet: her voice may go
++        const auto t0 = std::chrono::steady_clock::now();
++        while (w[1].load() < ask) {
++            if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(8)) break;
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        }
++    }
++};
++static kaimera_sycl_gate & kaimera_sycl_hold() { static kaimera_sycl_gate g; return g; }
++#endif
++
+ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * sycl_ctx, ggml_cgraph * cgraph) {
+     ggml_sycl_set_main_device(sycl_ctx->device);
++#if !defined(_WIN32)
++    kaimera_sycl_gate & kgate = kaimera_sycl_hold();
++#endif
+ 
+     for (int i = 0; i < cgraph->n_nodes; i++) {
+         ggml_tensor * node = cgraph->nodes[i];
+@@ -6737,6 +6783,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+         if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+             continue;
+         }
++#if !defined(_WIN32)
++        if (kgate.w && !g_ggml_sycl_enable_graph && (node->op == GGML_OP_FLASH_ATTN_EXT || node->op == GGML_OP_GATED_DELTA_NET)) {
++            kgate.at_layer(sycl_ctx->stream());      // between layers: her voice can take the card here
++        }
++#endif
+ 
+         const int nodes_to_skip = ggml_sycl_fuse(*sycl_ctx, cgraph, i);
+         if (nodes_to_skip != 0) {
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 65342da0c..bd5ebc6e0 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -109,6 +109,7 @@ struct kaimera_hold_gate {
+ struct kaimera_hold_gate { void pause_if_held(llama_context *) {} void went_idle(llama_context *) {} };
+ #endif
+ static kaimera_hold_gate & kaimera_hold() { static kaimera_hold_gate g; return g; }
++static thread_local bool kaimera_slot_released = false;
+ 
+ static common_speculative_output_limits server_output_limits(const common_params & params) {
+     if (params.embedding ||
+@@ -659,6 +660,7 @@ struct server_slot {
+             GGML_ASSERT(task);
+ 
+             SLT_INF(*this, "stop processing: n_tokens = %d, truncated = %d\n", prompt.n_tokens(), truncated);
++            kaimera_slot_released = true;   // update_slots clears BUSY once no slot is working
+ 
+             t_last_used = ggml_time_us();
+ 
+@@ -3329,6 +3331,17 @@ private:
+ #endif
+ 
+     void update_slots() {
++        // her voice's hold: once a slot was released in this pass and none is working, the
++        // child is idle — say so (BUSY = 0), whichever way this pass returns
++        struct kaimera_idle_on_exit {
++            server_context_impl * self;
++            ~kaimera_idle_on_exit() {
++                if (!kaimera_slot_released) return;
++                kaimera_slot_released = false;
++                for (auto & sl : self->slots) { if (sl.is_processing()) return; }
++                kaimera_hold().went_idle(self->ctx_tgt);
++            }
++        } kaimera_idle_guard{this};
+ #ifdef DEBUG_TIMINGS
+         static int64_t t_prev = 0;
+         int64_t t_start = ggml_time_us();
 -- 
 2.43.0
 
