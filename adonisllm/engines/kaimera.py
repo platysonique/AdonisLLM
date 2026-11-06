@@ -208,6 +208,8 @@ class KaimeraEngine(Engine):
         self._shared_kv = False
         self._split_cells = False                 # each slot its own cells (true overlap)
         self._cell: dict | None = None            # step three: a fold parked in RAM
+        self._evicted: dict | None = None         # Step 2: a conversation the guard parked in RAM
+        self._bytes_ok = False
         self._park_slot: int | None = None        # the slot that keeps her head warm between folds
         self._busy_slot: int | None = None        # the slot a request is generating on
         self._slot_tokens: list[list[int] | None] = [None] * SHARED_KV_SLOTS   # what each slot holds
@@ -292,6 +294,9 @@ class KaimeraEngine(Engine):
             # (step three + the gate, THE ORDER step 1, 2026-11-05).
             _b = want_build or _os.environ.get("ADONISLLM_KAIMERA_BUILD")
             _suffix = {"s3": "-s3", "hold": "-hold"}.get(_b or "", "")
+            # the step-three bytes mode (a slot saved WITH its K/V) is in these builds only;
+            # the Step 2 guard parks a pushed-out conversation in RAM with it
+            self._bytes_ok = _suffix in ("-s3", "-hold")
             self._prefill.default_bin = ROOT / f"vendor/llama.cpp/build-v3-sycl{_suffix}/bin/llama-server"
             self._decode.default_bin  = (ROOT / "vendor/llama.cpp/build-v3-sycl-ss/bin/llama-server"
                                          if want_sycl else
@@ -468,6 +473,9 @@ class KaimeraEngine(Engine):
         await self._decode.unload()
         await self._prefill.unload()
         self._model = None
+        if self._evicted:                     # Step 2: a parked conversation dies with the load
+            self._drop_state_file(self._evicted["file"])
+            self._evicted = None
 
     # ---- the handoff -----------------------------------------------------
     async def _rendered_prompt(self, req: GenerationRequest,
@@ -673,8 +681,17 @@ class KaimeraEngine(Engine):
             park = getattr(self, "_park_slot", None)
             sid = [i for i in range(len(self._slot_tokens)) if i != park][0] if park is not None else self._pick_slot(toks)
             swapped = await self._swap_in(sid, client)
+        elif n_tok >= 2 and self._evicted_matches(toks):
+            # Step 2: the conversation the guard parked is back — make room, then swap
+            # its bytes in (no re-read of what it already held)
+            ev, self._evicted = self._evicted, None      # taken out FIRST: the guard may park another
+            sid = self._pick_slot(toks)
+            await self._guard_pool(sid, toks, req, client)
+            swapped = await self._swap_in(sid, client, ev)
         else:
             sid = self._pick_slot(toks)
+            if n_tok >= 2:
+                await self._guard_pool(sid, toks, req, client)
         self._decode._force_slot = sid
         self._busy_slot = sid
         if n_tok >= 2 and not swapped and self._evicts(sid, toks):
@@ -901,6 +918,96 @@ class KaimeraEngine(Engine):
                                       f"{out['seconds']} s (SYCL read {out['read']})")
                 return out
 
+    # ---- THE ORDER step 2 (2026-11-05): one conversation's memory is never pushed out ----
+    # Measured: on the one 200K pool a second conversation that does not fit beside the
+    # first made the reader clear the first on its own (10-31: Kilo re-read 171K, ~14 min;
+    # 11-02: the purge was never told to the talker, the mirror was refused, every slot was
+    # forgotten and 155K was read twice). With nothing in between the pool IS reused (11-05:
+    # first word 3.76 s at 180K, 43 new tokens read). So before a request goes into a slot,
+    # the engine itself makes room: a big conversation in another slot is PARKED in RAM with
+    # its bytes (step three's RAM cell) and erased on both children; a small one is erased on
+    # both. Nothing is ever cleared behind the talker's back, and the parked conversation is
+    # swapped back (about a second) when it returns.
+    GUARD_PARK_MIN = 8192          # smaller conversations are cheaper to re-read than to park
+    GUARD_REPLY_RESERVE = 4096     # room kept for the reply (capped; a client's huge max_tokens is not cells)
+    GUARD_BYTES_PER_TOKEN = 41_000 # measured 10-18: 88,503 tokens parked = 3,554,447,316 bytes
+    GUARD_PARK_KEEP_S = 3600       # a parked conversation not back within an hour is dropped
+
+    def _evicted_matches(self, toks: list[int]) -> bool:
+        ev = self._evicted
+        if not ev:
+            return False
+        import time as _t
+        if _t.monotonic() - ev.get("at", 0) > self.GUARD_PARK_KEEP_S:
+            self._drop_state_file(ev["file"])     # it never came back: give the RAM back
+            self._evicted = None
+            return False
+        held = ev["tokens"]
+        n = 0
+        for x, y in zip(held, toks):
+            if x != y:
+                break
+            n += 1
+        return n >= max(len(held) - 16, int(len(held) * 0.95))
+
+    async def _guard_pool(self, sid: int, toks: list[int], req: GenerationRequest,
+                          client: httpx.AsyncClient) -> None:
+        if self._split_cells:
+            return                     # each slot has its own cells: nothing can push another out
+        pool = int(self.loaded_ctx or 0)
+        if pool <= 0:
+            return
+        want = int(req.sampling.max_tokens or 0) or self.GUARD_REPLY_RESERVE
+        need = len(toks) + min(want, self.GUARD_REPLY_RESERVE) + 256
+        others = sorted(((i, len(h)) for i, h in enumerate(self._slot_tokens) if i != sid and h),
+                        key=lambda x: x[1])
+        used = sum(n for _, n in others)
+        import logging
+        log = logging.getLogger("adonisllm.kaimera")
+        for i, n in others:                       # smallest first: free the least memory needed
+            if used + need <= pool:
+                break
+            parked = False
+            if self._bytes_ok and n >= self.GUARD_PARK_MIN:
+                parked = await self._guard_park(i, client)
+            if not parked:
+                await self._forget_slot(i, client)
+            used -= n
+            self.guard_moves = getattr(self, "guard_moves", 0) + 1
+            self.last_guard = {"slot": i, "tokens": n, "parked": parked, "for_tokens": len(toks)}
+            log.warning("kaimera step 2 guard: slot %d (%d tokens) %s to make room for %d tokens in slot %d",
+                        i, n, "parked in RAM" if parked else "erased on both children", len(toks), sid)
+
+    async def _guard_park(self, i: int, client: httpx.AsyncClient) -> bool:
+        held = self._slot_tokens[i]
+        try:
+            free = os.statvfs(str(_fast_dir("kaimera_slots")))
+            if free.f_bavail * free.f_frsize < len(held) * self.GUARD_BYTES_PER_TOKEN * 1.5:
+                return False
+        except OSError:
+            return False
+        if self._evicted:                          # one parked conversation at a time
+            self._drop_state_file(self._evicted["file"])
+            self._evicted = None
+        self._seq += 1
+        fname = f"kaimera_guard{self._seq}.bin"
+        try:
+            async with self._prefill_lock:
+                await self._slot_action(self._prefill, i, "save", client, fname, bytes_=True)
+        except (httpx.HTTPError, KeyError):
+            self._drop_state_file(fname)
+            return False
+        size = 0
+        try:
+            size = os.path.getsize(_fast_dir("kaimera_slots") / fname)
+        except OSError:
+            pass
+        await self._forget_slot(i, client)
+        import time as _t
+        self._evicted = {"file": fname, "tokens": list(held), "n_tok": len(held) + 1, "bytes": size,
+                         "at": _t.monotonic()}
+        return True
+
     def _cell_matches(self, toks: list[int]) -> bool:
         cell = getattr(self, "_cell", None)
         if not cell:
@@ -919,11 +1026,13 @@ class KaimeraEngine(Engine):
         # prefix reuse reads the rest.
         return n >= max(len(held) - 16, int(len(held) * 0.95))
 
-    async def _swap_in(self, sid: int, client: httpx.AsyncClient) -> bool:
-        """The flip: the talker pulls the parked fold from RAM into slot `sid` with
-        its own allocator; the reader then adopts the talker's placement."""
-        cell = self._cell
-        self._cell = None
+    async def _swap_in(self, sid: int, client: httpx.AsyncClient, cell: dict | None = None) -> bool:
+        """The flip: the talker pulls the parked fold (or, for the Step 2 guard, the
+        conversation it parked) from RAM into slot `sid` with its own allocator; the
+        reader then adopts the talker's placement."""
+        if cell is None:
+            cell = self._cell
+            self._cell = None
         import time as _t
         t0 = _t.monotonic()
         try:
