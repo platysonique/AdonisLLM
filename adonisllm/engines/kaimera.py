@@ -251,6 +251,16 @@ class KaimeraEngine(Engine):
         # Both children must hold the same model with identical KV settings —
         # a KV-type mismatch would corrupt the handoff.
         import os as _os
+        # State files only mean something to the children that wrote them. A server that
+        # died mid-handoff left them in RAM (seen 2026-11-05: two 5 GB kaimera_h*.bin from
+        # the morning's server, 10 GB of /dev/shm that the Step 2 guard's free-space check
+        # then counts against a park). New children: start the folder empty.
+        for _f in _fast_dir("kaimera_slots").glob("kaimera_*.bin"):
+            try:
+                _f.unlink()
+            except OSError:
+                pass
+        self._evicted = None
         if _os.environ.get("KAIMERA_V2") == "1":
             # v2 zero-copy: children exchange KV VRAM over this socket instead
             # of the tmpfs slot file (gated until the correctness gates pass).
