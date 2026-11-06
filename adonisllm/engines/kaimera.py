@@ -302,7 +302,13 @@ class KaimeraEngine(Engine):
             # slot save/restore with "bytes": true); unset = the live builds.
             # ADONISLLM_KAIMERA_BUILD=hold picks the builds with her voice's hold gate
             # (step three + the gate, THE ORDER step 1, 2026-11-05).
+            # PROMOTED 2026-11-05 (Rozi's order, after both card passes): the hold builds
+            # are the default when they exist; "kaimera_build": "live" (or the env) picks the
+            # old pair, the escape hatch.
             _b = want_build or _os.environ.get("ADONISLLM_KAIMERA_BUILD")
+            if not _b and (ROOT / "vendor/llama.cpp/build-v3-sycl-hold/bin/llama-server").exists() \
+                    and (ROOT / "vendor/llama.cpp/build-v3-vulkan-hold/bin/llama-server").exists():
+                _b = "hold"
             _suffix = {"s3": "-s3", "hold": "-hold"}.get(_b or "", "")
             # the step-three bytes mode (a slot saved WITH its K/V) is in these builds only;
             # the Step 2 guard parks a pushed-out conversation in RAM with it

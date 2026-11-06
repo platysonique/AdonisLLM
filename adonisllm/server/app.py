@@ -91,7 +91,7 @@ class LoadRequest(BaseModel):
     parallel: int | None = None      # slots on one child (-np); 2 = fold-and-flip on one server
     kv_unified: bool | None = None   # one pool of cells for all slots (-kvu); off = each slot its own
     decode_backend: str | None = None  # kaimera only: "sycl" = two SYCL children (talker imports over Level Zero); default Vulkan talker
-    kaimera_build: str | None = None   # kaimera only: "hold" = the builds with her voice's hold gate, "s3" = step three; default = env ADONISLLM_KAIMERA_BUILD, else the live builds
+    kaimera_build: str | None = None   # kaimera only: "hold" (default when built) = her voice's hold gate + step three, "s3" = step three, "live" = the old pair; else env ADONISLLM_KAIMERA_BUILD
     prosys: str | None = None        # prompt system, "none"/"" = none
     memory: str | None = None        # memory store,  "none"/"" = none
     # MANAGED CONTEXT (operator spec 2026-09-22). The model keeps itself inside
