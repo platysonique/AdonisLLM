@@ -301,6 +301,9 @@ class LlamaCppSyclEngine(Engine):
                 env["GGML_SYCL_ENABLE_OPT"] = "0"
         if kv_role and kv_role[0] == "import":
             env["KAIMERA_KV_IMPORT"] = kv_role[1]
+        hold = getattr(self, "_kaimera_hold", None)        # her voice's hold gate
+        if hold:
+            env["KAIMERA_HOLD_FILE"], env["KAIMERA_HOLD_ROLE"] = hold
         return env
 
     def _launch_flags(self, model_path: str, **opts) -> list[str]:

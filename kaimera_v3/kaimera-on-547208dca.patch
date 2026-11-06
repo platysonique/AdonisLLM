@@ -2216,10 +2216,88 @@ index bc93c6f9e..336e35534 100644
          if (use_mmap) {
              for (uint32_t idx = 0; idx < mappings.size(); idx++) {
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index a18b7542c..7f6920d4f 100644
+index a18b7542c..65342da0c 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -3018,9 +3018,11 @@ private:
+@@ -39,6 +39,77 @@
+ 
+ constexpr int HTTP_POLLING_SECONDS = 1;
+ 
++// ---- KAIMERA HOLD GATE (Rozi's voice takes the card; THE ORDER step 1, 2026-11-05) ----
++// One shared signal with her voice: /dev/shm/rozi_gpu_hold, 8 little-endian uint64 words.
++// [0] ASK (voice +1 to ask)  [1] FREE (voice = ASK when done; hold while ASK > FREE)
++// [2] ACK_READER [3] ACK_TALKER (child writes ASK once truly quiet: nothing of its on the card)
++// [4] PID_READER [5] PID_TALKER  [6] BUSY_READER [7] BUSY_TALKER (1 from the first batch of
++// a run until the child is idle again with nothing of its left on the card). A child that is
++// idle never reaches the gate, so the voice takes BUSY == 0 as quiet too. BUSY is set BEFORE
++// ASK is read (seq_cst), and the voice writes ASK before it reads BUSY: one of the two sees
++// the other.
++// The child is set up by env KAIMERA_HOLD_FILE (the path) and KAIMERA_HOLD_ROLE (0 reader,
++// 1 talker); without them the gate is one branch on a null pointer. Checked before every
++// llama_process decode call, so each prefill batch and each generated token is a pause point.
++#if !defined(_WIN32)
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <atomic>
++#include <chrono>
++#include <thread>
++struct kaimera_hold_gate {
++    std::atomic<uint64_t> * w = nullptr;
++    int role = 0;
++    kaimera_hold_gate() {
++        const char * path = getenv("KAIMERA_HOLD_FILE");
++        if (!path || !*path) return;
++        const char * r = getenv("KAIMERA_HOLD_ROLE");
++        role = (r && r[0] == '1') ? 1 : 0;
++        int fd = open(path, O_RDWR | O_CREAT, 0666);
++        if (fd < 0) { SRV_WRN("kaimera hold: cannot open %s\n", path); return; }
++        fchmod(fd, 0666);
++        struct stat st;
++        if (fstat(fd, &st) == 0 && st.st_size < 64) { if (ftruncate(fd, 64) != 0) { close(fd); return; } }
++        void * m = mmap(nullptr, 64, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        close(fd);
++        if (m == MAP_FAILED) { SRV_WRN("kaimera hold: cannot map %s\n", path); return; }
++        w = reinterpret_cast<std::atomic<uint64_t> *>(m);
++        w[4 + role].store((uint64_t) getpid());
++        SRV_INF("kaimera hold: gate on (%s, role %s)\n", path, role ? "talker" : "reader");
++    }
++    void pause_if_held(llama_context * ctx) {
++        if (!w) return;
++        if (w[6 + role].load() == 0) w[6 + role].store(1);
++        uint64_t ask = w[0].load();
++        if (ask <= w[1].load()) return;
++        const auto t0 = std::chrono::steady_clock::now();
++        llama_synchronize(ctx);                      // nothing of ours left running on the card
++        w[2 + role].store(ask);                      // quiet: the voice may go
++        bool broke = false;
++        while (w[1].load() < ask) {
++            if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(8)) { broke = true; break; }
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        }
++        const double held = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
++        if (broke) {
++            SRV_WRN("kaimera hold: hold %llu not freed in 8 s, resuming\n", (unsigned long long) ask);
++        } else {
++            SRV_DBG("kaimera hold: held %.3f s for hold %llu\n", held, (unsigned long long) ask);
++        }
++    }
++    void went_idle(llama_context * ctx) {
++        if (!w || w[6 + role].load() == 0) return;
++        llama_synchronize(ctx);                      // the last batch is done on the card
++        w[6 + role].store(0);
++    }
++};
++#else
++struct kaimera_hold_gate { void pause_if_held(llama_context *) {} void went_idle(llama_context *) {} };
++#endif
++static kaimera_hold_gate & kaimera_hold() { static kaimera_hold_gate g; return g; }
++
+ static common_speculative_output_limits server_output_limits(const common_params & params) {
+     if (params.embedding ||
+             (params.pooling_type != LLAMA_POOLING_TYPE_UNSPECIFIED && params.pooling_type != LLAMA_POOLING_TYPE_NONE)) {
+@@ -3018,9 +3089,11 @@ private:
                      }
  
                      GGML_ASSERT(packed.size() % sizeof(llama_token) == 0);
@@ -2231,7 +2309,7 @@ index a18b7542c..7f6920d4f 100644
                      if (nwrite == 0) {
                          send_error(task, "Unable to save slot", ERROR_TYPE_SERVER);
                          break;
-@@ -3075,11 +3077,13 @@ private:
+@@ -3075,11 +3148,13 @@ private:
                      try {
                          size_t n_packed = 0;
                          llama_tokens packed;
@@ -2245,7 +2323,24 @@ index a18b7542c..7f6920d4f 100644
                          if (nread == 0) {
                              throw std::runtime_error("No available space in KV cache or invalid slot save file");
                          }
-@@ -6036,6 +6040,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_save(const ser
+@@ -3282,6 +3357,7 @@ private:
+                 SRV_TRC("%s", "all slots are idle\n");
+ 
+                 metrics_flush_idle();
++                kaimera_hold().went_idle(ctx_tgt);   // her voice may take the card without asking us
+ 
+                 return; // skip further processing
+ 
+@@ -4280,6 +4356,8 @@ private:
+ 
+         // yield to the queue, so we can still handle metrics tasks while decoding
+         // note: the sync is done here too, so that the wait is also covered by the yield
++        kaimera_hold().pause_if_held(ctx_tgt);   // her voice holds the card: wait here, quiet
++
+         int ret = 0;
+         queue_tasks.yield_to_queue([&]() {
+             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
+@@ -6036,6 +6114,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_save(const ser
          task.slot_action.id_slot  = id_slot;
          task.slot_action.filename = filename;
          task.slot_action.filepath = filepath;
@@ -2253,7 +2348,7 @@ index a18b7542c..7f6920d4f 100644
          rd.post_task(std::move(task));
      }
  
-@@ -6072,6 +6077,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_restore(const
+@@ -6072,6 +6151,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_restore(const
          task.slot_action.id_slot  = id_slot;
          task.slot_action.filename = filename;
          task.slot_action.filepath = filepath;

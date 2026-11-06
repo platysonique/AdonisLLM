@@ -64,6 +64,11 @@ SHARED_KV_DECODE_UBATCH = 128
 SHARED_KV_SLOTS = 2
 
 
+
+# The one shared signal with her voice (THE ORDER step 1, 2026-11-05). Layout in
+# vendor/llama.cpp/tools/server/server-context.cpp, "KAIMERA HOLD GATE".
+HOLD_FILE = "/dev/shm/rozi_gpu_hold"
+
 class _PrefillChild(LlamaCppSyclEngine):
     name = "kaimera_prefill_sycl"
     child_port = 11512
@@ -257,6 +262,7 @@ class KaimeraEngine(Engine):
         # Which child talks: Vulkan (the September shape) or a second SYCL child
         # (his 2026-10-18 design). Chosen per load: {"decode_backend": "sycl"}.
         want_sycl = str(opts.pop("decode_backend", "") or "").lower() == "sycl"
+        want_build = str(opts.pop("kaimera_build", "") or "").lower()
         # TRUE OVERLAP (fold-and-flip step two, his design): kv_unified=false gives
         # each slot its OWN range of cells (llama.cpp: n_ctx / n_slots each), so a
         # read on one slot can never take cells the talking slot is growing into —
@@ -282,13 +288,20 @@ class KaimeraEngine(Engine):
             # v3 children run the v3-built binaries; single-engine stays on v2.
             # ADONISLLM_KAIMERA_BUILD=s3 picks the step-three builds (the RAM cell:
             # slot save/restore with "bytes": true); unset = the live builds.
-            _suffix = "-s3" if _os.environ.get("ADONISLLM_KAIMERA_BUILD") == "s3" else ""
+            # ADONISLLM_KAIMERA_BUILD=hold picks the builds with her voice's hold gate
+            # (step three + the gate, THE ORDER step 1, 2026-11-05).
+            _b = want_build or _os.environ.get("ADONISLLM_KAIMERA_BUILD")
+            _suffix = {"s3": "-s3", "hold": "-hold"}.get(_b or "", "")
             self._prefill.default_bin = ROOT / f"vendor/llama.cpp/build-v3-sycl{_suffix}/bin/llama-server"
             self._decode.default_bin  = (ROOT / "vendor/llama.cpp/build-v3-sycl-ss/bin/llama-server"
                                          if want_sycl else
                                          ROOT / f"vendor/llama.cpp/build-v3-vulkan{_suffix}/bin/llama-server")
             self._prefill._kaimera_weight_role = ("export", wsock)
             self._decode._kaimera_weight_role = ("import", wsock)
+            # her voice's hold (one shared signal, /dev/shm/rozi_gpu_hold): each child
+            # stops before its next batch while she holds the card, and says so
+            self._prefill._kaimera_hold = (HOLD_FILE, "0")
+            self._decode._kaimera_hold = (HOLD_FILE, "1")
             # ...and ONE KV cache. At long context the KV, not the weights, is the
             # big allocation (measured 09-18: a 7 GiB 1-bit model at 204K holds
             # 15.4 GiB — 8.3 GiB of it KV+compute). Two private KV caches is what
@@ -305,6 +318,8 @@ class KaimeraEngine(Engine):
         else:
             self._prefill._kaimera_weight_role = None
             self._decode._kaimera_weight_role = None
+            self._prefill._kaimera_hold = None
+            self._decode._kaimera_hold = None
             self._prefill._kaimera_kv_role = None
             self._decode._kaimera_kv_role = None
             self._shared_kv = False

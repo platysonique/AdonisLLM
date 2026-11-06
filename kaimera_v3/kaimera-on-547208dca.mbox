@@ -1,7 +1,7 @@
 From ecf45add46a40b06e4b22bf784d8bd1549dac771 Mon Sep 17 00:00:00 2001
 From: Adonis <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 01:16:01 -0500
-Subject: [PATCH 1/3] Kaimera v2+v3 ported onto upstream 547208dca
+Subject: [PATCH 1/4] Kaimera v2+v3 ported onto upstream 547208dca
  (2026-10-17): shared weights + shared KV + dma-buf import re-placed into the
  split Vulkan sources (ggml-vulkan.cpp / -types.h), SYCL exporter merged with
  upstream's DNNL and BMG-G31 changes, flash_attn masked-cells fix, llama-side
@@ -1864,7 +1864,7 @@ index bc93c6f9e..d17ca8a38 100644
 From 8bd59c456fb57535a87e3392684086c17554f46c Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 04:47:39 -0500
-Subject: [PATCH 2/3] Kaimera v3 on two SYCL children: a Level Zero dma-buf
+Subject: [PATCH 2/4] Kaimera v3 on two SYCL children: a Level Zero dma-buf
  importer in ggml-sycl (twin of the Vulkan importer), the loader and KV cache
  finding it by name; GGML_SYCL_QUEUE_PRIORITY=low|high on every SYCL queue
  (the model can be lowered under her voice on i915).
@@ -2333,7 +2333,7 @@ index d17ca8a38..336e35534 100644
 From 790be63a64a09f366e2ba63e921c3a4e9d8e5526 Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 14:30:26 -0500
-Subject: [PATCH 3/3] Kaimera step three, the RAM cell (his design 2026-10-18):
+Subject: [PATCH 3/4] Kaimera step three, the RAM cell (his design 2026-10-18):
  slot save/restore with "bytes": true carries the K/V bytes on a shared-KV
  child and restores them into cells the restoring child allocates itself (KMRB
  header beside KMRC).
@@ -2587,6 +2587,123 @@ index e7bb04398..165b79a0b 100644
      };
      slot_action slot_action;
  
+-- 
+2.43.0
+
+
+From 7a1fd205db6bc128da012fb9102d5a9c08d34acb Mon Sep 17 00:00:00 2001
+From: platysonique <platysonique@gmail.com>
+Date: Thu, 5 Nov 2026 20:12:11 -0600
+Subject: [PATCH 4/4] Kaimera hold gate (THE ORDER step 1, 2026-11-05): her
+ voice takes the card through one shared signal, /dev/shm/rozi_gpu_hold.
+ Before every llama_process decode the child checks ASK > FREE; if held it
+ syncs, writes ACK and waits (8 s safety cap). BUSY words let an idle child
+ count as quiet. Off unless KAIMERA_HOLD_FILE is set.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ tools/server/server-context.cpp | 74 +++++++++++++++++++++++++++++++++
+ 1 file changed, 74 insertions(+)
+
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 7f6920d4f..65342da0c 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -39,6 +39,77 @@
+ 
+ constexpr int HTTP_POLLING_SECONDS = 1;
+ 
++// ---- KAIMERA HOLD GATE (Rozi's voice takes the card; THE ORDER step 1, 2026-11-05) ----
++// One shared signal with her voice: /dev/shm/rozi_gpu_hold, 8 little-endian uint64 words.
++// [0] ASK (voice +1 to ask)  [1] FREE (voice = ASK when done; hold while ASK > FREE)
++// [2] ACK_READER [3] ACK_TALKER (child writes ASK once truly quiet: nothing of its on the card)
++// [4] PID_READER [5] PID_TALKER  [6] BUSY_READER [7] BUSY_TALKER (1 from the first batch of
++// a run until the child is idle again with nothing of its left on the card). A child that is
++// idle never reaches the gate, so the voice takes BUSY == 0 as quiet too. BUSY is set BEFORE
++// ASK is read (seq_cst), and the voice writes ASK before it reads BUSY: one of the two sees
++// the other.
++// The child is set up by env KAIMERA_HOLD_FILE (the path) and KAIMERA_HOLD_ROLE (0 reader,
++// 1 talker); without them the gate is one branch on a null pointer. Checked before every
++// llama_process decode call, so each prefill batch and each generated token is a pause point.
++#if !defined(_WIN32)
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <atomic>
++#include <chrono>
++#include <thread>
++struct kaimera_hold_gate {
++    std::atomic<uint64_t> * w = nullptr;
++    int role = 0;
++    kaimera_hold_gate() {
++        const char * path = getenv("KAIMERA_HOLD_FILE");
++        if (!path || !*path) return;
++        const char * r = getenv("KAIMERA_HOLD_ROLE");
++        role = (r && r[0] == '1') ? 1 : 0;
++        int fd = open(path, O_RDWR | O_CREAT, 0666);
++        if (fd < 0) { SRV_WRN("kaimera hold: cannot open %s\n", path); return; }
++        fchmod(fd, 0666);
++        struct stat st;
++        if (fstat(fd, &st) == 0 && st.st_size < 64) { if (ftruncate(fd, 64) != 0) { close(fd); return; } }
++        void * m = mmap(nullptr, 64, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        close(fd);
++        if (m == MAP_FAILED) { SRV_WRN("kaimera hold: cannot map %s\n", path); return; }
++        w = reinterpret_cast<std::atomic<uint64_t> *>(m);
++        w[4 + role].store((uint64_t) getpid());
++        SRV_INF("kaimera hold: gate on (%s, role %s)\n", path, role ? "talker" : "reader");
++    }
++    void pause_if_held(llama_context * ctx) {
++        if (!w) return;
++        if (w[6 + role].load() == 0) w[6 + role].store(1);
++        uint64_t ask = w[0].load();
++        if (ask <= w[1].load()) return;
++        const auto t0 = std::chrono::steady_clock::now();
++        llama_synchronize(ctx);                      // nothing of ours left running on the card
++        w[2 + role].store(ask);                      // quiet: the voice may go
++        bool broke = false;
++        while (w[1].load() < ask) {
++            if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(8)) { broke = true; break; }
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++        }
++        const double held = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
++        if (broke) {
++            SRV_WRN("kaimera hold: hold %llu not freed in 8 s, resuming\n", (unsigned long long) ask);
++        } else {
++            SRV_DBG("kaimera hold: held %.3f s for hold %llu\n", held, (unsigned long long) ask);
++        }
++    }
++    void went_idle(llama_context * ctx) {
++        if (!w || w[6 + role].load() == 0) return;
++        llama_synchronize(ctx);                      // the last batch is done on the card
++        w[6 + role].store(0);
++    }
++};
++#else
++struct kaimera_hold_gate { void pause_if_held(llama_context *) {} void went_idle(llama_context *) {} };
++#endif
++static kaimera_hold_gate & kaimera_hold() { static kaimera_hold_gate g; return g; }
++
+ static common_speculative_output_limits server_output_limits(const common_params & params) {
+     if (params.embedding ||
+             (params.pooling_type != LLAMA_POOLING_TYPE_UNSPECIFIED && params.pooling_type != LLAMA_POOLING_TYPE_NONE)) {
+@@ -3286,6 +3357,7 @@ private:
+                 SRV_TRC("%s", "all slots are idle\n");
+ 
+                 metrics_flush_idle();
++                kaimera_hold().went_idle(ctx_tgt);   // her voice may take the card without asking us
+ 
+                 return; // skip further processing
+ 
+@@ -4284,6 +4356,8 @@ private:
+ 
+         // yield to the queue, so we can still handle metrics tasks while decoding
+         // note: the sync is done here too, so that the wait is also covered by the yield
++        kaimera_hold().pause_if_held(ctx_tgt);   // her voice holds the card: wait here, quiet
++
+         int ret = 0;
+         queue_tasks.yield_to_queue([&]() {
+             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
 -- 
 2.43.0
 
