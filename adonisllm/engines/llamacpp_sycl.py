@@ -413,6 +413,20 @@ class LlamaCppSyclEngine(Engine):
                 flags += ["--reasoning-budget", str(int(budget))]
         if opts.get("continuous_batching", True):
             flags.append("-cb")
+        # The child's own prompt store (--cache-ram, on by default) sets a finished
+        # conversation aside when the next request comes, by reading the model's
+        # state out of the backend. On the hybrid family (GGUF architecture
+        # "nemotron_h") that read hits a tensor that was never allocated and the
+        # child aborts itself. MEASURED 2026-12-04 12:43 on llamacpp_vulkan with
+        # Nemotron3-Nano-4B: first request fine, second request ->
+        #   ggml-backend.cpp:359: GGML_ASSERT(tensor->data != NULL && "tensor not allocated")
+        #   via server_slot::prompt_save -> llama_context::state_seq_get_data
+        # and the model "jumped off". With the store off that read never happens;
+        # the slot still keeps its own conversation (--cache-reuse above). Only this
+        # family is touched: every other model keeps the store exactly as it was.
+        if (str(opts.get("architecture", "")).lower() == "nemotron_h"
+                and "--cache-ram" not in flags):
+            flags += ["--cache-ram", "0"]
         # vision projector if present alongside the model
         mmproj = next(Path(model_path).parent.glob("mmproj*.gguf"), None)
         if mmproj:
