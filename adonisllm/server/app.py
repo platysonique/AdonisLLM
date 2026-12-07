@@ -969,8 +969,20 @@ def create_app() -> FastAPI:
         if not eng.loaded_model:
             raise HTTPException(status_code=409, detail="start the model first: the test runs on a running model")
         model = getattr(eng, "serving_id", None) or eng.loaded_model
+        # The model is tested on ITS OWN published sampling (the same tiers as /admin/models/params:
+        # the GGUF's general.sampling.*, the repo's generation_config.json, the vendor family card),
+        # never forced to temperature 0: greedy decoding makes Qwen-family models loop (their own card
+        # says so), and that is not the model anyone uses (found 2026-12-06 on the Literotica run).
+        sampling, source = {}, "none published: the server's defaults"
+        m = await _get_model(Path(str(eng.loaded_model)).stem)
+        if m is not None:
+            from ..brain.families import suggested_params
+            from ..models.registry import read_gguf_metadata
+            meta = await run_in_threadpool(read_gguf_metadata, Path(m.path))
+            sampling, source = suggested_params(m.family, meta, str(Path(m.path).parent))
         try:
-            return _mt.start(model, name, _loaded_ctx_for(eng), str(eng.loaded_model))
+            return _mt.start(model, name, _loaded_ctx_for(eng), str(eng.loaded_model),
+                             dict(sampling or {}), str(source))
         except RuntimeError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
