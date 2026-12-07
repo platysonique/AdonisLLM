@@ -10,7 +10,9 @@ How a run works:
 - Every item goes through this server's own /v1/chat/completions, the same door a real client uses, with the
   ProSysTest ProSys attached and no memory store. So the score includes everything a real client would get:
   the ProSys delivery (eager or lazy, priced against the loaded window), the server's own ref tools, the
-  engine. Greedy decoding (temperature 0, fixed seed) so a rerun gives the same grade.
+  engine. Sampling is the model's OWN published settings (GGUF, repo config or vendor card, as
+  /admin/models/params reports them) with a fixed seed -- never forced to temperature 0, which makes
+  Qwen-family models loop (2026-12-06).
 - CHOICE items: eight options, shuffled the same way every run, one right. ACTION items: the model gets four
   tools and must act; every tool call it makes is answered "done" so it can go on, up to 6 rounds.
 - Grading needs no model: the key is in modeltest_bank (never sent).
@@ -32,7 +34,7 @@ from . import modeltest_bank as BANK
 from . import projects as _projects
 
 LETTERS = "ABCDEFGH"
-MAX_TOKENS = 6144          # room for a thinking model to think and still answer
+MAX_TOKENS = 6144          # room for a thinking model to think and still answer; a reply that hits it is labelled cut off
 ROUNDS = 6                 # tool rounds per action item
 TIMEOUT_S = 900            # one request
 ACTION_TOOLS = {"issue_ticket", "notify_officer", "issue_refund"}
@@ -249,6 +251,8 @@ def summarize(job: dict) -> dict:
         "action_pct": round(100 * sum(r["score"] for r in ac) / len(ac), 1) if ac else None,
         "wrong_actions": sum(r.get("wrong_actions") or 0 for r in ac),
         "no_answer": sum(1 for r in ch if r.get("picked") is None),
+        "cut_off": sum(1 for r in res if r.get("cut_off")),
+        "max_tokens": MAX_TOKENS,
         "format_pct": round(100 * sum(r["format"] for r in res) / n, 1) if n else None,
         "seconds_total": round(sum(secs), 1), "seconds_per_item": round(sum(secs) / len(secs), 1) if secs else None,
         "completion_tokens": toks, "skills": sk,
@@ -267,9 +271,15 @@ def _headers() -> dict:
     return h
 
 
+_SAMPLING: dict = {}
+
+
 def _body(model: str, messages: list, tools=None) -> dict:
-    b = {"model": model, "messages": messages, "max_tokens": MAX_TOKENS, "temperature": 0, "seed": 1234,
+    b = {"model": model, "messages": messages, "max_tokens": MAX_TOKENS, "seed": 1234,
          "stream": False, "x_adonis_project": BANK.PROSYS, "x_adonis_store": "none"}
+    for k, v in _SAMPLING.items():
+        if k not in b and v is not None:
+            b[k] = v
     if tools:
         b["tools"] = tools
     return b
@@ -298,7 +308,9 @@ def _text_of(msg: dict) -> str:
 
 async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
     d = await _ask(client, model, [{"role": "user", "content": item["prompt"]}])
-    msg = (d.get("choices") or [{}])[0].get("message") or {}
+    ch0 = (d.get("choices") or [{}])[0]
+    msg = ch0.get("message") or {}
+    rec["cut_off"] = ch0.get("finish_reason") == "length"
     text = _text_of(msg)
     if not text.strip():
         text = msg.get("reasoning_content") or ""
@@ -312,6 +324,8 @@ async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
     rec["completion_tokens"] = (d.get("usage") or {}).get("completion_tokens")
     rec["why"] = ("right" if rec["score"] else
                   _text_call(text) if picked is None and _text_call(text) else
+                  f"ran out of its {MAX_TOKENS:,}-token answer allowance before it answered"
+                  if picked is None and rec["cut_off"] else
                   "no ANSWER line it could be read from" if picked is None else f"picked {picked}, right is {item['answer']}")
 
 
@@ -392,15 +406,20 @@ async def _run(job: dict, port: int) -> None:
             job["save_error"] = str(exc)[:200]
 
 
-def start(model: str, engine: str, ctx: int, model_file: str) -> dict:
-    global _JOB, _TASK
+def start(model: str, engine: str, ctx: int, model_file: str,
+          sampling: dict | None = None, sampling_source: str = "") -> dict:
+    global _JOB, _TASK, _SAMPLING
     if _JOB and _JOB.get("running"):
         raise RuntimeError(f"a test is already running on {_JOB['model']}")
     if not _projects.get_project(BANK.PROSYS):
         raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing")
     mode = delivery_mode(ctx)
     items = build_items(mode["mode"])
+    _SAMPLING = {k: v for k, v in (sampling or {}).items()
+                 if k in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty")}
     _JOB = {"model": model, "engine": engine, "model_file": model_file, "delivery": mode,
+            "sampling": dict(_SAMPLING, seed=1234), "sampling_source": sampling_source,
+            "max_tokens": MAX_TOKENS,
             "started": time.time(), "finished": None, "running": True, "stop": False, "stopped": False,
             "current": None, "error": None, "items": items,
             "results": [{"id": it["id"], "kind": it["kind"], "question": it["question"], "skills": it["skills"],
