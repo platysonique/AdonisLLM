@@ -1,7 +1,7 @@
 From ecf45add46a40b06e4b22bf784d8bd1549dac771 Mon Sep 17 00:00:00 2001
 From: Adonis <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 01:16:01 -0500
-Subject: [PATCH 1/5] Kaimera v2+v3 ported onto upstream 547208dca
+Subject: [PATCH 1/6] Kaimera v2+v3 ported onto upstream 547208dca
  (2026-10-17): shared weights + shared KV + dma-buf import re-placed into the
  split Vulkan sources (ggml-vulkan.cpp / -types.h), SYCL exporter merged with
  upstream's DNNL and BMG-G31 changes, flash_attn masked-cells fix, llama-side
@@ -1864,7 +1864,7 @@ index bc93c6f9e..d17ca8a38 100644
 From 8bd59c456fb57535a87e3392684086c17554f46c Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 04:47:39 -0500
-Subject: [PATCH 2/5] Kaimera v3 on two SYCL children: a Level Zero dma-buf
+Subject: [PATCH 2/6] Kaimera v3 on two SYCL children: a Level Zero dma-buf
  importer in ggml-sycl (twin of the Vulkan importer), the loader and KV cache
  finding it by name; GGML_SYCL_QUEUE_PRIORITY=low|high on every SYCL queue
  (the model can be lowered under her voice on i915).
@@ -2333,7 +2333,7 @@ index d17ca8a38..336e35534 100644
 From 790be63a64a09f366e2ba63e921c3a4e9d8e5526 Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Sun, 18 Oct 2026 14:30:26 -0500
-Subject: [PATCH 3/5] Kaimera step three, the RAM cell (his design 2026-10-18):
+Subject: [PATCH 3/6] Kaimera step three, the RAM cell (his design 2026-10-18):
  slot save/restore with "bytes": true carries the K/V bytes on a shared-KV
  child and restores them into cells the restoring child allocates itself (KMRB
  header beside KMRC).
@@ -2594,7 +2594,7 @@ index e7bb04398..165b79a0b 100644
 From 7a1fd205db6bc128da012fb9102d5a9c08d34acb Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Thu, 5 Nov 2026 20:12:11 -0600
-Subject: [PATCH 4/5] Kaimera hold gate (THE ORDER step 1, 2026-11-05): her
+Subject: [PATCH 4/6] Kaimera hold gate (THE ORDER step 1, 2026-11-05): her
  voice takes the card through one shared signal, /dev/shm/rozi_gpu_hold.
  Before every llama_process decode the child checks ASK > FREE; if held it
  syncs, writes ACK and waits (8 s safety cap). BUSY words let an idle child
@@ -2711,7 +2711,7 @@ index 7f6920d4f..65342da0c 100644
 From b8fb3520a53163a1e3f145ca9b73522698c8574a Mon Sep 17 00:00:00 2001
 From: platysonique <platysonique@gmail.com>
 Date: Thu, 5 Nov 2026 20:28:47 -0600
-Subject: [PATCH 5/5] Kaimera hold gate, two fixes found in the Coordinator's
+Subject: [PATCH 5/6] Kaimera hold gate, two fixes found in the Coordinator's
  180K run (2026-11-05): (1) BUSY cleared whenever an update pass released the
  last working slot (it stayed 1 after a request, so her voice waited its full
  second); (2) the SYCL reader honours the hold BETWEEN LAYERS (before each
@@ -2834,6 +2834,117 @@ index 65342da0c..bd5ebc6e0 100644
  #ifdef DEBUG_TIMINGS
          static int64_t t_prev = 0;
          int64_t t_start = ggml_time_us();
+-- 
+2.43.0
+
+
+From fc8c4975ae881188d7514cb800600a00657544dd Mon Sep 17 00:00:00 2001
+From: platysonique <platysonique@gmail.com>
+Date: Sun, 6 Dec 2026 21:37:53 -0600
+Subject: [PATCH 6/6] Kaimera reader keeps a TQ2_0 file on the card (his order
+ 2026-12-04: "I need kaymera fixed").
+
+The SYCL backend had no TQ2_0 code: supports_op refused its MUL_MAT, so the reader left the
+ternary weights off the card, exported only a 319 MB weight buffer, and the Vulkan talker
+refused the mismatch ("not every exported KV buffer was imported") - every Kaimera load of a
+TQ2_0 file (Rootkit7 Ternary-Bonsai-4B-abliterated) failed.
+
+- convert.cpp: dequantize_row_tq2_0_sycl (one work-group of 64 per 256-value block, the CPU
+  reference's element order) in the to_fp16 and to_fp32 tables.
+- ggml-sycl.cpp: MUL_MAT accepts TQ2_0 (TQ1_0 still refused); can_use_mul_mat_vec_q excludes
+  TQ2_0, so it always takes dequantize + GEMM. Every other type's path is unchanged.
+
+Seen live 2026-12-06 (build-v3-sycl-hold): weights shared in 3 buffers / 1.26 GB, 0 non-shared;
+correct answers; reader 827 tok/s on a 2,640-token prompt, talker 78-102 tok/s (plain SYCL
+before: 151 / 14.4).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-sycl/convert.cpp   | 29 +++++++++++++++++++++++++++++
+ ggml/src/ggml-sycl/ggml-sycl.cpp |  9 ++++++---
+ 2 files changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/ggml/src/ggml-sycl/convert.cpp b/ggml/src/ggml-sycl/convert.cpp
+index 8ba26d3a9..c760b4c29 100644
+--- a/ggml/src/ggml-sycl/convert.cpp
++++ b/ggml/src/ggml-sycl/convert.cpp
+@@ -44,6 +44,31 @@ static void dequantize_block_sycl(const void *__restrict__ vx,
+     }
+ }
+ 
++// TQ2_0 (ternary, 256 values a block: 64 bytes of 2-bit codes, then the f16 scale; value (q - 1) * d).
++// Same element order as the CPU reference dequantize_row_tq2_0: byte j+m holds the four values
++// j*4 + l*32 + m (l = 0..3). One work-group of 64 per block, one byte per item. Added 2026-12-04 so the
++// Kaimera reader keeps a TQ2_0 file on the card (its matmuls go through this + the library GEMM).
++template <typename dst_t>
++static void dequantize_row_tq2_0_sycl(const void * vx, dst_t * y, const int64_t k, dpct::queue_ptr stream) {
++    const int64_t nb = k / QK_K;
++    stream->parallel_for(
++        sycl::nd_range<3>(sycl::range<3>(1, 1, nb) * sycl::range<3>(1, 1, 64), sycl::range<3>(1, 1, 64)),
++        [=](sycl::nd_item<3> item_ct1) {
++            const int64_t       i   = item_ct1.get_group(2);
++            const int           tid = item_ct1.get_local_id(2);
++            const block_tq2_0 * x   = (const block_tq2_0 *) vx;
++            const float         d   = static_cast<float>(x[i].d);
++            const int           j   = (tid / 32) * 32;
++            const int           m   = tid % 32;
++            const uint8_t       q   = x[i].qs[j + m];
++            dst_t *             yb  = y + i * QK_K + j * 4 + m;
++#pragma unroll
++            for (int l = 0; l < 4; ++l) {
++                yb[l * 32] = static_cast<dst_t>((float) (((q >> (2 * l)) & 3) - 1) * d);
++            }
++        });
++}
++
+ template <typename dst_t>
+ static void dequantize_row_q2_K_sycl(const void *vx, dst_t *y, const int64_t k,
+                                      dpct::queue_ptr stream) {
+@@ -664,6 +689,8 @@ to_fp16_sycl_t ggml_get_to_fp16_sycl(ggml_type type, ggml_tensor * dst) {
+             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
+         case GGML_TYPE_Q2_0:
+             return dequantize_block_sycl<QK2_0, QR2_0, dequantize_q2_0>;
++        case GGML_TYPE_TQ2_0:
++            return dequantize_row_tq2_0_sycl;
+         case GGML_TYPE_Q4_0:
+             if (dst->src[0]->extra &&
+                 ((ggml_tensor_extra_gpu*)dst->src[0]->extra)->optimized_feature.reorder) {
+@@ -767,6 +794,8 @@ to_fp32_sycl_t ggml_get_to_fp32_sycl(ggml_type type, ggml_tensor *dst) {
+             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
+         case GGML_TYPE_Q2_0:
+             return dequantize_block_sycl<QK2_0, QR2_0, dequantize_q2_0>;
++        case GGML_TYPE_TQ2_0:
++            return dequantize_row_tq2_0_sycl;
+         case GGML_TYPE_Q4_0:
+             if (dst->src[0]->extra &&
+                 ((ggml_tensor_extra_gpu*)dst->src[0]->extra)->optimized_feature.reorder) {
+diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+index d02557472..e8c9b0c50 100644
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -5348,8 +5348,9 @@ static bool can_use_dequantize_mul_mat_vec(const ggml_tensor * src0, const ggml_
+ }
+ 
+ static bool can_use_mul_mat_vec_q(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+-    return ggml_is_quantized(src0->type) && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+-           src1->ne[1] <= MMVQ_MAX_BATCH_SIZE;
++    // TQ2_0 has no mmvq kernel: it always takes the dequantize + GEMM path (2026-12-04)
++    return ggml_is_quantized(src0->type) && src0->type != GGML_TYPE_TQ2_0 && src1->type == GGML_TYPE_F32 &&
++           dst->type == GGML_TYPE_F32 && src1->ne[1] <= MMVQ_MAX_BATCH_SIZE;
+ }
+ 
+ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+@@ -7217,7 +7218,9 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+                     return false;
+                 }
+ 
+-                if (src0_type == GGML_TYPE_TQ2_0 || src0_type == GGML_TYPE_TQ1_0) {
++                // TQ2_0 is served by dequantize_row_tq2_0_sycl + the GEMM (never mmvq/dmmv, see
++                // can_use_mul_mat_vec_q); TQ1_0 still has no SYCL kernel at all (2026-12-04)
++                if (src0_type == GGML_TYPE_TQ1_0) {
+                     return false;
+                 }
+ 
 -- 
 2.43.0
 

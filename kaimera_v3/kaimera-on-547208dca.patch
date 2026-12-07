@@ -1,3 +1,57 @@
+diff --git a/ggml/src/ggml-sycl/convert.cpp b/ggml/src/ggml-sycl/convert.cpp
+index 8ba26d3a9..c760b4c29 100644
+--- a/ggml/src/ggml-sycl/convert.cpp
++++ b/ggml/src/ggml-sycl/convert.cpp
+@@ -44,6 +44,31 @@ static void dequantize_block_sycl(const void *__restrict__ vx,
+     }
+ }
+ 
++// TQ2_0 (ternary, 256 values a block: 64 bytes of 2-bit codes, then the f16 scale; value (q - 1) * d).
++// Same element order as the CPU reference dequantize_row_tq2_0: byte j+m holds the four values
++// j*4 + l*32 + m (l = 0..3). One work-group of 64 per block, one byte per item. Added 2026-12-04 so the
++// Kaimera reader keeps a TQ2_0 file on the card (its matmuls go through this + the library GEMM).
++template <typename dst_t>
++static void dequantize_row_tq2_0_sycl(const void * vx, dst_t * y, const int64_t k, dpct::queue_ptr stream) {
++    const int64_t nb = k / QK_K;
++    stream->parallel_for(
++        sycl::nd_range<3>(sycl::range<3>(1, 1, nb) * sycl::range<3>(1, 1, 64), sycl::range<3>(1, 1, 64)),
++        [=](sycl::nd_item<3> item_ct1) {
++            const int64_t       i   = item_ct1.get_group(2);
++            const int           tid = item_ct1.get_local_id(2);
++            const block_tq2_0 * x   = (const block_tq2_0 *) vx;
++            const float         d   = static_cast<float>(x[i].d);
++            const int           j   = (tid / 32) * 32;
++            const int           m   = tid % 32;
++            const uint8_t       q   = x[i].qs[j + m];
++            dst_t *             yb  = y + i * QK_K + j * 4 + m;
++#pragma unroll
++            for (int l = 0; l < 4; ++l) {
++                yb[l * 32] = static_cast<dst_t>((float) (((q >> (2 * l)) & 3) - 1) * d);
++            }
++        });
++}
++
+ template <typename dst_t>
+ static void dequantize_row_q2_K_sycl(const void *vx, dst_t *y, const int64_t k,
+                                      dpct::queue_ptr stream) {
+@@ -664,6 +689,8 @@ to_fp16_sycl_t ggml_get_to_fp16_sycl(ggml_type type, ggml_tensor * dst) {
+             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
+         case GGML_TYPE_Q2_0:
+             return dequantize_block_sycl<QK2_0, QR2_0, dequantize_q2_0>;
++        case GGML_TYPE_TQ2_0:
++            return dequantize_row_tq2_0_sycl;
+         case GGML_TYPE_Q4_0:
+             if (dst->src[0]->extra &&
+                 ((ggml_tensor_extra_gpu*)dst->src[0]->extra)->optimized_feature.reorder) {
+@@ -767,6 +794,8 @@ to_fp32_sycl_t ggml_get_to_fp32_sycl(ggml_type type, ggml_tensor *dst) {
+             return dequantize_block_sycl<QK1_0, QR1_0, dequantize_q1_0>;
+         case GGML_TYPE_Q2_0:
+             return dequantize_block_sycl<QK2_0, QR2_0, dequantize_q2_0>;
++        case GGML_TYPE_TQ2_0:
++            return dequantize_row_tq2_0_sycl;
+         case GGML_TYPE_Q4_0:
+             if (dst->src[0]->extra &&
+                 ((ggml_tensor_extra_gpu*)dst->src[0]->extra)->optimized_feature.reorder) {
 diff --git a/ggml/src/ggml-sycl/dpct/helper.hpp b/ggml/src/ggml-sycl/dpct/helper.hpp
 index 85af4cab6..9cf613429 100644
 --- a/ggml/src/ggml-sycl/dpct/helper.hpp
@@ -95,7 +149,7 @@ index 85af4cab6..9cf613429 100644
          return _queues.back();
        }
 diff --git a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
-index 3cc565d6b..d02557472 100644
+index 3cc565d6b..e8c9b0c50 100644
 --- a/ggml/src/ggml-sycl/ggml-sycl.cpp
 +++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
 @@ -92,6 +92,24 @@ static bool g_sycl_loaded = false;
@@ -375,7 +429,19 @@ index 3cc565d6b..d02557472 100644
      ggml_backend_sycl_buffer_type_context * ctx = (ggml_backend_sycl_buffer_type_context *)buft->context;
      int device = ctx->device;
      // use the buft device, the current device may differ on multi-GPU systems
-@@ -6537,8 +6726,54 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
+@@ -5159,8 +5348,9 @@ static bool can_use_dequantize_mul_mat_vec(const ggml_tensor * src0, const ggml_
+ }
+ 
+ static bool can_use_mul_mat_vec_q(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+-    return ggml_is_quantized(src0->type) && src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+-           src1->ne[1] <= MMVQ_MAX_BATCH_SIZE;
++    // TQ2_0 has no mmvq kernel: it always takes the dequantize + GEMM path (2026-12-04)
++    return ggml_is_quantized(src0->type) && src0->type != GGML_TYPE_TQ2_0 && src1->type == GGML_TYPE_F32 &&
++           dst->type == GGML_TYPE_F32 && src1->ne[1] <= MMVQ_MAX_BATCH_SIZE;
+ }
+ 
+ static void ggml_sycl_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+@@ -6537,8 +6727,54 @@ static int ggml_sycl_try_gdn_cache_fusion(const ggml_cgraph * cgraph, int node_i
      return skip;
  }
  
@@ -430,7 +496,7 @@ index 3cc565d6b..d02557472 100644
  
      for (int i = 0; i < cgraph->n_nodes; i++) {
          ggml_tensor * node = cgraph->nodes[i];
-@@ -6548,6 +6783,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
+@@ -6548,6 +6784,11 @@ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * syc
          if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
              continue;
          }
@@ -442,7 +508,18 @@ index 3cc565d6b..d02557472 100644
  
          const int nodes_to_skip = ggml_sycl_fuse(*sycl_ctx, cgraph, i);
          if (nodes_to_skip != 0) {
-@@ -7718,7 +7958,156 @@ bool ggml_backend_sycl_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tens
+@@ -6977,7 +7218,9 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
+                     return false;
+                 }
+ 
+-                if (src0_type == GGML_TYPE_TQ2_0 || src0_type == GGML_TYPE_TQ1_0) {
++                // TQ2_0 is served by dequantize_row_tq2_0_sycl + the GEMM (never mmvq/dmmv, see
++                // can_use_mul_mat_vec_q); TQ1_0 still has no SYCL kernel at all (2026-12-04)
++                if (src0_type == GGML_TYPE_TQ1_0) {
+                     return false;
+                 }
+ 
+@@ -7718,7 +7961,156 @@ bool ggml_backend_sycl_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tens
  catch (const sycl::exception &) { return false; }
  catch (...)                     { return false; }
  
