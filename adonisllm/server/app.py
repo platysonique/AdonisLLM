@@ -956,6 +956,44 @@ def create_app() -> FastAPI:
         g = _b.grade(str((body or {}).get("answer") or ""))
         return {"summary": _b.summary(g), **g.__dict__}
 
+    # ---- THE MODEL TEST (his order 2026-12-06): the Test Model button. A running model answers the
+    # ProSysTest questions and actions through this server's own chat route; brain/modeltest.py runs and grades.
+    @app.post("/admin/modeltest/start")
+    async def modeltest_start(body: dict = Body(...)):
+        from ..brain import modeltest as _mt
+        name = str((body or {}).get("engine") or "")
+        try:
+            eng = get_engine(name)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {name!r}") from None
+        if not eng.loaded_model:
+            raise HTTPException(status_code=409, detail="start the model first: the test runs on a running model")
+        model = getattr(eng, "serving_id", None) or eng.loaded_model
+        try:
+            return _mt.start(model, name, _loaded_ctx_for(eng), str(eng.loaded_model))
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    @app.post("/admin/modeltest/stop")
+    async def modeltest_stop():
+        from ..brain import modeltest as _mt
+        return _mt.stop()
+
+    @app.get("/admin/modeltest/status")
+    async def modeltest_status():
+        from ..brain import modeltest as _mt
+        return _mt.status()
+
+    @app.get("/admin/modeltest/latest")
+    async def modeltest_latest(model: str | None = None):
+        from ..brain import modeltest as _mt
+        return {"result": _mt.latest(model)}
+
+    @app.get("/admin/modeltest/history")
+    async def modeltest_history():
+        from ..brain import modeltest as _mt
+        return {"runs": _mt.history()}
+
     @app.get("/admin/loadavg")
     async def loadavg():
         """How busy this box is. One run on a loaded machine tells you nothing,

@@ -150,6 +150,17 @@
     header{padding:10px 12px;gap:8px}
     header #srv{gap:10px}
   }
+  /* MODEL TEST (his order 2026-12-06) */
+  .mtbar{height:8px;border-radius:5px;background:#1C2836;overflow:hidden}
+  .mtbar>div{height:100%;background:var(--blue);transition:width .4s}
+  .mttile{flex:1 1 140px;border:1px solid var(--edge);border-radius:10px;background:var(--panel2);padding:11px 13px}
+  .mttile .v{font-family:var(--disp);font-size:22px;font-weight:600}
+  .mtrow{display:grid;grid-template-columns:48px 62px 40px minmax(0,1fr) 70px;gap:10px;align-items:center;
+         padding:7px 10px;border-bottom:1px solid var(--edge);font-size:12.5px;cursor:pointer}
+  .mtrow:hover{background:#151D2A}
+  .mtdet{padding:10px 14px 14px 58px;border-bottom:1px solid var(--edge);font-size:12.5px;background:#0F151F;display:none}
+  .mtdet.on{display:block}
+  .mtopt{padding:2px 0}.mtopt.r{color:var(--greenLt)}.mtopt.p{color:var(--red)}
 </style>
 </head>
 <body>
@@ -219,6 +230,7 @@
           <span id="diskcount" class="dim" style="font-size:13px"></span>
           <span style="margin-left:auto"></span>
           <input id="modelq" placeholder="filter…" style="max-width:220px" oninput="renderModels()">
+          <button class="sm" onclick="mtShowLast()" title="the running or the last model test">Test results</button>
           <button class="sm" onclick="refreshModels(true)">↻ Rescan</button>
         </div>
         <div id="engines" style="margin-bottom:16px"></div>
@@ -458,6 +470,16 @@
     <button class="primary" onclick="saveSettings()">Save</button></div>
 </div></div>
 
+<!-- ============ MODEL TEST (his order 2026-12-06) ============ -->
+<div class="sheet" id="testsheet"><div class="sheetbox wide" style="padding:24px 28px">
+  <div class="row"><h1 style="font-size:21px">Test model</h1>
+    <span id="mttitle" class="dim" style="font-size:14px"></span>
+    <span style="margin-left:auto"></span>
+    <button id="mtstop" class="danger" onclick="mtStop()" style="display:none">Stop test</button>
+    <button onclick="mtClose()">Close</button></div>
+  <div id="mtbody" style="margin-top:14px"></div>
+</div></div>
+
 <!-- ============ PALETTE ============ -->
 <div class="sheet" id="palette" style="align-items:flex-start;padding-top:14vh">
   <div class="sheetbox" style="width:min(560px,94vw);padding:0;overflow:hidden">
@@ -569,6 +591,7 @@ function renderModels(){
       </div>
       <span style="margin-left:auto"></span>
       <button class="sm" onclick="chatWith('${a(servingId(e))}')">Chat</button>
+      <button class="sm" onclick="testModel('${a(e.name)}')" title="run the ProSysTest exam on this model">Test model</button>
       <button class="sm" onclick="clearContext('${a(e.name)}')">Clear context</button>
       <button class="sm danger" onclick="unload('${a(e.name)}')">Stop</button></div>`}).join("")
     ||`<div class="note caution" style="margin-bottom:10px">Nothing is running. Pick a model below and press Start.</div>`;
@@ -584,8 +607,112 @@ function renderModels(){
           ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingId(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
+      <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
+        title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>
       <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')">${m.loaded_on?"Reload":"Start"}</button>
     </div>`).join("")||`<div class="faint">nothing matches</div>`}
+
+/* ---------- MODEL TEST (his order 2026-12-06) ----------
+   The Test model button: the running model answers the ProSysTest exam (30 eight-option questions and 23
+   actions it must carry out with tools) through this server's own chat route; the server grades it. */
+let MT=null,MTPOLL=null,MTOPEN={};
+async function testModel(engine){
+  openSheet("testsheet");$("mtbody").innerHTML=`<div class="faint">starting…</div>`;
+  try{await POST("/admin/modeltest/start",{engine})}
+  catch(e){if(e.status!==409||e.message.indexOf("already running")<0){
+      $("mtbody").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`;return}}
+  mtPoll()}
+async function mtShowLast(){
+  openSheet("testsheet");
+  let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
+  if(st.job){MT=st.job;mtRender();if(st.running)mtPoll();return}
+  try{MT=(await J("/admin/modeltest/latest")).result}catch(e){MT=null}
+  mtRender()}
+async function mtStop(){try{await POST("/admin/modeltest/stop")}catch(e){};mtPoll()}
+function mtClose(){closeSheet("testsheet");if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}}
+async function mtPoll(){
+  if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}
+  let st;try{st=await J("/admin/modeltest/status")}catch(e){return}
+  MT=st.job;mtRender();
+  if(st.running&&$("testsheet").classList.contains("on"))MTPOLL=setTimeout(mtPoll,1500)}
+function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
+function mtRadar(sk){
+  const ax=sk.filter(s=>s.pct!=null);if(ax.length<3)return "";
+  const W=360,c=W/2,R=128,n=ax.length,pt=(i,r)=>{const t=-Math.PI/2+2*Math.PI*i/n;
+    return [c+r*Math.cos(t),c+r*Math.sin(t)]};
+  let g="";
+  for(const f of [.25,.5,.75,1]){g+=`<polygon points="${ax.map((_,i)=>pt(i,R*f).join(",")).join(" ")}"
+     fill="none" stroke="#2A3547" stroke-width="1"/>`}
+  ax.forEach((s,i)=>{const [x,y]=pt(i,R);g+=`<line x1="${c}" y1="${c}" x2="${x}" y2="${y}" stroke="#2A3547"/>`;
+    const [lx,ly]=pt(i,R+22);const anc=Math.abs(lx-c)<8?"middle":lx<c?"end":"start";
+    g+=`<text x="${lx}" y="${ly}" text-anchor="${anc}" dominant-baseline="middle" fill="#A9B8CE" font-size="11.5">${h(s.label)}</text>
+        <text x="${lx}" y="${ly+14}" text-anchor="${anc}" dominant-baseline="middle" fill="${mtColor(s.pct)}" font-size="11" font-weight="600">${Math.round(s.pct)}%</text>`});
+  const poly=ax.map((s,i)=>pt(i,R*Math.max(.02,s.pct/100)).join(",")).join(" ");
+  g+=`<polygon points="${poly}" fill="rgba(90,169,255,.22)" stroke="#5AA9FF" stroke-width="2"/>`;
+  ax.forEach((s,i)=>{const [x,y]=pt(i,R*Math.max(.02,s.pct/100));g+=`<circle cx="${x}" cy="${y}" r="3.5" fill="${mtColor(s.pct)}"/>`});
+  return `<svg viewBox="-70 -20 ${W+140} ${W+40}" style="width:100%;max-width:520px;display:block;margin:auto">${g}</svg>`}
+function mtTile(label,val,sub){return `<div class="mttile"><div class="faint">${h(label)}</div>
+  <div class="v">${val}</div>${sub?`<div class="faint">${sub}</div>`:""}</div>`}
+function mtToggle(id){MTOPEN[id]=!MTOPEN[id];const d=$("mtd-"+id);if(d)d.classList.toggle("on",!!MTOPEN[id])}
+function mtArgs(a){return h(Object.entries(a||{}).map(([k,v])=>k+"="+JSON.stringify(v)).join(", "))}
+function mtDetail(r){
+  if(r.kind==="choice"){
+    return `<div style="margin-bottom:6px">${h(r.question)}</div>`+(r.options||[]).map((o,i)=>{
+      const L="ABCDEFGH"[i],right=L===r.answer,picked=L===r.picked;
+      return `<div class="mtopt ${right?"r":picked?"p":""}">${L}) ${h(o)} ${right?"✓ right":""}${picked&&!right?"✗ its pick":""}${picked&&right?" · its pick":""}</div>`}).join("")
+      +(r.reply?`<details style="margin-top:6px"><summary class="faint">its reply</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:"")}
+  const exp=(r.expected||[]).map(x=>`<div class="mono">${h(x.tool)}(${mtArgs(x.args)})</div>`).join("");
+  const got=(r.calls||[]).map(x=>`<div class="mono">${h(x.tool)}(${mtArgs(x.args)})</div>`).join("")||`<div class="faint">no tool call</div>`;
+  return `<div style="margin-bottom:6px">${h(r.question)}</div>
+    <div class="sect" style="margin-top:6px">The key</div>${exp||`<div class="faint">decline</div>`}
+    <div class="sect" style="margin-top:8px">What it did</div>${got}
+    ${r.reply?`<details style="margin-top:6px"><summary class="faint">its words</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:""}`}
+function mtRender(){
+  const j=MT,b=$("mtbody");if(!j){b.innerHTML=`<div class="faint">No test has run since the server started.</div>`;return}
+  const s=j.summary||{},dl=j.delivery||{},done=s.items_done||0,tot=s.items_total||1;
+  $("mttitle").textContent=j.model+" · "+(j.engine||"");
+  $("mtstop").style.display=j.running?"":"none";
+  const state=j.running?`Running item ${h(j.current||"")} · ${done} of ${tot} done`:
+    j.stopped?`Stopped after ${done} of ${tot}`:j.error?`Failed: ${h(j.error)}`:`Finished · ${done} of ${tot}`;
+  const elapsed=((j.finished||Date.now()/1000)-j.started);
+  let html=`<div class="note ${dl.mode==="lazy"?"caution":"good"}" style="margin-bottom:12px">
+    ProSys delivery: <b>${h(dl.mode||"?")}</b> · ProSysTest is ~${(dl.prosys_tokens||0).toLocaleString()} tokens,
+    the window is ${(dl.ctx||0).toLocaleString()} (inlined whole only up to ${(dl.budget||0).toLocaleString()}).
+    ${dl.mode==="lazy"?"The model must open the notes itself with the ref tools.":"Every linked note is in front of it; the 3 hidden notes still have to be opened."}</div>
+    <div class="row"><span>${state}</span><span class="faint" style="margin-left:auto">${Math.round(elapsed/60)} min</span></div>
+    <div class="mtbar" style="margin:8px 0 16px"><div style="width:${100*done/tot}%"></div></div>`;
+  if(done){
+    html+=`<div class="row" style="gap:10px;align-items:stretch">
+      ${mtTile("Overall",`<span style="color:${mtColor(s.overall_pct)}">${s.overall_pct}% · ${h(s.grade)}</span>`,
+         `95% range ${s.margin_pct[0]}–${s.margin_pct[1]}% over ${done} items`)}
+      ${mtTile("Questions",s.choice_pct==null?"–":s.choice_pct+"%",
+         s.choice_pct==null?"":`${s.choice_vs_chance_pct}% above guessing (guessing = ${s.choice_chance_pct}%) · ${s.no_answer} unreadable`)}
+      ${mtTile("Actions",s.action_pct==null?"–":s.action_pct+"%",`${s.wrong_actions} wrong action${s.wrong_actions===1?"":"s"} taken`)}
+      ${mtTile("Format kept",s.format_pct==null?"–":s.format_pct+"%","answer line, sources, clean tool calls")}
+      ${mtTile("Time",`${s.seconds_per_item}s`,`per item · ${(s.completion_tokens||0).toLocaleString()} tokens written`)}
+    </div>
+    <div style="display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;margin-top:16px;align-items:start">
+      <div class="card"><div class="sect">Compatibility</div>${mtRadar(s.skills||[])}</div>
+      <div class="card"><div class="sect" style="margin-bottom:8px">By skill</div>
+        ${(s.skills||[]).map(k=>`<div style="margin-bottom:9px"><div class="row" style="font-size:13px">
+          <span>${h(k.label)}</span><span class="faint">${k.n} item${k.n===1?"":"s"}</span>
+          <span style="margin-left:auto;color:${mtColor(k.pct)};font-weight:600">${k.pct==null?"–":k.pct+"%"}</span></div>
+          <div class="mtbar"><div style="width:${k.pct||0}%;background:${mtColor(k.pct)}"></div></div></div>`).join("")}
+        <div style="margin-top:12px;font-size:13px"><b style="color:var(--greenLt)">Good at:</b> ${h((s.good_at||[]).join(", ")||"nothing yet at 75% or more")}</div>
+        <div style="margin-top:4px;font-size:13px"><b style="color:var(--red)">Not good at:</b> ${h((s.weak_at||[]).join(", ")||"nothing under 50%")}</div>
+      </div></div>`}
+  html+=`<div class="card" style="margin-top:16px;padding:0">
+    <div class="row" style="padding:12px 14px"><span class="sect">Every item</span><span class="faint">click one to see the question, the key and what it did</span></div>
+    ${(j.results||[]).map(r=>{const mark=!r.done?(r.id===j.current?"…":"·"):r.score>=1?"✓":r.score>0?"½":"✗";
+      const col=!r.done?"var(--faint)":r.score>=1?"var(--green)":r.score>0?"var(--amber)":"var(--red)";
+      return `<div class="mtrow" onclick="mtToggle('${a(r.id)}')"><span class="mono">${h(r.id)}</span>
+        <span class="faint">${r.kind==="choice"?"question":"action"}</span>
+        <span style="color:${col};font-weight:700">${mark}</span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(r.question)}${r.done?` <span class="faint">— ${h(r.why||"")}</span>`:""}</span>
+        <span class="faint" style="text-align:right">${r.seconds!=null?r.seconds+"s":""}</span></div>
+        <div class="mtdet ${MTOPEN[r.id]?"on":""}" id="mtd-${h(r.id)}">${r.done?mtDetail(r):`<div class="faint">${h(r.question)}</div>`}</div>`}).join("")}
+  </div>`;
+  b.innerHTML=html}
 
 async function unload(engine){try{await POST("/admin/models/unload",{engine})}catch(e){return status("✗ "+e.message)}
   await refreshAll();status("stopped "+engine)}
