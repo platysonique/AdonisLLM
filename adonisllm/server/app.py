@@ -1265,12 +1265,33 @@ def create_app() -> FastAPI:
         if not names:
             return
         from ..engines.base import ChatMessage
+        # A FIXED-FORM reply (response_format / json_schema / grammar) cannot ride
+        # with the ref tools: llama-server builds one grammar from the pair and
+        # refuses it ("Failed to initialize samplers: failed to parse grammar",
+        # measured 2026-12-08 on Qwen3.5-4B/kaimera for Visus's Set up; the same
+        # form with no tools answered 200). So the note rounds run WITHOUT the
+        # form, and the real answer gets the form back WITHOUT the ref tools --
+        # the notes are already in the messages by then. No form: unchanged.
+        form = (req.response_format, req.json_schema, req.grammar)
+        has_form = any(f is not None for f in form)
+        if has_form:
+            req.response_format = req.json_schema = req.grammar = None
+
+        def _answer_with_form() -> None:
+            if not has_form:
+                return
+            req.response_format, req.json_schema, req.grammar = form
+            kept = [t for t in (req.tools or [])
+                    if (t.get("function") or {}).get("name") not in names]
+            req.tools = kept or None
+
         rounds = max(0, int(get_settings().lazy_ref_max_rounds))
         for _ in range(rounds):
             res = await engine.generate(req)
             calls = [c for c in (res.tool_calls or [])
                      if (c.get("function") or {}).get("name") in names]
             if not calls:
+                _answer_with_form()
                 return
             req.messages.append(ChatMessage(role="assistant", content=res.text or "",
                                             tool_calls=res.tool_calls))
@@ -1293,6 +1314,11 @@ def create_app() -> FastAPI:
         # away and require words: it has the results already, it just has to say
         # what happened.
         req.tools = None
+        if has_form:
+            # The form itself now forces words in the asked shape; a plain-words
+            # "tell me what you did" would only pollute that answer.
+            _answer_with_form()
+            return
         req.messages.append(ChatMessage(
             role="user",
             content="Stop calling tools. Using only the tool results above, "
@@ -1982,7 +2008,13 @@ def create_app() -> FastAPI:
         # priced against the context the child is actually running.
         _apply_project(req, _project, set(body.model_fields_set), engine)
         _recalled = _apply_store(req, _store)
-        await _resolve_server_tools(engine, req, _project)
+        try:
+            await _resolve_server_tools(engine, req, _project)
+        except EngineCapabilityError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        except EngineError as e:
+            # Was uncaught here: the caller saw a bare 500 with no reason.
+            raise HTTPException(status_code=503, detail=str(e)) from e
         # MANAGED CONTEXT runs HERE: after the project, the store and the server
         # tools have all had their say, because every one of them adds tokens.
         # Measuring before them would reserve and budget against a prompt that
