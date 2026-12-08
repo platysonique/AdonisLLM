@@ -20,6 +20,7 @@ Laws honored here:
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -441,6 +442,33 @@ def get_project_params(project: str | None) -> dict:
     if not isinstance(raw, dict):
         return {}
     return {k: v for k, v in raw.items() if k in PARAM_KEYS and v is not None}
+
+
+def eager_fraction(project: str | None) -> float | None:
+    """This project's own eager/lazy line, or None to use the server's.
+
+    projects/<name>/delivery.json: {"eager_prompt_ctx_fraction": 0.85}. The
+    project is handed over WHOLE while its expanded size fits that share of the
+    loaded window (operator, 2026-12-08, for Visus: "once everything is loaded
+    into memory shouldn't it be pretty fucking fast?"). Only a project that has
+    the file is affected; a missing, malformed or out-of-range value changes
+    nothing and is logged, never guessed at.
+    """
+    if not project:
+        return None
+    p = _root() / _safe(project) / "delivery.json"
+    if not p.exists():
+        return None
+    try:
+        v = json.loads(p.read_text(encoding="utf-8")).get("eager_prompt_ctx_fraction")
+        v = float(v)
+    except (OSError, ValueError, TypeError, AttributeError):
+        logging.getLogger("adonisllm").warning("ignoring unreadable %s", p)
+        return None
+    if not 0 < v <= 1:
+        logging.getLogger("adonisllm").warning("ignoring %s: eager_prompt_ctx_fraction %r is not in (0, 1]", p, v)
+        return None
+    return v
 
 
 def save_project_params(project: str, params: dict) -> dict:

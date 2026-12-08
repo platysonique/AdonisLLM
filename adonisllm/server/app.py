@@ -2551,7 +2551,11 @@ def create_app() -> FastAPI:
                 # (~14k tokens) into a small window is a hard 400 from the child.
                 st_ = get_settings()
                 ctx_ = _loaded_ctx_for(engine)
-                budget = max(1, int(ctx_ * st_.eager_prompt_ctx_fraction))
+                # A project may carry its own line (projects/<name>/delivery.json);
+                # every other project keeps the server's.
+                _own = prompt_projects.eager_fraction(project)
+                frac_ = _own if _own is not None else st_.eager_prompt_ctx_fraction
+                budget = max(1, int(ctx_ * frac_))
                 exp_ = prompt_projects.expand(project, sys_text)
                 whole = exp_.text
                 est = len(whole) // 4          # ~4 chars/token, the usual rule
@@ -2578,9 +2582,10 @@ def create_app() -> FastAPI:
                         req.tools = list(req.tools or []) + extra
                     logging.getLogger("adonisllm").info(
                         "project %r stays LAZY for %r: ~%d tokens would not fit "
-                        "the %d-token budget (%.0f%% of a %d-token window)",
+                        "the %d-token budget (%.0f%% of a %d-token window%s)",
                         project, req.model, est, budget,
-                        st_.eager_prompt_ctx_fraction * 100, ctx_)
+                        frac_ * 100, ctx_,
+                        ", the project's own line" if _own is not None else "")
                 else:
                     content = whole
                     # Eager inlines only the refs the prompt actually LINKS.
@@ -2605,10 +2610,11 @@ def create_app() -> FastAPI:
                     # in his own log rather than decode a stack.
                     logging.getLogger("adonisllm").info(
                         "project %r expanded WHOLE for %r: ~%d tokens within the "
-                        "%d-token budget of a %d-token window; %d ref(s) inlined, "
-                        "%d offered on demand",
-                        project, req.model, est, budget, ctx_,
-                        len(set(exp_.used)), len(rest))
+                        "%d-token budget (%.0f%%%s) of a %d-token window; %d ref(s) "
+                        "inlined, %d offered on demand",
+                        project, req.model, est, budget, frac_ * 100,
+                        ", the project's own line" if _own is not None else "",
+                        ctx_, len(set(exp_.used)), len(rest))
                 req.messages.insert(0, ChatMessage(role="system", content=content))
 
     # --- rerank (Cohere/Jina convention) --------------------------------
