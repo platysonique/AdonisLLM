@@ -621,6 +621,17 @@ class LlamaCppSyclEngine(Engine):
             raise EngineError("nothing is loaded on this engine")
         cleared, failed, why = [], [], "no reason given"
         async with _hx.AsyncClient(timeout=20) as c:
+            # How much conversation the slots held, so the console can SAY what
+            # the button did (his words 2026-12-19: «i can't tell what happens
+            # when i click it»). Read off the child's own /slots, never guessed.
+            forgot = None
+            try:
+                r = await c.get(f"{self._base}/slots")
+                if r.status_code < 400:
+                    forgot = sum(int(s.get("n_prompt_tokens") or 0) for s in r.json()
+                                 if int(s.get("id", 0)) < max(1, slots))
+            except Exception:
+                forgot = None
             for sid in range(max(1, slots)):
                 try:
                     r = await c.post(f"{self._base}/slots/{sid}?action=erase")
@@ -636,7 +647,7 @@ class LlamaCppSyclEngine(Engine):
             # Say WHAT THE CHILD SAID. "refused" on its own sent me hunting.
             raise EngineError(f"could not clear context: {why}")
         return {"engine": self.name, "cleared_slots": cleared,
-                "failed_slots": failed}
+                "failed_slots": failed, "forgot_tokens": forgot}
 
     async def unload(self) -> None:
         if self._proc and self._proc.returncode is None:
