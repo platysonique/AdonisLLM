@@ -1351,8 +1351,12 @@ def create_app() -> FastAPI:
             if not calls:
                 _answer_with_form()
                 return
+            # Only the note calls are kept in this turn. A client tool asked in
+            # the same turn (Visus's find_models, 2026-12-19) would otherwise sit
+            # here with no answer and never reach the client; dropped, the model
+            # asks it again after the note and that call goes back as normal.
             req.messages.append(ChatMessage(role="assistant", content=res.text or "",
-                                            tool_calls=res.tool_calls))
+                                            tool_calls=calls))
             for c in calls:
                 fn = c.get("function") or {}
                 raw = fn.get("arguments") or "{}"
