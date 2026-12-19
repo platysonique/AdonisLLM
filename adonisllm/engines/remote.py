@@ -60,7 +60,15 @@ class RemoteEngine(LlamaCppVulkanEngine):
     def _remote_path(self, local: str) -> str:
         return f"{self.remote_models}/{Path(local).name}"
 
+    # The RX 570's driver ends any single GPU job that runs about 20 s (seen 2026-12-19 08:47:
+    # remote2, Ternary-Bonsai-4B at 32768: each 1024-token prompt piece took longer as the
+    # prompt grew, 19.1 s passed, the next died at 20.4 s with "context is lost ... soft
+    # recovery" -> ErrorDeviceLost, and the child was gone). Pieces of 128 tokens keep each job
+    # about an eighth as long, even near 50,000 tokens of context.
+    ubatch = 128
+
     def _launch_flags(self, model_path: str, **opts) -> list[str]:
+        opts.setdefault("ubatch", self.ubatch)
         flags = super()._launch_flags(model_path, **opts)
         out, skip = [], False
         for i, f in enumerate(flags):
