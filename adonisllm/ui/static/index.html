@@ -619,7 +619,8 @@ function renderModels(){
       <div style="min-width:0;flex:1 1 auto">
         <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(short(m.id))}</div>
         <div class="faint">${h(m.architecture||m.family)} · ${(m.size_bytes/1e9).toFixed(1)} GB ·
-          remembers ${m.context_length?m.context_length.toLocaleString():"?"}
+          remembers ${m.context_length?m.context_length.toLocaleString():"?"} ·
+          on <span style="color:var(--fg)">${h(m.location||"this machine")}</span>
           ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingNames(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}

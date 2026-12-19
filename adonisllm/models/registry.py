@@ -60,6 +60,9 @@ class ModelInfo:
     has_chat_template: bool = False   # GGUF carries a usable embedded template
     fits_vram: bool | None = None
     recommended_engine: str = ""
+    # Where the file is (his order 2026-12-19: «make sure that the models show their
+    # location in description before loading»): "this machine", "remote", or both.
+    location: str = "this machine"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -154,8 +157,14 @@ def control_tokens(path: Path) -> dict:
 
     Only called for models missing an embedded chat template — the token array
     is large, so this is deliberately on-demand, never part of a scan.
+    A model moved off this machine answers from what was read before it moved.
     """
     out: dict = {}
+    if not Path(path).exists():
+        for r in _elsewhere_records():
+            if r.get("path") == str(path):
+                return dict(r.get("control") or {})
+        return out
     try:
         with open(path, "rb") as f:
             if f.read(4) != b"GGUF":
@@ -309,6 +318,45 @@ def invalidate() -> None:
     _CACHE = None
 
 
+# Models kept on another machine (his order 2026-12-19: «move all the models 5gb and
+# under to that machine, findable by adonisllm and loadable at will»). run/elsewhere.json
+# holds, per machine, the record each model had here before it moved (and its control
+# tokens), so it stays listed and loadable after its file is gone from this machine.
+ELSEWHERE_FILE = "elsewhere.json"
+
+
+def _elsewhere() -> dict:
+    import json
+    p = get_settings().run_dir / ELSEWHERE_FILE
+    try:
+        d = json.loads(p.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _elsewhere_records() -> list[dict]:
+    return [r for recs in _elsewhere().values() if isinstance(recs, list) for r in recs]
+
+
+def _add_elsewhere(seen: dict[str, "ModelInfo"]) -> None:
+    fields = set(ModelInfo.__dataclass_fields__)
+    for machine, recs in _elsewhere().items():
+        for r in recs if isinstance(recs, list) else []:
+            path = r.get("path")
+            if not path:
+                continue
+            if path in seen:                              # the file is here too
+                if machine not in seen[path].location:
+                    seen[path].location = f"{seen[path].location} and {machine}"
+                continue
+            if Path(path).exists():                       # here but outside the scanned folders
+                continue
+            m = ModelInfo(**{k: v for k, v in r.items() if k in fields})
+            m.location = machine
+            seen[path] = m
+
+
 def scan(extra_paths: list[str] | None = None) -> list[ModelInfo]:
     """Discover local models across the repo dir + extra paths (10s TTL cache)."""
     global _CACHE
@@ -326,6 +374,7 @@ def scan(extra_paths: list[str] | None = None) -> list[ModelInfo]:
     for root in roots:
         for m in _scan_dir(root, usable):
             seen.setdefault(m.path, m)
+    _add_elsewhere(seen)
     result = sorted(seen.values(), key=lambda m: m.id.lower())
     _CACHE = (now, key, result)
     return result
