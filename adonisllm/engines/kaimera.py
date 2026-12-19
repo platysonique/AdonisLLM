@@ -70,6 +70,7 @@ SHARED_KV_SLOTS = 2
 HOLD_FILE = "/dev/shm/rozi_gpu_hold"
 
 class _PrefillChild(LlamaCppSyclEngine):
+    slots = "kaimera_slots"       # this Kaimera's own handoff folder (a second Kaimera has its own)
     name = "kaimera_prefill_sycl"
     child_port = 11512
 
@@ -88,7 +89,7 @@ class _PrefillChild(LlamaCppSyclEngine):
         if (getattr(self, "_kaimera_kv_role", None) and "-kvu" not in flags
                 and not getattr(self, "_kaimera_split_cells", False)):
             flags = flags + ["-kvu"]     # ONE pool of cells for all slots
-        slot_dir = _fast_dir("kaimera_slots")      # in memory, never the SATA disk (2026-10-18)
+        slot_dir = _fast_dir(self.slots)      # in memory, never the SATA disk (2026-10-18)
         flags = flags + ["--slot-save-path", str(slot_dir)]
         if getattr(self, "_kaimera_kv_role", None) and "--cache-ram" not in flags:
             # SHARED KV: the server's host-RAM prompt cache must be OFF here too.
@@ -105,6 +106,7 @@ class _PrefillChild(LlamaCppSyclEngine):
 
 
 class _DecodeChild(LlamaCppVulkanEngine):
+    slots = "kaimera_slots"       # this Kaimera's own handoff folder (a second Kaimera has its own)
     name = "kaimera_decode_vulkan"
     child_port = 11513
 
@@ -129,7 +131,7 @@ class _DecodeChild(LlamaCppVulkanEngine):
             i = flags.index("--mmproj")
             del flags[i:i + 2]              # remove the flag and its path arg
         s = get_settings()
-        slot_dir = _fast_dir("kaimera_slots")      # in memory, never the SATA disk (2026-10-18)
+        slot_dir = _fast_dir(self.slots)      # in memory, never the SATA disk (2026-10-18)
         # Disable the server prompt cache on the DECODE child. It is on by
         # default and, on every new task, saves the idle slot and then CLEARS it
         # (server-context.cpp get_available_slot) — which wipes the KV we just
@@ -150,6 +152,7 @@ class _DecodeChildSycl(LlamaCppSyclEngine):
     card. It runs the build that carries the SYCL importer (build-v3-sycl-ss), so
     her tagger's binaries are never touched."""
     name = "kaimera_decode_sycl"
+    slots = "kaimera_slots"
     child_port = 11515          # 11514 is the CPU child
 
     def _launch_flags(self, model_path: str, **opts):
@@ -169,7 +172,7 @@ class _DecodeChildSycl(LlamaCppSyclEngine):
             i = flags.index("--mmproj")
             del flags[i:i + 2]
         s = get_settings()
-        slot_dir = _fast_dir("kaimera_slots")      # in memory, never the SATA disk (2026-10-18)
+        slot_dir = _fast_dir(self.slots)      # in memory, never the SATA disk (2026-10-18)
         if "--slot-save-path" in flags:
             i = flags.index("--slot-save-path")
             del flags[i:i + 2]
@@ -186,10 +189,13 @@ class KaimeraEngine(Engine):
     """One logical engine; two backend children splitting prefill/decode."""
 
     name = "kaimera"
+    slots = "kaimera_slots"
+    # the children THIS Kaimera starts (a second copy has its own: kaimera_copy below)
+    _P, _D, _DS = _PrefillChild, _DecodeChild, _DecodeChildSycl
 
     def __init__(self) -> None:
-        self._prefill = _PrefillChild()
-        self._decode = _DecodeChild()
+        self._prefill = self._P()
+        self._decode = self._D()
         self._model: str | None = None
         self.last_decision: str | None = None   # citable per-request routing
         # v1 PIPELINING: one lock per child, not one per engine. While the
@@ -255,7 +261,7 @@ class KaimeraEngine(Engine):
         # died mid-handoff left them in RAM (seen 2026-11-05: two 5 GB kaimera_h*.bin from
         # the morning's server, 10 GB of /dev/shm that the Step 2 guard's free-space check
         # then counts against a park). New children: start the folder empty.
-        for _f in _fast_dir("kaimera_slots").glob("kaimera_*.bin"):
+        for _f in _fast_dir(self.slots).glob("kaimera_*.bin"):
             try:
                 _f.unlink()
             except OSError:
@@ -264,7 +270,7 @@ class KaimeraEngine(Engine):
         if _os.environ.get("KAIMERA_V2") == "1":
             # v2 zero-copy: children exchange KV VRAM over this socket instead
             # of the tmpfs slot file (gated until the correctness gates pass).
-            sock = str(get_settings().run_dir / "kaimera_kv.sock")
+            sock = str(get_settings().run_dir / f"{self.name}_kv.sock")
             self._prefill._kaimera_sock = sock
             self._decode._kaimera_sock = sock
         else:
@@ -283,11 +289,11 @@ class KaimeraEngine(Engine):
         if want_sycl and not isinstance(self._decode, _DecodeChildSycl):
             if self._decode.loaded_model:
                 await self._decode.unload()
-            self._decode = _DecodeChildSycl()
+            self._decode = self._DS()
         elif not want_sycl and not isinstance(self._decode, _DecodeChild):
             if self._decode.loaded_model:
                 await self._decode.unload()
-            self._decode = _DecodeChild()
+            self._decode = self._D()
         # set AFTER the talker is chosen, so the flag lands on the child that launches
         # (seen live 2026-10-18 05:1x: the flag went to the old Vulkan child and the
         # SYCL talker came up with -kvu while the reader had split cells)
@@ -296,7 +302,7 @@ class KaimeraEngine(Engine):
         if s.kaimera_shared_weights or _os.environ.get("KAIMERA_V3") == "1":
             # v3 SHARED WEIGHTS: SYCL child exports its weight VRAM, the talking
             # child imports it as its own weight storage — one copy on the card.
-            wsock = str(s.run_dir / "kaimera_weights.sock")
+            wsock = str(s.run_dir / f"{self.name}_weights.sock")
             # v3 children run the v3-built binaries; single-engine stays on v2.
             # ADONISLLM_KAIMERA_BUILD=s3 picks the step-three builds (the RAM cell:
             # slot save/restore with "bytes": true); unset = the live builds.
@@ -328,7 +334,7 @@ class KaimeraEngine(Engine):
             # 15.4 GiB — 8.3 GiB of it KV+compute). Two private KV caches is what
             # ran the card out of memory; the decode child imports the prefill
             # child's KV buffers as its own, exactly like the weights.
-            kvsock = str(s.run_dir / "kaimera_kvshare.sock")
+            kvsock = str(s.run_dir / f"{self.name}_kvshare.sock")
             self._prefill._kaimera_kv_role = ("export", kvsock)
             self._decode._kaimera_kv_role = ("import", kvsock)
             self._shared_kv = True
@@ -591,7 +597,7 @@ class KaimeraEngine(Engine):
             # The slot file has served its purpose; leaving them behind fills
             # the slot dir (tmpfs) at ~60MB per v0 handoff.
             try:
-                os.unlink(_fast_dir("kaimera_slots") / fname)
+                os.unlink(_fast_dir(self.slots) / fname)
             except OSError:
                 pass
         return ok
@@ -922,7 +928,7 @@ class KaimeraEngine(Engine):
                     await self._forget_slot(sid, client)   # the pool holds nothing for the fold now
                 size = 0
                 try:
-                    size = os.path.getsize(_fast_dir("kaimera_slots") / fname)
+                    size = os.path.getsize(_fast_dir(self.slots) / fname)
                 except OSError:
                     pass
                 self._cell = {"file": fname, "tokens": toks[:-1], "n_tok": n_tok, "bytes": size}
@@ -997,7 +1003,7 @@ class KaimeraEngine(Engine):
     async def _guard_park(self, i: int, client: httpx.AsyncClient) -> bool:
         held = self._slot_tokens[i]
         try:
-            free = os.statvfs(str(_fast_dir("kaimera_slots")))
+            free = os.statvfs(str(_fast_dir(self.slots)))
             if free.f_bavail * free.f_frsize < len(held) * self.GUARD_BYTES_PER_TOKEN * 1.5:
                 return False
         except OSError:
@@ -1015,7 +1021,7 @@ class KaimeraEngine(Engine):
             return False
         size = 0
         try:
-            size = os.path.getsize(_fast_dir("kaimera_slots") / fname)
+            size = os.path.getsize(_fast_dir(self.slots) / fname)
         except OSError:
             pass
         await self._forget_slot(i, client)
@@ -1111,7 +1117,7 @@ class KaimeraEngine(Engine):
 
     def _drop_state_file(self, fname: str) -> None:
         try:
-            os.unlink(_fast_dir("kaimera_slots") / fname)
+            os.unlink(_fast_dir(self.slots) / fname)
         except OSError:
             pass
 
@@ -1229,3 +1235,19 @@ class KaimeraEngine(Engine):
                     finally:
                         await self._forget_all_slots(client)
         return await child.embed(texts, model_ref)
+
+
+def kaimera_copy(n: int) -> type[KaimeraEngine]:
+    """Kaimera number n (his question 2026-12-19: «can i not run two instances of kaimera?
+    or more?»). The same engine, with its own child ports (+10 per copy), its own
+    sockets, handoff folder, child logs and process names, so copies never collide.
+    Copy 1 is the original "kaimera", untouched."""
+    tag, off = f"kaimera{n}", 10 * (n - 1)
+    P = type(f"_PrefillChild{n}", (_PrefillChild,), {"name": f"{tag}_prefill_sycl", "slots": f"{tag}_slots",
+                                                     "child_port": _PrefillChild.child_port + off})
+    D = type(f"_DecodeChild{n}", (_DecodeChild,), {"name": f"{tag}_decode_vulkan", "slots": f"{tag}_slots",
+                                                   "child_port": _DecodeChild.child_port + off})
+    DS = type(f"_DecodeChildSycl{n}", (_DecodeChildSycl,), {"name": f"{tag}_decode_sycl", "slots": f"{tag}_slots",
+                                                            "child_port": _DecodeChildSycl.child_port + off})
+    return type(f"KaimeraEngine{n}", (KaimeraEngine,), {"name": tag, "slots": f"{tag}_slots",
+                                                        "_P": P, "_D": D, "_DS": DS})
