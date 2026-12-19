@@ -474,7 +474,7 @@ class KaimeraEngine(Engine):
         if not self.loaded_model:
             raise EngineError("nothing is loaded on this engine")
         n = slots or SHARED_KV_SLOTS
-        out = {"engine": self.name, "cleared_slots": [], "failed_slots": []}
+        out = {"engine": self.name, "cleared_slots": [], "failed_slots": [], "forgot_tokens": None}
         for child in (self._prefill, self._decode):
             try:
                 r = await child.clear_context(slots=n)
@@ -482,6 +482,8 @@ class KaimeraEngine(Engine):
                                               | set(r.get("cleared_slots", [])))
                 out["failed_slots"] = sorted(set(out["failed_slots"])
                                              | set(r.get("failed_slots", [])))
+                if r.get("forgot_tokens") is not None:      # both halves hold the same cells
+                    out["forgot_tokens"] = max(out["forgot_tokens"] or 0, r["forgot_tokens"])
             except EngineError as exc:
                 out["failed_slots"].append(f"{child.name}: {exc}")
         self._slot_tokens = [None] * SHARED_KV_SLOTS     # our own view, too

@@ -13,6 +13,7 @@ from .llamacpp_sycl import LlamaCppSyclEngine
 from .llamacpp_vulkan import LlamaCppVulkanEngine
 from .llamacpp_cpu import LlamaCppCpuEngine
 from .kaimera import KaimeraEngine, kaimera_copy
+from .remote import RemoteEngine
 from .placement import decide
 
 # name -> factory. New engines register here as they're implemented.
@@ -24,6 +25,7 @@ _ENGINE_FACTORIES: dict[str, type[Engine]] = {
     # more Kaimeras at once (his question 2026-12-19), each with its own ports and files
     "kaimera2": kaimera_copy(2),
     "kaimera3": kaimera_copy(3),
+    "remote": RemoteEngine,      # the other machine's card (his order 2026-12-19)
 }
 
 # Live singletons (one instance per engine kind; each manages its own child).

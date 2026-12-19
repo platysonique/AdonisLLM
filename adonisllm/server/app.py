@@ -64,7 +64,7 @@ _EXTRA_MODEL_PATHS = [
 ]
 
 _ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera",
-                   "llamacpp_cpu", "kaimera2", "kaimera3")
+                   "llamacpp_cpu", "kaimera2", "kaimera3", "remote")
 
 
 class LoadRequest(BaseModel):
@@ -746,7 +746,8 @@ def create_app() -> FastAPI:
         # The processor lane holds nothing on the card, so the VRAM budget has
         # no opinion about it. Guarding it would refuse a load for the capacity
         # of a device it never touches.
-        if not body.force and body.engine != "llamacpp_cpu":
+        # remote holds its model on the other machine's card, never on this one.
+        if not body.force and body.engine not in ("llamacpp_cpu", "remote"):
             hw = detect_hw(); arc = hw.primary_arc
             if arc and arc.vram_mb and m.size_bytes:
                 s = get_settings()
@@ -757,6 +758,8 @@ def create_app() -> FastAPI:
                 for name, path in _loaded_map().items():
                     if path == m.path:
                         continue                 # reload of same model
+                    if getattr(get_engine(name), "remote", False):
+                        continue                 # on the other machine's card
                     lm = await run_in_threadpool(registry.get, Path(path).stem, _EXTRA_MODEL_PATHS)
                     if not lm:
                         continue

@@ -400,6 +400,7 @@
           <option value="kaimera">both halves (kaimera)</option>
           <option value="kaimera2">both halves, second (kaimera2)</option>
           <option value="kaimera3">both halves, third (kaimera3)</option>
+          <option value="remote">remote (the other machine's card)</option>
           <option value="llamacpp_sycl">sycl</option>
           <option value="llamacpp_vulkan">vulkan</option>
           <option value="llamacpp_cpu">processor</option></select></div>
@@ -516,6 +517,14 @@ async function J(url,opt){const r=await fetch(url,opt);
 const POST=(u,b)=>J(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});
 const DEL=u=>J(u,{method:"DELETE"});
 function status(m){const e=$("status");if(e)e.textContent=m||""}
+/* a message that shows wherever you are, not only on the Chats page */
+function notice(m,bad){let n=$("notice");
+  if(!n){n=document.createElement("div");n.id="notice";n.setAttribute("role","status");
+    n.style.cssText="position:fixed;right:18px;bottom:18px;z-index:99;max-width:440px;padding:12px 15px;"+
+      "border-radius:10px;background:#1B2230;border:1px solid var(--edge);box-shadow:0 6px 24px #0009;font-size:13.5px";
+    document.body.appendChild(n)}
+  n.style.color=bad?"#E98A9C":"var(--fg)";n.textContent=m;n.style.display="block";
+  clearTimeout(notice.t);notice.t=setTimeout(()=>{n.style.display="none"},7000)}
 
 let MODELS=[],ENGINES=[],PROS=[],STORES=[],META=null,FAVS=[],MSGS=[],
     CUR=null,PICK=null,SENDING=false,ABORT=null;
@@ -730,8 +739,12 @@ async function clearContext(engine){
   const e=engine||(loadedEngines()[0]||{}).name;
   if(!e)return status("nothing is running");
   try{const r=await POST(`/admin/engines/${encodeURIComponent(e)}/clear_context`);
-    status(`context cleared on ${e} — the model stayed up`);MSGS=[];$("chatscroll").innerHTML="";
-    renderInForce()}catch(err){status("✗ "+err.message)}}
+    const who=servingNames(engineOf(e)||{name:e})||e;
+    const m=`Context cleared on ${who}: `+(r.forgot_tokens==null?"its conversation was forgotten":
+      r.forgot_tokens?`forgot ${r.forgot_tokens.toLocaleString()} tokens of conversation`:"it was already empty")+
+      ". The model stayed loaded.";
+    status(m);notice(m);MSGS=[];$("chatscroll").innerHTML="";
+    renderInForce()}catch(err){status("✗ "+err.message);notice("✗ Clear context failed: "+err.message,true)}}
 
 /* ---------- the load dialog ---------- */
 function openLoad(id){
