@@ -64,7 +64,7 @@ _EXTRA_MODEL_PATHS = [
 ]
 
 _ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera",
-                   "llamacpp_cpu")
+                   "llamacpp_cpu", "kaimera2", "kaimera3")
 
 
 class LoadRequest(BaseModel):
@@ -230,7 +230,7 @@ def _engine_vram_need(size_bytes: int, n_layers: int, engine: str,
     keeps layers on the GPU, plus per-copy ctx/kv/activation overhead. Kaimera
     runs two children (SYCL prefill + Vulkan decode); each copy is scaled by how
     many layers THAT child actually offloads, so a partial prefill costs less."""
-    if engine == "kaimera":
+    if engine.startswith("kaimera"):
         decode = _gpu_weight_bytes(size_bytes, main_ngl, n_layers)
         if get_settings().kaimera_shared_weights:
             # v3: ONE shared weight copy AND one shared KV cache serve both
@@ -760,7 +760,7 @@ def create_app() -> FastAPI:
                             idle.append(f"{e['name']} (idle {e.get('idle_seconds') or '?'}s)")
                     GiB = 1024 ** 3
                     why = ""
-                    if body.engine == "kaimera":
+                    if body.engine.startswith("kaimera"):
                         nl = getattr(m, "n_layers", 0)
                         two_full = prefill_ngl is None or not nl or prefill_ngl >= nl + 1
                         why = (" (kaimera = 2 full GPU copies: SYCL prefill + Vulkan decode; "
