@@ -255,6 +255,7 @@
           <div class="row" style="flex:0 0 auto;padding:12px 18px;border-bottom:1px solid var(--edge)">
             <b id="prostitle" style="font-family:var(--disp);font-size:16px">no ProSys</b>
             <span id="prossub" class="faint"></span>
+            <span id="prostoks" class="faint"></span>
             <span style="margin-left:auto"></span>
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
             <button class="sm" onclick="netTidy()">⤢ Tidy</button>
@@ -880,12 +881,32 @@ function layout(N){
   const f=$("netfield");f.style.width=Math.max(maxX+60,wrapW)+"px";f.style.height=(y+80)+"px";
   const svg=$("netsvg");svg.setAttribute("width",f.style.width);svg.setAttribute("height",f.style.height)}
 
+/* token counter (his ask 2026-12-19: «a universal token counter for whatever prosys i select
+   that shows me the total number of toks in that network»): the starter plus every note.
+   ~ = the 4-characters-a-token rule AdonisLLM itself uses to decide whole or by rounds (any
+   model); then the exact count from each running model's own tokenizer. */
+let TOKKEY="",TOKTXT="";
+function tokCount(){
+  if(!DOC||!CURPRO){$("prostoks").textContent="";return}
+  const text=[DOC.system||"",...Object.values(DOC.refs||{})].join("\n\n");
+  const n=Object.keys(DOC.refs||{}).length;
+  const eng=loadedEngines(),key=CURPRO+"|"+text.length+"|"+eng.map(servingId).join(",");
+  if(key===TOKKEY){$("prostoks").innerHTML=TOKTXT;return}
+  TOKKEY=key;
+  const base=`· ${n} notes · ${text.length.toLocaleString()} chars · <b style="color:var(--fg)">~${Math.round(text.length/4).toLocaleString()} tokens</b>`;
+  $("prostoks").innerHTML=TOKTXT=base;
+  Promise.all(eng.map(e=>POST("/v1/tokenize",{model:servingId(e),content:text})
+      .then(r=>`${h(servingId(e))} ${r.count.toLocaleString()}`).catch(()=>null)))
+    .then(xs=>{xs=xs.filter(Boolean);if(TOKKEY!==key||!xs.length)return;
+      $("prostoks").innerHTML=TOKTXT=base+` · exact: ${xs.join(" · ")}`})}
+
 function paintNet(){
   $("prostitle").textContent=CURPRO||"no ProSys";
   const using=loadedEngines().filter(e=>e.prosys===CURPRO).map(e=>servingId(e));
   $("prossub").innerHTML=CURPRO
     ?(using.length?`· in use by <b style="color:var(--greenLt)">${using.map(h).join(", ")}</b>`
                   :`· not in use right now`):"";
+  tokCount();
   const N=nodes();layout(N);
   const f=$("netfield");
   [...f.querySelectorAll(".node")].forEach(n=>n.remove());
