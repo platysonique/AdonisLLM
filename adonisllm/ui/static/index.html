@@ -553,6 +553,8 @@ async function refreshEngines(){try{ENGINES=(await J("/admin/engines")).engines|
 function engineOf(n){return ENGINES.find(e=>e.name===n)}
 function loadedEngines(){return ENGINES.filter(e=>e.loaded_model)}
 function servingId(e){return e.serving_id||(e.loaded_model||"").split("/").pop().replace(".gguf","")}
+function idNames(s){return [...new Set(String(s||"").split(",").map(x=>x.trim()).filter(Boolean))]}
+function servingNames(e){return (e.serving_ids&&e.serving_ids.length?e.serving_ids:[servingId(e)]).join(", ")}
 
 /* ---------- favorites ---------- */
 function isFav(id){return FAVS.indexOf(id)>=0}
@@ -585,7 +587,7 @@ function renderModels(){
     return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px">
       <span class="dot up"></span>
       <div style="min-width:0">
-        <div style="font-weight:600">${h(servingId(e))}</div>
+        <div style="font-weight:600">${h(servingNames(e))}</div>
         <div class="faint">${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()} ${gpu}</div>
         ${e.manage_context?`<div class="faint" style="margin-top:3px">
           Managing its own context · ${(e.reserve_tokens||0).toLocaleString()} tokens pinned for its
@@ -607,7 +609,7 @@ function renderModels(){
         <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(short(m.id))}</div>
         <div class="faint">${h(m.architecture||m.family)} · ${(m.size_bytes/1e9).toFixed(1)} GB ·
           remembers ${m.context_length?m.context_length.toLocaleString():"?"}
-          ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingId(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
+          ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingNames(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
       <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
@@ -759,9 +761,9 @@ function fillSelect(sel,labels,chosen,values){
     `<option value="${h(vals[i])}"${vals[i]===chosen?" selected":""}>${h(l)}</option>`).join("")}
 
 function idCheck(){
-  const want=($("lid").value||"").trim();
+  const wants=idNames($("lid").value),want=wants.join(", ");
   const box=$("idwarn"),go=$("loadgo");
-  const holder=loadedEngines().find(e=>servingId(e)===want
+  const holder=loadedEngines().find(e=>idNames(servingNames(e)).some(n=>wants.includes(n))
                  && e.loaded_model!==(PICK&&PICK.path));
   if(want&&holder){
     box.innerHTML=`<div class="warn"><div>

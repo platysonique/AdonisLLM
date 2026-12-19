@@ -192,8 +192,9 @@ def _serving_map() -> dict[str, str]:
         if not e["loaded_model"]:
             continue
         eng = get_engine(e["name"])
-        out[e["name"]] = (getattr(eng, "serving_id", "") or
-                          Path(e["loaded_model"]).stem)
+        out[e["name"]] = (", ".join(getattr(eng, "serving_ids", None) or [])
+                          or getattr(eng, "serving_id", "") or
+                          Path(e["loaded_model"]).stem)   # every name it answers to, comma-separated
     return out
 
 
@@ -634,7 +635,11 @@ def create_app() -> FastAPI:
     def _apply_prefs(engine, body, model_id: str) -> None:
         """Stamp the live engine with this model's preferences, then persist the
         ones whose "Remember for next load" box was ticked."""
-        engine.serving_id = (body.model_id_as or "").strip() or None
+        # Several names, comma-separated (his order 2026-12-19): the model answers to each.
+        # serving_id stays ONE name (the first) for every reader that compares it whole.
+        _ids = prefs.names(body.model_id_as)
+        engine.serving_id = _ids[0] if _ids else None
+        engine.serving_ids = _ids or None
         engine.prosys = _none(body.prosys) or None
         engine.memory_store = _none(body.memory) or None
         engine.manage_context = bool(body.manage_context)
@@ -1185,7 +1190,7 @@ def create_app() -> FastAPI:
         # A Model ID the operator set at load names a RUNNING model directly.
         # This is what replaced the binding table: the id lives on the engine.
         for _en, _sid in _serving_map().items():
-            if _sid and _sid == req.model:
+            if _sid and req.model in prefs.names(_sid):
                 _held = get_engine(_en).loaded_model
                 if _held:
                     req.model = _held
@@ -1506,7 +1511,7 @@ def create_app() -> FastAPI:
         want = (get_settings().condense_with or "").strip()
         if want:
             for other in _ENGINES_LIVE():
-                if (getattr(other, "serving_id", None) or "") == want:
+                if want in (getattr(other, "serving_ids", None) or [getattr(other, "serving_id", None) or ""]):
                     return other, want
             log.warning("condense_with=%r is not loaded — the model is writing "
                         "its own note instead", want)
@@ -2087,7 +2092,7 @@ def create_app() -> FastAPI:
                     if not _begun and d.text and d.channel != "reasoning":
                         _begun = True
                         _w = (get_settings().condense_with or "").strip()
-                        if _w and _w != (getattr(engine, "serving_id", "") or ""):
+                        if _w and _w not in (getattr(engine, "serving_ids", None) or [getattr(engine, "serving_id", "") or ""]):
                             _schedule_condense(engine, req, _ctxinfo)
                     if d.usage is not None:
                         # Counts ride the ONE final chunk below, never a delta.
