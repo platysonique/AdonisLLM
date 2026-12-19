@@ -32,6 +32,7 @@ class RemoteEngine(LlamaCppVulkanEngine):
     remote_bin = "llama.cpp-adonis/build-vulkan/bin/llama-server"   # under ~ on remote
     remote_models = "models/adonis"                                 # under ~ on remote
     remote_slots = ".cache/adonisllm-slots/remote"
+    remote_templates = ".cache/adonisllm-templates"                 # chat template files, copied over
     vulkan_device = "0"                # Vulkan0 on remote = the RX 570 (Vulkan1 = UHD 630)
 
     def __init__(self) -> None:
@@ -73,8 +74,8 @@ class RemoteEngine(LlamaCppVulkanEngine):
             elif f == "--mmproj":
                 out += ["--mmproj", self._remote_path(nxt)]
             elif f == "--chat-template-file":
-                raise EngineError("remote: a chat template file from this machine is not "
-                                  "copied there yet; load this model on an engine here")
+                # load() copies the template file over before the child starts.
+                out += ["--chat-template-file", f"{self.remote_templates}/{Path(nxt).name}"]
             else:
                 out.append(f)
                 continue
@@ -97,14 +98,21 @@ class RemoteEngine(LlamaCppVulkanEngine):
         return p.returncode, out.decode(errors="replace").strip()
 
     async def _copy_if_missing(self, local: str) -> None:
-        """Copy the model to remote over the home network unless the same-size file is there."""
+        """Copy the model to remote over the home network unless the same-size file is there.
+
+        A model moved to remote (his order 2026-12-19: «move all the models 5gb and under
+        to that machine») has no file here any more: then it must already be there."""
         files = [Path(local)]
-        mm = next(Path(local).parent.glob("mmproj*.gguf"), None)
+        mm = next(Path(local).parent.glob("mmproj*.gguf"), None) if Path(local).parent.is_dir() else None
         if mm:
             files.append(mm)
         for f in files:
             rc, out = await self._run(*self._ssh("stat", "-c", "%s",
                                                  self._remote_path(str(f))), timeout=15)
+            if not f.exists():
+                if rc == 0 and out.strip().isdigit():
+                    continue
+                raise EngineError(f"remote: {f.name} is neither on remote nor on this machine")
             if rc == 0 and out.strip().isdigit() and int(out) == f.stat().st_size:
                 continue
             await self._run(*self._ssh("mkdir", "-p", self.remote_models), timeout=15)
@@ -114,8 +122,25 @@ class RemoteEngine(LlamaCppVulkanEngine):
             if rc != 0:
                 raise EngineError(f"remote: could not copy {f.name}: {out[-300:]}")
 
+    async def _copy_templates(self, **opts) -> None:
+        """Chat template files go over with the model: the library folder, and a template
+        file given by path. A model with no template of its own needs one to load."""
+        lib = Path(__file__).resolve().parent.parent / "brain" / "chat_templates"
+        srcs = [f"{lib}/"] if lib.is_dir() else []
+        ctf = opts.get("chat_template_file")
+        if ctf and Path(str(ctf)).is_file():
+            srcs.append(str(ctf))
+        if not srcs:
+            return
+        await self._run(*self._ssh("mkdir", "-p", self.remote_templates), timeout=15)
+        rc, out = await self._run("rsync", "-a", *srcs,
+                                  f"{self._dest}:{self.remote_templates}/", timeout=120)
+        if rc != 0:
+            raise EngineError(f"remote: could not copy the chat templates: {out[-300:]}")
+
     async def load(self, model_ref: str, **opts) -> None:
         await self._copy_if_missing(model_ref)
+        await self._copy_templates(**opts)
         await super().load(model_ref, **opts)
 
     async def unload(self) -> None:

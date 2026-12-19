@@ -470,6 +470,8 @@ def create_app() -> FastAPI:
             d["aliases"] = aliases.aliases_for(m.id)
             from ..engines.base import Workload as _W
             rec, why = plan(m, _W.LATENCY)
+            if m.location == "remote":
+                rec, why = "remote", "kept on remote: its file is not on this machine"
             d["recommended_engine"], d["recommended_reason"] = rec, why
             models.append(d)
         return {"models": models}
@@ -698,6 +700,16 @@ def create_app() -> FastAPI:
         m = await _get_model(body.model_id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
+        # A model kept only on remote (his order 2026-12-19: «move all the models 5gb and
+        # under to that machine, findable by adonisllm and loadable at will») starts there:
+        # "auto" means remote, and an engine on this machine has no file to start.
+        if m.location == "remote":
+            if body.engine == "auto":
+                body.engine = "remote"
+            elif body.engine != "remote":
+                raise HTTPException(status_code=409, detail=(
+                    f"{m.id} is kept on remote now, not on this machine: start it on "
+                    f"remote (or Runs on: auto)"))
         # Settings stored on the nickname fill only the fields this request
         # left unset -- an explicit value in the body always wins.
         # by nickname first, then by the model it resolved to -- the UI loads
