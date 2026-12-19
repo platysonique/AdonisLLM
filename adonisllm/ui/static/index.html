@@ -351,9 +351,11 @@
 
   <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
     <label for="lpros" style="font-weight:600">ProSys</label>
-    <p class="faint" style="margin:4px 0 8px">Standing instructions. Starts on None. Other models may use the same one at once.</p>
-    <div class="row" style="flex-wrap:nowrap">
-      <select id="lpros" style="flex:1 1 auto"></select>
+    <p class="faint" style="margin:4px 0 8px">Standing instructions. Starts on None. Other models may use the same one at once.
+      One for each name in Model ID.</p>
+    <div id="lprosrows"></div>
+    <div class="row" style="flex-wrap:nowrap;margin-top:6px">
+      <span class="faint" style="flex:1 1 auto">Edit or make a ProSys:</span>
       <button class="sm" onclick="editProSysFromLoad()">Edit</button>
       <button class="sm" onclick="newProSys(true)">New</button>
     </div>
@@ -738,7 +740,7 @@ function openLoad(id){
   const saved=PICK.prefs||{};
   $("lid").value=saved.model_id_as||"";
   $("rid").checked=!!saved.model_id_as;
-  fillSelect($("lpros"),PROS.map(p=>p.name),saved.prosys||"");
+  PROSPICK=String(saved.prosys||"").split(",").map(x=>x.trim());prosRows();
   $("rpros").checked=!!saved.prosys;
   fillSelect($("lmem"),STORES.map(s=>s.name+" — "+s.count+" remembered"),saved.memory||"",
              STORES.map(s=>s.name));
@@ -761,6 +763,7 @@ function fillSelect(sel,labels,chosen,values){
     `<option value="${h(vals[i])}"${vals[i]===chosen?" selected":""}>${h(l)}</option>`).join("")}
 
 function idCheck(){
+  if($("lprosrows")&&$("lprosrows").children.length){PROSPICK=prosPicked();prosRows()}
   const wants=idNames($("lid").value),want=wants.join(", ");
   const box=$("idwarn"),go=$("loadgo");
   const holder=loadedEngines().find(e=>idNames(servingNames(e)).some(n=>wants.includes(n))
@@ -782,7 +785,7 @@ async function doLoad(){
     ctx:parseInt($("lctx").value,10)||null,
     reasoning:$("lthink").value,
     model_id_as:($("lid").value||"").trim()||null,
-    prosys:$("lpros").value||"none",
+    prosys:prosPicked().map(v=>v||"none").join(", "),
     memory:$("lmem").value||"none",
     manage_context:$("lmanage").checked,
     reserve_tokens:($("lreserve").value||"").trim()||null,
@@ -832,7 +835,7 @@ async function saveNewProSys(){
   try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){}
   $("npaddref").disabled=false;
   $("npmsg").innerHTML=`<span style="color:var(--greenLt)">saved — now you can hang pieces off it</span>`;
-  if(NEWPRO){fillSelect($("lpros"),PROS.map(p=>p.name),name);$("rpros").checked=true}
+  if(NEWPRO){PROSPICK=prosPicked();PROSPICK[0]=name;prosRows();$("rpros").checked=true}
   paintNet()}
 
 function netAddHere(){
@@ -904,7 +907,9 @@ function tokCount(){
 
 function paintNet(){
   $("prostitle").textContent=CURPRO||"no ProSys";
-  const using=loadedEngines().filter(e=>e.prosys===CURPRO).map(e=>servingId(e));
+  const using=loadedEngines().flatMap(e=>{const by=e.prosys_by_name||{};
+    const ns=Object.keys(by).filter(n=>by[n]===CURPRO);
+    return ns.length?ns:(e.prosys===CURPRO&&!Object.keys(by).length?[servingId(e)]:[])});
   $("prossub").innerHTML=CURPRO
     ?(using.length?`· in use by <b style="color:var(--greenLt)">${using.map(h).join(", ")}</b>`
                   :`· not in use right now`):"";
@@ -968,7 +973,17 @@ async function delRef(k){
     status(`[[${k}]] deleted (recoverable)`)}catch(e){status("✗ "+e.message)}}
 
 function netTidy(){NET.pos={};paintNet()}
-function editProSysFromLoad(){const n=$("lpros").value;if(!n)return;closeSheet("loadsheet");openProSys(n)}
+function editProSysFromLoad(){const n=prosPicked().find(Boolean);if(!n)return;closeSheet("loadsheet");openProSys(n)}
+/* one ProSys per name in Model ID (his answer 2026-12-19: each name its own ProSys) */
+let PROSPICK=[];
+function prosPicked(){return [...document.querySelectorAll("#lprosrows select")].map(s=>s.value)}
+function prosRows(){
+  const names=idNames($("lid").value),rows=names.length?names:["(file name)"];
+  $("lprosrows").innerHTML=rows.map((n,i)=>`<div class="row" style="flex-wrap:nowrap;margin-top:${i?6:0}px">
+    <span style="flex:0 0 auto;min-width:90px;font-weight:600">${h(n)}</span>
+    <select style="flex:1 1 auto"></select></div>`).join("");
+  [...document.querySelectorAll("#lprosrows select")].forEach((s,i)=>
+    fillSelect(s,PROS.map(p=>p.name),PROSPICK[i]||""))}
 
 /* ---------- settings: visible, explained, fenced ---------- */
 let SETVALS={},SETMODEL=null;

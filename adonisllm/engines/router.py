@@ -73,6 +73,7 @@ def available_engines() -> list[dict]:
             "serving_ids": (getattr(eng, "serving_ids", None)
                             if eng.loaded_model else None),
             "prosys": getattr(eng, "prosys", None) if eng.loaded_model else None,
+            "prosys_by_name": getattr(eng, "prosys_by_name", None) if eng.loaded_model else None,
             # the child's own last timings -- what the speed test is made of
             "last_prefill_tps": getattr(eng, "last_prefill_tps", None),
             "last_decode_tps": getattr(eng, "last_decode_tps", None),

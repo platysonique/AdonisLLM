@@ -627,6 +627,11 @@ def create_app() -> FastAPI:
             return None if e.lower() in ("", "none") else e
         return on_engine or None
 
+    def _prosys_for(engine, asked: str | None) -> str | None:
+        """The ProSys of the name the request asked for, else the model's first one."""
+        by = getattr(engine, "prosys_by_name", None) or {}
+        return by[asked] if asked in by else getattr(engine, "prosys", None)
+
     def _none(v) -> str:
         """"" and the literal "none" both mean none -- the operator's none law."""
         v = (v or "").strip()
@@ -640,7 +645,12 @@ def create_app() -> FastAPI:
         _ids = prefs.names(body.model_id_as)
         engine.serving_id = _ids[0] if _ids else None
         engine.serving_ids = _ids or None
-        engine.prosys = _none(body.prosys) or None
+        # Each name its own ProSys (his answer 2026-12-19): the ProSys box holds one entry per
+        # name, comma-separated in the same order ("fleshyeti, Visus" with "lmv, visus"). A name
+        # with no entry of its own gets the first one, as every name did before.
+        _pros = [p.strip() for p in str(body.prosys or "").split(",")]
+        engine.prosys = _none(_pros[0]) or None
+        engine.prosys_by_name = {n: (_none(p) or None) for n, p in zip(_ids, _pros)} or None
         engine.memory_store = _none(body.memory) or None
         engine.manage_context = bool(body.manage_context)
         # A NEW LOAD IS A NEW HEAD. Engine objects outlive the models they hold,
@@ -2007,7 +2017,7 @@ def create_app() -> FastAPI:
         # were chosen when this model was started and live on the engine; an
         # explicit x_adonis_* on the request still wins, and "none" still
         # disables. Nothing is looked up in a table keyed by name.
-        _project = _pref(body.x_adonis_project, getattr(engine, "prosys", None))
+        _project = _pref(body.x_adonis_project, _prosys_for(engine, body.model))
         _store = _pref(body.x_adonis_store, getattr(engine, "memory_store", None))
         # The project is applied AFTER the engine is known: eager-vs-lazy is
         # priced against the context the child is actually running.
@@ -2681,7 +2691,7 @@ def create_app() -> FastAPI:
                         "parameter it would have to ignore."))
         req = body.to_generation_request()
         engine = await _resolve_engine(req, body.x_adonis_autoload)
-        _proj = _pref(body.x_adonis_project, getattr(engine, "prosys", None))
+        _proj = _pref(body.x_adonis_project, _prosys_for(engine, body.model))
         _apply_project(req, _proj, set(body.model_fields_set), engine)
         cid = f"cmpl-{uuid.uuid4().hex[:24]}"
         created = int(time.time())
