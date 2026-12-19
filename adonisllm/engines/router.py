@@ -69,6 +69,9 @@ def available_engines() -> list[dict]:
             # delivered shape all over again.
             "serving_id": (getattr(eng, "serving_id", None)
                            if eng.loaded_model else None),
+            # every name it answers to (the Model ID box takes several, comma-separated)
+            "serving_ids": (getattr(eng, "serving_ids", None)
+                            if eng.loaded_model else None),
             "prosys": getattr(eng, "prosys", None) if eng.loaded_model else None,
             # the child's own last timings -- what the speed test is made of
             "last_prefill_tps": getattr(eng, "last_prefill_tps", None),

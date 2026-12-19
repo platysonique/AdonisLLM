@@ -119,6 +119,18 @@ CLASH_MESSAGE = ("Unique ID already loaded. Please choose another ID or leave "
                  "blank to load.")
 
 
+def names(text) -> list[str]:
+    """The names in a Model ID box: comma-separated, a trailing comma after the last one is fine
+    (his order 2026-12-19: «i want the system to accept it in the model name when you first load
+    the model, each name sparated by commas including the last name»). Order kept, repeats dropped."""
+    out: list[str] = []
+    for n in str(text or "").split(","):
+        n = n.strip()
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
 def id_clash(wanted: str, serving: dict[str, str], exclude_engine: str = "") -> str:
     """Which engine is already serving `wanted`, or "" when it is free.
 
@@ -127,10 +139,10 @@ def id_clash(wanted: str, serving: dict[str, str], exclude_engine: str = "") -> 
     be SAVED on several models, and reused over time, because the collision only
     matters while two of them are answering at once.
     """
-    want = (wanted or "").strip()
+    want = set(names(wanted))
     if not want:
         return ""                    # blank is always allowed — it means "use the file id"
     for engine, sid in (serving or {}).items():
-        if engine != exclude_engine and (sid or "").strip() == want:
+        if engine != exclude_engine and want & set(names(sid)):    # any one name already answering
             return engine
     return ""
