@@ -655,6 +655,13 @@ def create_app() -> FastAPI:
         _pros = [p.strip() for p in str(body.prosys or "").split(",")]
         engine.prosys = _none(_pros[0]) or None
         engine.prosys_by_name = {n: (_none(p) or None) for n, p in zip(_ids, _pros)} or None
+        # Each name its own slot (his order 2026-12-19: «fucking fix it», on lmv and visus
+        # wiping each other's read prompt out of the one slot they shared). Only when the
+        # child was started with a slot for every name; Kaimera keeps its own slot rules.
+        engine.slot_by_name = ({n: i for i, n in enumerate(_ids)}
+                               if len(_ids) > 1 and not engine.name.startswith("kaimera")
+                               and int(getattr(engine, "loaded_slots", 1) or 1) >= len(_ids)
+                               else {})
         engine.memory_store = _none(body.memory) or None
         engine.manage_context = bool(body.manage_context)
         # A NEW LOAD IS A NEW HEAD. Engine objects outlive the models they hold,
@@ -765,6 +772,10 @@ def create_app() -> FastAPI:
                             and not get_engine(_c).is_loading:
                         body.engine = _c
                         break
+
+        _names = prefs.names(body.model_id_as)
+        if len(_names) > 1 and body.parallel is None and not body.engine.startswith("kaimera"):
+            body.parallel = len(_names)   # one slot per name; each gets its share of ctx
 
         # --- VRAM budget guard (skip with force=true) --------------------
         # Offload-aware: reserve only the weights that actually land in VRAM given
@@ -1218,6 +1229,7 @@ def create_app() -> FastAPI:
     async def _resolve_engine(req, autoload: bool):
         """Alias → embedder check → explicit-load gate. Shared by every
         generation endpoint so they cannot drift on the house laws."""
+        req.extra["asked_name"] = req.model   # the name as asked: picks that name's slot
         # Alias ids ("MAIN" — the earlier-project house convention — and "auto") resolve
         # to the model that is ALREADY loaded, LM-Studio-style. The explicit-
         # load law is untouched: nothing loads here, and with zero or multiple

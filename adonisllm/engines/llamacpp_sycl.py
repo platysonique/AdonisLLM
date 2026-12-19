@@ -729,6 +729,8 @@ class LlamaCppSyclEngine(Engine):
         if sp.logit_bias:
             body["logit_bias"] = sp.logit_bias
         sid = getattr(self, "_force_slot", None)   # Kaimera shared KV: the slot whose cells were mirrored
+        if sid is None:   # each name its own slot (app.py _apply_prefs, his order 2026-12-19)
+            sid = (getattr(self, "slot_by_name", None) or {}).get(req.extra.get("asked_name"))
         if sid is not None:
             body["id_slot"] = sid
         if req.tools:
@@ -959,6 +961,8 @@ class LlamaCppSyclEngine(Engine):
             return {"skipped": "no model loaded"}
         if int(self.loaded_slots or 1) < 2:
             return {"skipped": "needs two slots (parallel=2)"}
+        if getattr(self, "slot_by_name", None):   # the slots belong to the names: never overwrite one
+            return {"skipped": "the slots are kept one per name"}
         t0 = _time.monotonic()
         async with httpx.AsyncClient(timeout=None) as client:
             r = await client.get(f"{self._base}/slots")
