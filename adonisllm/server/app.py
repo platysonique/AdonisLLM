@@ -64,7 +64,9 @@ _EXTRA_MODEL_PATHS = [
 ]
 
 _ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera",
-                   "llamacpp_cpu", "kaimera2", "kaimera3", "remote")
+                   "llamacpp_cpu", "kaimera2", "kaimera3", "remote",
+                   "llamacpp_sycl2", "llamacpp_sycl3", "llamacpp_vulkan2", "llamacpp_vulkan3",
+                   "llamacpp_cpu2", "llamacpp_cpu3", "remote2", "remote3")
 
 
 class LoadRequest(BaseModel):
@@ -703,10 +705,11 @@ def create_app() -> FastAPI:
         # A model kept only on remote (his order 2026-12-19: «move all the models 5gb and
         # under to that machine, findable by adonisllm and loadable at will») starts there:
         # "auto" means remote, and an engine on this machine has no file to start.
+        _auto = body.engine == "auto"
         if m.location == "remote":
             if body.engine == "auto":
                 body.engine = "remote"
-            elif body.engine != "remote":
+            elif not body.engine.startswith("remote"):
                 raise HTTPException(status_code=409, detail=(
                     f"{m.id} is kept on remote now, not on this machine: start it on "
                     f"remote (or Runs on: auto)"))
@@ -750,6 +753,19 @@ def create_app() -> FastAPI:
             elif getattr(body, _k, None) is None:
                 setattr(body, _k, _v)
 
+        # "Let it choose" never replaces a different running model while a copy of the same
+        # engine stands free (his words 2026-12-19: «i want multiple loads of same engines
+        # damnit»). A pinned engine is his choice and is used as given.
+        if _auto and body.engine != "auto":
+            _held = _loaded_map()
+            if _held.get(body.engine) not in (None, m.path) or get_engine(body.engine).is_loading:
+                _fam = body.engine.rstrip("23")
+                for _c in (_fam, _fam + "2", _fam + "3"):
+                    if _c in _ENGINE_CHOICES and _held.get(_c) in (None, m.path) \
+                            and not get_engine(_c).is_loading:
+                        body.engine = _c
+                        break
+
         # --- VRAM budget guard (skip with force=true) --------------------
         # Offload-aware: reserve only the weights that actually land in VRAM given
         # each engine's -ngl. Kaimera holds up to two copies (SYCL prefill + Vulkan
@@ -759,7 +775,7 @@ def create_app() -> FastAPI:
         # no opinion about it. Guarding it would refuse a load for the capacity
         # of a device it never touches.
         # remote holds its model on the other machine's card, never on this one.
-        if not body.force and body.engine not in ("llamacpp_cpu", "remote"):
+        if not body.force and not body.engine.startswith(("llamacpp_cpu", "remote")):
             hw = detect_hw(); arc = hw.primary_arc
             if arc and arc.vram_mb and m.size_bytes:
                 s = get_settings()

@@ -31,13 +31,16 @@ class RemoteEngine(LlamaCppVulkanEngine):
     child_port = 11541
     remote_bin = "llama.cpp-adonis/build-vulkan/bin/llama-server"   # under ~ on remote
     remote_models = "models/adonis"                                 # under ~ on remote
-    remote_slots = ".cache/adonisllm-slots/remote"
     remote_templates = ".cache/adonisllm-templates"                 # chat template files, copied over
     vulkan_device = "0"                # Vulkan0 on remote = the RX 570 (Vulkan1 = UHD 630)
 
     def __init__(self) -> None:
         super().__init__()
         self._base = f"http://{self.host}:{self._port}"
+
+    @property
+    def remote_slots(self) -> str:      # under ~ on remote, one folder per engine copy
+        return f".cache/adonisllm-slots/{self.name}"
 
     @property
     def _dest(self) -> str:
