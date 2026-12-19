@@ -16,6 +16,15 @@ from .kaimera import KaimeraEngine, kaimera_copy
 from .remote import RemoteEngine
 from .placement import decide
 
+def engine_copy(cls: type[Engine], n: int, port_step: int) -> type[Engine]:
+    """Engine number n of the same kind (his words 2026-12-19: «i want multiple loads of
+    same engines damnit»). Everything an engine names after itself (child log, slot
+    folder, process name) follows its name; the child port moves by port_step per copy,
+    so copies never collide. Copy 1 is the original, untouched."""
+    return type(f"{cls.__name__}{n}", (cls,), {"name": f"{cls.name}{n}",
+                                               "child_port": cls.child_port + port_step * (n - 1)})
+
+
 # name -> factory. New engines register here as they're implemented.
 _ENGINE_FACTORIES: dict[str, type[Engine]] = {
     "llamacpp_sycl": LlamaCppSyclEngine,
@@ -26,6 +35,15 @@ _ENGINE_FACTORIES: dict[str, type[Engine]] = {
     "kaimera2": kaimera_copy(2),
     "kaimera3": kaimera_copy(3),
     "remote": RemoteEngine,      # the other machine's card (his order 2026-12-19)
+    # more loads of the same engines (his words 2026-12-19); ports +100 here, +1 on remote
+    "llamacpp_sycl2": engine_copy(LlamaCppSyclEngine, 2, 100),
+    "llamacpp_sycl3": engine_copy(LlamaCppSyclEngine, 3, 100),
+    "llamacpp_vulkan2": engine_copy(LlamaCppVulkanEngine, 2, 100),
+    "llamacpp_vulkan3": engine_copy(LlamaCppVulkanEngine, 3, 100),
+    "llamacpp_cpu2": engine_copy(LlamaCppCpuEngine, 2, 100),
+    "llamacpp_cpu3": engine_copy(LlamaCppCpuEngine, 3, 100),
+    "remote2": engine_copy(RemoteEngine, 2, 1),
+    "remote3": engine_copy(RemoteEngine, 3, 1),
 }
 
 # Live singletons (one instance per engine kind; each manages its own child).
