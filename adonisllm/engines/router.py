@@ -67,6 +67,17 @@ def live_engines() -> list[Engine]:
     return list(_INSTANCES.values())
 
 
+def engine_sees(eng) -> bool:
+    """True when the running model was started with a vision file (mmproj) and so can take pictures.
+    Kaimera reads pictures on its prefill child, so that child is asked."""
+    if not getattr(eng, "loaded_model", None):
+        return False
+    if getattr(eng, "_is_vision", False):
+        return True
+    pre = getattr(eng, "_prefill", None)
+    return bool(pre is not None and getattr(pre, "_is_vision", False))
+
+
 def available_engines() -> list[dict]:
     """Report every registered engine and whether its runtime is present."""
     out = []
@@ -77,6 +88,7 @@ def available_engines() -> list[dict]:
             "available": eng.is_available(),
             "capabilities": eng.capabilities().__dict__,
             "loaded_model": eng.loaded_model,
+            "vision": engine_sees(eng),
             "loading": eng.is_loading,
             "idle_seconds": (None if eng.last_used is None or not eng.loaded_model
                              else round(__import__("time").monotonic() - eng.last_used)),

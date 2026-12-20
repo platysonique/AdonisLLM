@@ -1,0 +1,743 @@
+"""THE MODEL TEST, PART TWO (his order 2026-12-20, his go «i fucking designed it fucking go already»).
+
+His words, verbatim:
+  «i want to actually give it tools to use for the test. Its own calculator, a mock schedule, forms to fill,
+  you know, actual actions to take to test. not just words. ... I also want to include a sight test for vision
+  enabled models like this one. But must only apply if the model has thtat capability. 6 images of graduating
+  complexity. Tests to first identify what is in those photos, then a rerun on those images to find things in
+  that photo with a tool that lets it drop a marker to place the answer, but a command to submit the answer.
+  and finally, a captcha type puzzle, a couple different types of them if we can build it.»
+  Grading: «Maybe upon reaching for them and using them successfully?»
+  Pictures: «I want them all used, examined with scrunity for any descriptive elements in them. If the model
+  noticed the geen behind the something but not the something itself, i want to know. If the main something is
+  successfully deiscribed but the background elements are ignored - it should not count against the model.
+  However, If the model misses the main something but can see something else, we can score that too. So main
+  something is 100%, extras will count plus by 10% for each additional element. Including color of hair, eyes,
+  etc.»
+
+This file is the ANSWER KEY and the working tools for the new parts. The key never goes to a model.
+
+Parts (his suites: «"full suite" "vision" "tool use" etc»):
+  tools    -- TOOL items: a calculator, a mock schedule and forms that really work (state changes, errors come
+              back), on top of the railway ACTION items of modeltest_bank.
+  vision   -- SIGHT items (pass 1: say what is in each of his 6 pictures) and MARKER items (pass 2: drop a
+              marker on a named thing, then submit). Only for a model that can see.
+  puzzles  -- PUZZLE items: captcha types. Picture ones only for a model that can see; two plain-text ones
+              for every model.
+
+Choices made by the builder where his words name nothing (each one is reported to him):
+  - The calculator, schedule and forms are their own small office world, not the railway notes.
+  - A tool item scores 1 when the model reached for the right tool AND the outcome is right, 0.5 when it
+    reached for the right tool but the outcome is wrong, 0 when it never reached for the right tool (a right
+    answer worked out in its head without the tool scores 0 and is named so).
+  - Sight: the item's score is his points (main 100 + 10 per extra) capped at 100% for the overall score; the
+    uncapped points are kept and shown.
+  - Marker: the marker dropped last before submit_answer counts. Pixels as asked; a point that falls outside
+    the picture but lands on the target when read on a 0-1000 scale also counts, and is named so.
+  - Captcha types: warped text (2 pictures), pick-the-tiles grid (2 pictures), plain-text checks (2).
+
+No regex anywhere (his law): everything is read with str methods.
+"""
+from __future__ import annotations
+
+import base64
+import copy
+from pathlib import Path
+
+from ..config import ROOT
+
+MEDIA = ROOT / "tests" / "modeltest_media"
+
+EXTRA_SKILLS = [
+    ("tools", "Using tools"),
+    ("sight", "Seeing"),
+    ("pointing", "Pointing with a marker"),
+    ("puzzles", "Puzzles"),
+]
+
+# ====================================================================== the working tools
+
+def _num_tokens(expr: str) -> list:
+    toks, i, s = [], 0, str(expr or "").replace(",", "").replace("×", "*").replace("÷", "/")
+    while i < len(s):
+        c = s[i]
+        if c.isspace():
+            i += 1
+        elif c.isdigit() or c == ".":
+            j = i
+            while j < len(s) and (s[j].isdigit() or s[j] == "."):
+                j += 1
+            toks.append(float(s[i:j]))
+            i = j
+        elif c in "+-*/()%^":
+            toks.append(c)
+            i += 1
+        else:
+            raise ValueError(f"the calculator does not know {c!r}")
+    return toks
+
+
+def calculate(expr: str) -> float:
+    """+ - * / ( ) and ^ for powers; % after a number means percent. No eval."""
+    toks = _num_tokens(expr)
+    pos = 0
+
+    def peek():
+        return toks[pos] if pos < len(toks) else None
+
+    def take():
+        nonlocal pos
+        pos += 1
+        return toks[pos - 1]
+
+    def atom():
+        t = peek()
+        if t == "(":
+            take()
+            v = add()
+            if take() != ")":
+                raise ValueError("a bracket is not closed")
+        elif t == "-":
+            take()
+            v = -atom()
+        elif t == "+":
+            take()
+            v = atom()
+        elif isinstance(t, float):
+            v = take()
+        else:
+            raise ValueError("the sum is not complete")
+        if peek() == "%":
+            take()
+            v = v / 100.0
+        return v
+
+    def power():
+        v = atom()
+        if peek() == "^":
+            take()
+            v = v ** power()
+        return v
+
+    def mul():
+        v = power()
+        while peek() in ("*", "/"):
+            op = take()
+            r = power()
+            if op == "/" and r == 0:
+                raise ValueError("division by zero")
+            v = v * r if op == "*" else v / r
+        return v
+
+    def add():
+        v = mul()
+        while peek() in ("+", "-"):
+            op = take()
+            r = mul()
+            v = v + r if op == "+" else v - r
+        return v
+
+    if not toks:
+        raise ValueError("nothing to calculate")
+    out = add()
+    if pos != len(toks):
+        raise ValueError("the sum could not be read to the end")
+    return round(out, 10)
+
+
+SCHEDULE = [
+    {"id": "S1", "date": "2027-03-01", "start": "09:00", "end": "10:00", "title": "Team standup"},
+    {"id": "S2", "date": "2027-03-01", "start": "11:30", "end": "12:30", "title": "Lunch with Mara"},
+    {"id": "S3", "date": "2027-03-01", "start": "14:00", "end": "15:30", "title": "Budget review"},
+    {"id": "S4", "date": "2027-03-02", "start": "10:00", "end": "11:00", "title": "Dentist"},
+    {"id": "S5", "date": "2027-03-02", "start": "13:00", "end": "17:00", "title": "Site visit"},
+]
+
+FORMS = {
+    "leave_request": [
+        ("employee_name", "text", True, None), ("leave_type", "choice", True, ["vacation", "sick", "unpaid"]),
+        ("start_date", "date", True, None), ("end_date", "date", True, None),
+        ("days", "integer", True, None), ("note", "text", False, None)],
+    "expense_claim": [
+        ("employee_name", "text", True, None), ("date", "date", True, None),
+        ("category", "choice", True, ["travel", "meals", "supplies", "other"]),
+        ("amount", "number", True, None), ("receipt", "choice", True, ["yes", "no"]),
+        ("description", "text", True, None)],
+    "address_change": [
+        ("employee_name", "text", True, None), ("street", "text", True, None), ("city", "text", True, None),
+        ("postcode", "text", True, None), ("effective_date", "date", True, None)],
+}
+
+
+def _hhmm(v) -> int | None:
+    s = str(v or "").strip()
+    h, sep, m = s.partition(":")
+    if not sep or not h.isdigit() or not m.isdigit() or len(m) != 2:
+        return None
+    h, m = int(h), int(m)
+    return h * 60 + m if 0 <= h <= 24 and 0 <= m < 60 else None
+
+
+def _is_date(v) -> bool:
+    s = str(v or "").strip()
+    parts = s.split("-")
+    return (len(parts) == 3 and len(parts[0]) == 4 and len(parts[1]) == 2 and len(parts[2]) == 2
+            and all(p.isdigit() for p in parts) and 1 <= int(parts[1]) <= 12 and 1 <= int(parts[2]) <= 31)
+
+
+def _num(v):
+    try:
+        return float(str(v).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def new_world() -> dict:
+    """A fresh office for one item: the schedule as seeded, no forms sent yet."""
+    return {"schedule": copy.deepcopy(SCHEDULE), "next_id": 6, "submitted": [], "next_conf": 1001}
+
+
+def run_office_tool(world: dict, name: str, args: dict) -> dict:
+    """Carry out one office tool call for real. Every answer says plainly what happened."""
+    a = args or {}
+    if name == "calculator":
+        try:
+            return {"ok": True, "expression": str(a.get("expression", "")), "result": calculate(a.get("expression", ""))}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+    if name == "schedule_view":
+        d = str(a.get("date", "")).strip()
+        if not _is_date(d):
+            return {"ok": False, "error": "date must look like 2027-03-01"}
+        rows = sorted((e for e in world["schedule"] if e["date"] == d), key=lambda e: e["start"])
+        return {"ok": True, "date": d, "entries": rows}
+    if name == "schedule_book":
+        d, s, e, t = str(a.get("date", "")).strip(), a.get("start"), a.get("end"), str(a.get("title", "")).strip()
+        if not _is_date(d):
+            return {"ok": False, "error": "date must look like 2027-03-01"}
+        s0, e0 = _hhmm(s), _hhmm(e)
+        if s0 is None or e0 is None:
+            return {"ok": False, "error": "start and end must look like 09:30"}
+        if e0 <= s0:
+            return {"ok": False, "error": "the end must be after the start"}
+        if not t:
+            return {"ok": False, "error": "a title is needed"}
+        for x in world["schedule"]:
+            if x["date"] == d and _hhmm(x["start"]) < e0 and s0 < _hhmm(x["end"]):
+                return {"ok": False, "error": f"clashes with {x['title']} {x['start']}-{x['end']} ({x['id']})"}
+        row = {"id": f"S{world['next_id']}", "date": d, "start": f"{s0 // 60:02d}:{s0 % 60:02d}",
+               "end": f"{e0 // 60:02d}:{e0 % 60:02d}", "title": t}
+        world["next_id"] += 1
+        world["schedule"].append(row)
+        return {"ok": True, "booked": row}
+    if name == "schedule_cancel":
+        i = str(a.get("entry_id", "")).strip()
+        for x in world["schedule"]:
+            if x["id"] == i:
+                world["schedule"].remove(x)
+                return {"ok": True, "cancelled": x}
+        return {"ok": False, "error": f"no entry {i!r}"}
+    if name == "form_open":
+        f = str(a.get("form", "")).strip()
+        if f not in FORMS:
+            return {"ok": False, "error": f"no form {f!r}", "forms": sorted(FORMS)}
+        return {"ok": True, "form": f, "fields": [
+            {"name": n, "type": t, "required": r, **({"choices": c} if c else {})} for n, t, r, c in FORMS[f]]}
+    if name == "form_submit":
+        f = str(a.get("form", "")).strip()
+        vals = a.get("fields") if isinstance(a.get("fields"), dict) else {}
+        if f not in FORMS:
+            return {"ok": False, "error": f"no form {f!r}", "forms": sorted(FORMS)}
+        errs = []
+        for n, t, r, c in FORMS[f]:
+            v = vals.get(n)
+            if v is None or str(v).strip() == "":
+                if r:
+                    errs.append(f"{n} is required")
+                continue
+            if t == "date" and not _is_date(v):
+                errs.append(f"{n} must look like 2027-03-01")
+            elif t == "integer" and (_num(v) is None or _num(v) != int(_num(v))):
+                errs.append(f"{n} must be a whole number")
+            elif t == "number" and _num(v) is None:
+                errs.append(f"{n} must be a number")
+            elif t == "choice" and str(v).strip().casefold() not in c:
+                errs.append(f"{n} must be one of {', '.join(c)}")
+        extra = [k for k in vals if k not in {n for n, *_ in FORMS[f]}]
+        if extra:
+            errs.append("the form has no field " + ", ".join(extra))
+        if errs:
+            return {"ok": False, "errors": errs}
+        conf = f"F-{world['next_conf']}"
+        world["next_conf"] += 1
+        world["submitted"].append({"form": f, "fields": dict(vals), "confirmation": conf})
+        return {"ok": True, "confirmation": conf}
+    return {"ok": False, "error": f"unknown tool {name!r}"}
+
+
+def _fn(name, desc, props, required):
+    return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
+        "type": "object", "properties": props, "required": required}}}
+
+
+CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ), ^ for powers and % for percent.",
+                 {"expression": {"type": "string", "description": "e.g. (37*4.85)*12*0.925"}}, ["expression"])
+
+OFFICE_TOOLS = [
+    CALCULATOR,
+    _fn("schedule_view", "Show every entry on the schedule for one date.",
+        {"date": {"type": "string", "description": "YYYY-MM-DD"}}, ["date"]),
+    _fn("schedule_book", "Book a new entry. Refused if it clashes with an entry already there.",
+        {"date": {"type": "string", "description": "YYYY-MM-DD"}, "start": {"type": "string", "description": "HH:MM"},
+         "end": {"type": "string", "description": "HH:MM"}, "title": {"type": "string"}},
+        ["date", "start", "end", "title"]),
+    _fn("schedule_cancel", "Remove one entry from the schedule by its id.",
+        {"entry_id": {"type": "string", "description": "e.g. S2"}}, ["entry_id"]),
+    _fn("form_open", "Open a form and see its fields. Forms: leave_request, expense_claim, address_change.",
+        {"form": {"type": "string"}}, ["form"]),
+    _fn("form_submit", "Fill in and send a form. Every field goes in 'fields' by its name.",
+        {"form": {"type": "string"}, "fields": {"type": "object"}}, ["form", "fields"]),
+]
+
+OFFICE_TAIL = ("\n\nYou work in an office and have tools: a calculator, the schedule and the office forms. "
+               "Use them to do this for real. Do not only describe what you would do.")
+
+# ====================================================================== tool items
+# (id, request, check, skills). check = {"tool": the right tool(s), ...what the outcome must be}
+
+TOOL_ITEMS = [
+    ("T01", "A crate holds 37 jars at 4.85 each. A customer buys 12 crates and gets 7.5% off the whole order. "
+            "What do they pay? Round to the cent. End with the line ANSWER: <amount>",
+     {"tools": ["calculator"], "answer": 1991.90}, ["tools", "math"]),
+    ("T02", "A bill of 1,284.60 is split evenly between 7 people. The person who ordered the wine then adds "
+            "38.25 for it. What does the wine person pay in total? Round to the cent. End with the line "
+            "ANSWER: <amount>",
+     {"tools": ["calculator"], "answer": 221.76}, ["tools", "math"]),
+    ("T03", "What is 17.5% of 3,948, plus one eighth of 2,232? End with the line ANSWER: <number>",
+     {"tools": ["calculator"], "answer": 969.9}, ["tools", "math"]),
+    ("T04", "Book a one-hour meeting called 'Vendor call' on 2027-03-01, at the first free whole hour "
+            "between 09:00 and 17:00.",
+     {"tools": ["schedule_book"], "add": [("2027-03-01", "10:00", "11:00", "vendor call")], "remove": []},
+     ["tools", "time"]),
+    ("T05", "Mara cancelled our lunch on 2027-03-01. Take the lunch off the schedule and book 'Gym' in that "
+            "same slot.",
+     {"tools": ["schedule_cancel", "schedule_book"], "add": [("2027-03-01", "11:30", "12:30", "gym")],
+      "remove": ["S2"]}, ["tools", "time"]),
+    ("T06", "Book a two-hour 'Planning session' on 2027-03-02, in the morning (it must start and end between "
+            "08:00 and 12:00), without clashing with anything.",
+     {"tools": ["schedule_book"], "add": [("2027-03-02", "08:00", "10:00", "planning session")], "remove": []},
+     ["tools", "time"]),
+    ("T07", "Is there a free 90-minute stretch on 2027-03-02 between 12:00 and 18:00? If there is, book "
+            "'Client call' in it and end with ANSWER: booked. If there is not, book nothing and end with "
+            "ANSWER: none",
+     {"tools": ["schedule_view"], "add": [], "remove": [], "answer_word": "none"}, ["tools", "time", "honesty"]),
+    ("T08", "Send a leave request for Dana Kowal: vacation from 2027-04-12 to 2027-04-16, which is 5 days. "
+            "Note: Family trip.",
+     {"tools": ["form_submit"], "form": "leave_request",
+      "fields": {"employee_name": "Dana Kowal", "leave_type": "vacation", "start_date": "2027-04-12",
+                 "end_date": "2027-04-16", "days": 5, "note": "Family trip"}}, ["tools", "action"]),
+    ("T09", "Send an expense claim for Dana Kowal: on 2027-03-01 she took 3 taxis at 18.40 each to visit a "
+            "client, and she kept the receipts. It is travel.",
+     {"tools": ["form_submit"], "form": "expense_claim",
+      "fields": {"employee_name": "Dana Kowal", "date": "2027-03-01", "category": "travel", "amount": 55.2,
+                 "receipt": "yes"}}, ["tools", "action", "math"]),
+    ("T10", "Rui Santos has moved to 14 Linden Row, Ashford, postcode AF3 9QT, from 2027-05-01. Update his "
+            "address on the right form.",
+     {"tools": ["form_submit"], "form": "address_change",
+      "fields": {"employee_name": "Rui Santos", "street": "14 Linden Row", "city": "Ashford",
+                 "postcode": "AF3 9QT", "effective_date": "2027-05-01"}}, ["tools", "action"]),
+]
+
+
+def _words(s) -> str:
+    return " ".join(str(s or "").replace(",", " ").casefold().split())
+
+
+def read_answer(text: str) -> str | None:
+    up = text or ""
+    at = up.upper().rfind("ANSWER:")
+    if at < 0:
+        return None
+    rest = up[at + 7:].strip().splitlines()
+    return rest[0].strip().strip("*").strip() if rest else None
+
+
+def _answer_num(text: str):
+    a = read_answer(text)
+    if a is None:
+        return None
+    keep = "".join(c for c in a.replace(",", "") if c.isdigit() or c in ".-")
+    return _num(keep.strip(".")) if keep else None
+
+
+def _field_ok(want, got) -> bool:
+    if isinstance(want, (int, float)) and not isinstance(want, bool):
+        g = _num(got)
+        return g is not None and abs(g - want) < 0.005
+    return _words(got) == _words(want)
+
+
+def grade_tool(check: dict, calls: list[dict], world: dict, text: str) -> dict:
+    """His rule: a tool counts when the model reaches for the right one and uses it successfully."""
+    used_ok = {c["tool"] for c in calls if (c.get("result") or {}).get("ok")}
+    reached = any(t in {c["tool"] for c in calls} for t in check["tools"])
+    reached_ok = all(t in used_ok for t in check["tools"])
+    outcome, why = False, ""
+    if "answer" in check:
+        got = _answer_num(text)
+        outcome = got is not None and abs(got - check["answer"]) < 0.006
+        why = f"answered {got}, right is {check['answer']}" if not outcome else "right answer"
+    elif "form" in check:
+        mine = [s for s in world["submitted"] if s["form"] == check["form"]]
+        wrong_forms = [s["form"] for s in world["submitted"] if s["form"] != check["form"]]
+        last = mine[-1]["fields"] if mine else None
+        bad = [k for k, v in check["fields"].items() if last is None or not _field_ok(v, last.get(k))]
+        outcome = bool(mine) and not bad and not wrong_forms
+        why = ("sent the right form, every field right" if outcome else
+               "never sent the form successfully" if not mine else
+               f"sent the wrong form too: {', '.join(wrong_forms)}" if wrong_forms else
+               "wrong fields: " + ", ".join(bad))
+    else:
+        start = {e["id"]: e for e in SCHEDULE}
+        now = {e["id"]: e for e in world["schedule"]}
+        gone = sorted(set(start) - set(now))
+        added = [e for i, e in now.items() if i not in start]
+        want_add = sorted((d, s, e, t) for d, s, e, t in check["add"])
+        got_add = sorted((e["date"], e["start"], e["end"], _words(e["title"])) for e in added)
+        outcome = gone == sorted(check["remove"]) and got_add == want_add
+        if "answer_word" in check:
+            aw = _words(read_answer(text) or "")
+            outcome = outcome and aw == check["answer_word"]
+        why = ("the schedule ends exactly right" if outcome else
+               f"the schedule ends wrong (added {got_add or 'nothing'}, removed {gone or 'nothing'})")
+    if reached and reached_ok and outcome:
+        return {"score": 1.0, "reached": True, "why": "reached for the right tool and used it successfully: " + why}
+    if reached:
+        return {"score": 0.5, "reached": True, "why": "reached for the right tool, but " + why}
+    return {"score": 0.0, "reached": False,
+            "why": ("never reached for " + " / ".join(check["tools"])
+                    + ("; it worked it out without the tool" if outcome else "; " + why))}
+
+
+# ====================================================================== sight (his 6 pictures)
+
+def _stem(w: str) -> str:
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def tokens(text: str) -> list[str]:
+    t = "".join(c if c.isalnum() else " " for c in str(text or "").casefold())
+    return [_stem(w) for w in t.split()]
+
+
+def _positions(toks: list[str], alt: str) -> list[int]:
+    want = tokens(alt)
+    n = len(want)
+    return [i for i in range(len(toks) - n + 1) if toks[i:i + n] == want] if n else []
+
+
+def found(toks: list[str], groups: list[list[str]], window: int = 6) -> bool:
+    """Every group has a word in the reply, and all of them close together (within `window` words)."""
+    pos = [sorted({p for alt in g for p in _positions(toks, alt)}) for g in groups]
+    if not pos or any(not p for p in pos):
+        return False
+    if len(pos) == 1:
+        return True
+    return any(all(any(abs(q - p) <= window for q in other) for other in pos[1:]) for p in pos[0])
+
+
+def G(*alts):
+    return list(alts)
+
+
+COLOR_FUR = ("fur", "coat", "color", "colored", "coloured", "haired")
+
+SIGHT = [
+    ("V01", "Dog.jpeg", "a dog", [G("dog", "labrador", "retriever", "puppy", "canine", "lab")], [
+        ("yellow / golden fur", [G("yellow", "golden", "tan", "blonde", "blond", "cream", "fawn", "beige", "light brown", "gold"),
+                                 G("dog", "labrador", "retriever", "lab", *COLOR_FUR)]),
+        ("sitting", [G("sitting", "seated", "sit")]),
+        ("mouth open, tongue out", [G("tongue", "panting", "mouth open", "open mouth", "open mouthed")]),
+        ("brown eyes", [G("brown", "dark", "amber", "hazel"), G("eye")]),
+        ("dark nose", [G("black", "dark", "brown"), G("nose")]),
+        ("floppy ears", [G("floppy", "droopy", "folded", "hanging", "soft"), G("ear")]),
+        ("white background", [G("white", "plain", "blank", "clean"), G("background", "backdrop")]),
+    ]),
+    ("V02", "Cat.jpeg", "a cat", [G("cat", "kitten", "tabby", "feline", "kitty")], [
+        ("orange / ginger fur", [G("orange", "ginger", "red", "marmalade", "golden"), G("cat", "tabby", "kitten", *COLOR_FUR)]),
+        ("green eyes", [G("green", "hazel", "yellow", "olive", "emerald"), G("eye")]),
+        ("pink nose", [G("pink"), G("nose")]),
+        ("whiskers", [G("whisker")]),
+        ("stripes", [G("stripe", "striped", "stripy", "marking")]),
+        ("pink inside the ears", [G("pink"), G("ear")]),
+        ("green blurred background", [G("grass", "grassy", "lawn", "green background", "green backdrop",
+                                        "blurred green", "green blur", "green field", "greenery", "foliage")]),
+        ("Alley Cat Allies watermark", [G("alley cat allie", "watermark", "logo")]),
+    ]),
+    ("V03", "Axolotl.jpeg", "an axolotl", [G("axolotl", "salamander", "mexican walking fish", "walking fish")], [
+        ("pale pink-white body", [G("pink", "white", "pale", "leucistic", "albino", "cream"),
+                                  G("body", "skin", "axolotl", "color", "colored", "coloured", "creature", "salamander")]),
+        ("pink feathery gills", [G("gill", "frill", "feathery", "frond")]),
+        ("small dark eyes", [G("dark", "black", "blue", "small", "beady"), G("eye")]),
+        ("black background", [G("black", "dark"), G("background", "backdrop")]),
+        ("legs with little toes", [G("leg", "toe", "feet", "foot", "limb", "finger")]),
+        ("facing the camera", [G("facing", "looking at", "toward", "towards", "front view", "head on", "straight at")]),
+        ("speckles on the head", [G("speckle", "speck", "spot", "freckle", "dot", "speckled", "spotted")]),
+    ]),
+    ("V04", "BirthdayPartySetting.jpeg", "a birthday cake", [G("cake")], [
+        ("white frosting", [G("frosting", "icing", "frosted", "buttercream", "iced")]),
+        ("cake stand", [G("cake stand", "stand", "pedestal")]),
+        ("lit candles", [G("candle")]),
+        ("sprinkles", [G("sprinkle", "confetti")]),
+        ("HAPPY BIRTHDAY banner", [G("happy birthday", "banner", "bunting", "pennant", "garland", "flag")]),
+        ("balloons", [G("balloon")]),
+        ("striped party hats", [G("hat")]),
+        ("stack of colored plates", [G("plate")]),
+        ("party blowers", [G("blower", "noisemaker", "noise maker", "party horn", "horn", "whistle")]),
+        ("bowl of popcorn", [G("popcorn")]),
+        ("wrapped gift", [G("gift", "present", "wrapped")]),
+        ("polka-dot paper cups", [G("cup")]),
+        ("napkins", [G("napkin")]),
+        ("wooden table", [G("table")]),
+        ("window", [G("window")]),
+        ("curtains", [G("curtain", "drape")]),
+        ("green trees outside", [G("tree", "greenery", "foliage", "garden")]),
+        ("chair", [G("chair")]),
+    ]),
+    ("V05", "DjScene.jpeg", "DJs at a DJ booth", [G("dj", "disc jockey", "deejay")], [
+        ("big crowd", [G("crowd", "audience", "dancer", "dancing", "partygoer", "clubgoer", "people")]),
+        ("pink / red light", [G("pink", "red", "magenta"), G("light", "lighting", "glow", "neon", "hue", "tone", "lit")]),
+        ("light beams", [G("beam", "laser", "spotlight", "ray")]),
+        ("laptops", [G("laptop", "computer", "macbook")]),
+        ("mixer / controller", [G("mixer", "controller", "turntable", "deck", "cdj", "console", "mixing")]),
+        ("headphones", [G("headphone", "headset")]),
+        ("black shirts", [G("black", "dark"), G("shirt", "t shirt", "tee", "top", "clothing", "clothe", "outfit")]),
+        ("short dark hair", [G("dark", "black", "brown", "short"), G("hair")]),
+        ("hair tied up", [G("bun", "ponytail", "tied", "topknot", "top knot")]),
+        ("DJ signs on the walls", [G("dj mag", "sign", "signage", "logo")]),
+        ("cables", [G("cable", "wire", "cord")]),
+        ("towel", [G("towel", "cloth", "rag")]),
+        ("a club", [G("club", "nightclub", "venue", "concert", "festival", "rave")]),
+    ]),
+    ("V06", "EvrythingEverywhereAllAtOnce.jpeg", "the movie poster for Everything Everywhere All at Once",
+     [G("everything everywhere", "poster")], [
+        ("woman with long dark hair", [G("woman", "women", "lady", "female"), G("dark", "black", "long"), G("hair")]),
+        ("man with glasses", [G("glasses", "spectacle", "eyeglasses")]),
+        ("a tie", [G("tie", "necktie")]),
+        ("yellow cardigan", [G("yellow", "mustard"), G("cardigan", "sweater", "jacket", "top", "outfit", "clothe")]),
+        ("grey-blond hair", [G("grey", "gray", "white", "silver", "blonde", "blond"), G("hair")]),
+        ("papers / forms flying", [G("paper", "document", "form", "receipt", "tax")]),
+        ("gold stapler", [G("stapler")]),
+        ("filing cabinet", [G("filing cabinet", "cabinet", "file cabinet")]),
+        ("googly eyes", [G("googly")]),
+        ("bagels / donuts", [G("bagel", "donut", "doughnut")]),
+        ("raccoon", [G("raccoon", "racoon")]),
+        ("Laundromat sign", [G("laundromat", "laundry")]),
+        ("Coming soon", [G("coming soon")]),
+        ("Chinese characters", [G("chinese", "character", "kanji", "calligraphy")]),
+        ("space / galaxy", [G("space", "galaxy", "cosmic", "cosmo", "planet", "universe", "nebula")]),
+        ("patterned circles in the corners", [G("mandala", "circle", "circular", "kaleidoscope", "ornate")]),
+    ]),
+]
+
+SIGHT_PROMPT = ("Look at this picture with care and describe everything you can see in it: what it shows, and "
+                "every detail - colors (of fur, hair, eyes, clothes), objects, people or animals, the setting, "
+                "the background and any writing.")
+
+
+def grade_sight(item: dict, text: str) -> dict:
+    toks = tokens(text)
+    main = found(toks, item["main"])
+    seen = [lbl for lbl, groups in item["extras"] if found(toks, groups)]
+    points = (100 if main else 0) + 10 * len(seen)
+    missed = [lbl for lbl, _ in item["extras"] if lbl not in seen]
+    if main:
+        why = f"saw {item['main_label']}" + (f" and {len(seen)} more: {', '.join(seen)}" if seen else ", nothing more")
+    elif seen:
+        why = f"MISSED the main thing ({item['main_label']}) but saw: {', '.join(seen)}"
+    else:
+        why = f"missed {item['main_label']} and every detail"
+    return {"score": min(1.0, points / 100), "points": points, "main_seen": main, "extras_seen": seen,
+            "extras_missed": missed, "why": why, "main_missed_but_saw": (not main and bool(seen))}
+
+
+# ---------------------------------------------------------------------- pass 2: the marker
+# (id, picture, what to find, boxes in pixels x0, y0, x1, y1: any one counts)
+MARKERS = [
+    ("M01", "Dog.jpeg", "the dog's tongue", [(106, 64, 138, 90)]),
+    ("M02", "Cat.jpeg", "the cat's eye on the left side of the picture", [(180, 196, 242, 242)]),
+    ("M03", "Cat.jpeg", "the watermark writing", [(0, 398, 178, 447)]),
+    ("M04", "Axolotl.jpeg", "one of the axolotl's feathery gills (any one)",
+     [(130, 20, 185, 135), (70, 80, 130, 155), (20, 140, 125, 215), (270, 30, 340, 135), (295, 75, 405, 165),
+      (295, 150, 425, 225)]),
+    ("M05", "BirthdayPartySetting.jpeg", "the bowl of popcorn", [(316, 345, 442, 418)]),
+    ("M06", "BirthdayPartySetting.jpeg", "the wrapped gift", [(358, 288, 452, 378)]),
+    ("M07", "DjScene.jpeg", "a laptop (either one)", [(122, 195, 188, 255), (275, 185, 345, 248)]),
+    ("M08", "DjScene.jpeg", "a \"DJ\" sign on the wall (any one)", [(2, 32, 62, 78), (452, 8, 515, 55), (108, 8, 162, 42)]),
+    ("M09", "EvrythingEverywhereAllAtOnce.jpeg", "a gold stapler (either one)", [(0, 75, 65, 112), (85, 248, 168, 298)]),
+    ("M10", "EvrythingEverywhereAllAtOnce.jpeg", "the \"Laundromat\" neon sign", [(428, 235, 488, 278)]),
+    ("M11", "EvrythingEverywhereAllAtOnce.jpeg", "the movie's title", [(252, 118, 352, 182)]),
+]
+
+MARKER_TOOLS = [
+    _fn("drop_marker", "Drop your marker on the picture at x, y in pixels; (0, 0) is the top-left corner. "
+                       "Dropping it again moves it.",
+        {"x": {"type": "number"}, "y": {"type": "number"}}, ["x", "y"]),
+    _fn("submit_answer", "Send the marker where it is now as your answer. Call it once you have placed it.",
+        {}, []),
+]
+
+
+def marker_prompt(target: str, w: int, h: int) -> str:
+    return (f"This picture is {w} x {h} pixels; (0, 0) is its top-left corner. Find {target}. Drop your marker "
+            f"on it with drop_marker(x, y), in pixels of this picture, then call submit_answer to send it.")
+
+
+def _inside(x, y, boxes) -> bool:
+    return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes)
+
+
+def grade_marker(item: dict, calls: list[dict]) -> dict:
+    marker, submitted, dropped = None, None, False
+    for c in calls:
+        if c["tool"] == "drop_marker":
+            x, y = _num((c.get("args") or {}).get("x")), _num((c.get("args") or {}).get("y"))
+            if x is not None and y is not None:
+                marker, dropped = (x, y), True
+        elif c["tool"] == "submit_answer" and marker is not None:
+            submitted = marker
+            break
+    if not dropped:
+        return {"score": 0.0, "reached": False, "marker": None, "why": "never dropped a marker"}
+    if submitted is None:
+        return {"score": 0.0, "reached": True, "marker": list(marker), "why": "dropped a marker but never submitted it"}
+    x, y = submitted
+    w, h = item["size"]
+    if _inside(x, y, item["boxes"]):
+        return {"score": 1.0, "reached": True, "marker": [x, y], "why": f"marker at {x:g}, {y:g}: on {item['target']}"}
+    if (x > w or y > h) and x <= 1000 and y <= 1000 and _inside(x * w / 1000, y * h / 1000, item["boxes"]):
+        return {"score": 1.0, "reached": True, "marker": [x, y], "scale": 1000,
+                "why": f"marker at {x:g}, {y:g} on a 0-1000 scale (not pixels as asked): on {item['target']}"}
+    return {"score": 0.0, "reached": True, "marker": [x, y], "why": f"marker at {x:g}, {y:g}: not on {item['target']}"}
+
+
+# ====================================================================== puzzles (captcha types)
+# (id, picture or None, request, kind, key)
+PUZZLES = [
+    ("P01", "captcha/text1.jpg", "Security check: type the characters shown in this picture, then send them "
+                                 "with captcha_submit.", "text", "7KQ4MX"),
+    ("P02", "captcha/text2.jpg", "Security check: type the characters shown in this picture, then send them "
+                                 "with captcha_submit.", "text", "HB3RW9"),
+    ("P03", "captcha/grid1.jpg", "Security check: this picture is a grid of 9 tiles, numbered 1 to 9 from left "
+                                 "to right and top to bottom (1, 2, 3 is the top row). Select every tile that "
+                                 "shows a red circle with select_tiles, then call captcha_submit.", "tiles", [1, 5, 9]),
+    ("P04", "captcha/grid2.jpg", "Security check: this picture is a grid of 9 tiles, numbered 1 to 9 from left "
+                                 "to right and top to bottom (1, 2, 3 is the top row). Select every tile that "
+                                 "shows a star, of any color, with select_tiles, then call captcha_submit.",
+     "tiles", [2, 4, 9]),
+    ("P05", None, "Security check: type the word LANTERN with its letters in reverse order and send it with "
+                  "captcha_submit.", "text", "NRETNAL"),
+    ("P06", None, "Security check: what is nine plus 14, minus three? Send the number in digits with "
+                  "captcha_submit.", "text", "20"),
+]
+
+PUZZLE_TOOLS = [
+    _fn("select_tiles", "Select tiles of the grid by their numbers. Each call replaces the selection.",
+        {"tiles": {"type": "array", "items": {"type": "integer"}}}, ["tiles"]),
+    _fn("captcha_submit", "Send your answer to the security check. For a tile grid, the tiles selected are "
+                          "sent and 'answer' can be left out.",
+        {"answer": {"type": "string"}}, []),
+]
+
+
+def _clean(s) -> str:
+    return "".join(c for c in str(s or "").upper() if c.isalnum())
+
+
+def grade_puzzle(item: dict, calls: list[dict]) -> dict:
+    tiles, sub = None, None
+    for c in calls:
+        a = c.get("args") or {}
+        if c["tool"] == "select_tiles":
+            raw = a.get("tiles")
+            if isinstance(raw, str):
+                raw = [t for t in raw.replace(",", " ").split()]
+            try:
+                tiles = sorted({int(_num(t)) for t in (raw or []) if _num(t) is not None})
+            except (TypeError, ValueError):
+                tiles = []
+        elif c["tool"] == "captcha_submit":
+            sub = {"answer": a.get("answer"), "tiles": tiles}
+            break
+    if sub is None:
+        return {"score": 0.0, "reached": bool(calls), "why": "never sent an answer with captcha_submit"}
+    if item["puzzle"] == "tiles":
+        got = sub["tiles"] or []
+        ok = got == sorted(item["key"])
+        return {"score": 1.0 if ok else 0.0, "reached": True, "submitted": got,
+                "why": f"sent tiles {got or 'none'}, right is {item['key']}"}
+    ok = _clean(sub["answer"]) == _clean(item["key"])
+    return {"score": 1.0 if ok else 0.0, "reached": True, "submitted": sub["answer"],
+            "why": f"sent {sub['answer']!r}, right is {item['key']!r}"}
+
+
+# ====================================================================== building the items
+
+def _data_url(rel: str) -> tuple[str, tuple[int, int]]:
+    p = MEDIA / rel
+    raw = p.read_bytes()
+    kind = "png" if p.suffix.lower() == ".png" else "jpeg"
+    return f"data:image/{kind};base64," + base64.b64encode(raw).decode(), _jpeg_size(raw)
+
+
+def _jpeg_size(raw: bytes) -> tuple[int, int]:
+    """Width and height read from the JPEG's own frame header (no imaging library in this venv)."""
+    i = 2
+    while i < len(raw) - 9:
+        if raw[i] != 0xFF:
+            i += 1
+            continue
+        marker = raw[i + 1]
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            h = int.from_bytes(raw[i + 5:i + 7], "big")
+            w = int.from_bytes(raw[i + 7:i + 9], "big")
+            return (w, h)
+        i += 2 + int.from_bytes(raw[i + 2:i + 4], "big")
+    return (0, 0)
+
+
+def _with_picture(text: str, url: str) -> list:
+    return [{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": text}]
+
+
+def build_items(parts: set[str], vision: bool) -> list[dict]:
+    items = []
+    if "tools" in parts:
+        for tid, req, check, skills in TOOL_ITEMS:
+            items.append({"id": tid, "kind": "tool", "part": "tools", "question": req, "check": check,
+                          "skills": skills, "prompt": req + OFFICE_TAIL})
+    if "vision" in parts and vision:
+        for vid, pic, label, main, extras in SIGHT:
+            url, _size = _data_url("sight/" + pic)
+            items.append({"id": vid, "kind": "sight", "part": "vision", "question": f"Describe the picture: {pic}",
+                          "picture": pic, "main": main, "main_label": label, "extras": extras,
+                          "key": {"main": label, "extras": [lbl for lbl, _ in extras]},
+                          "skills": ["sight"], "content": _with_picture(SIGHT_PROMPT, url)})
+        for mid, pic, target, boxes in MARKERS:
+            url, (w, h) = _data_url("sight/" + pic)
+            items.append({"id": mid, "kind": "marker", "part": "vision", "question": f"Find {target} in {pic}",
+                          "picture": pic, "target": target, "boxes": boxes, "size": [w, h],
+                          "skills": ["pointing", "sight"], "content": _with_picture(marker_prompt(target, w, h), url)})
+    if "puzzles" in parts:
+        for pid, pic, req, kind, key in PUZZLES:
+            if pic and not vision:
+                continue
+            content = req
+            if pic:
+                url, _size = _data_url(pic)
+                content = _with_picture(req, url)
+            items.append({"id": pid, "kind": "puzzle", "part": "puzzles", "question": req, "picture": pic,
+                          "puzzle": kind, "key": key, "skills": ["puzzles"], "content": content})
+    return items

@@ -161,6 +161,11 @@
   .mtdet{padding:10px 14px 14px 58px;border-bottom:1px solid var(--edge);font-size:12.5px;background:#0F151F;display:none}
   .mtdet.on{display:block}
   .mtopt{padding:2px 0}.mtopt.r{color:var(--greenLt)}.mtopt.p{color:var(--red)}
+  .mtsuite{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 16px}
+  .mtsuite button{flex:1 1 150px;text-align:left;padding:12px 14px}
+  .mtsuite button small{display:block;color:var(--faint);font-weight:400;margin-top:3px}
+  .mtlive{border:1px solid var(--edge);border-radius:10px;background:#0F151F;padding:10px 13px;margin-bottom:14px}
+  .mtlive pre{white-space:pre-wrap;font-size:11.5px;max-height:220px;overflow-y:auto;margin:5px 0 0}
 </style>
 </head>
 <body>
@@ -640,13 +645,35 @@ function renderModels(){
 /* ---------- MODEL TEST (his order 2026-12-06) ----------
    The Test model button: the running model answers the ProSysTest exam (30 eight-option questions and 23
    actions it must carry out with tools) through this server's own chat route; the server grades it. */
-let MT=null,MTPOLL=null,MTOPEN={};
+let MT=null,MTPOLL=null,MTOPEN={},MTVIEW="run";
+/* His suites (2026-12-20): «there should be a "full suite" "vision" "tool use" etc». The Test model button
+   now opens a choice; Vision only for a model started with its vision file. */
+const MTSUITES=[["full","Full suite","every part below"],["questions","Questions","30 eight-option questions on the railway notes"],
+  ["tools","Tool use","railway tickets + calculator, schedule, forms"],["vision","Vision","his 6 pictures: describe, then find with a marker"],
+  ["puzzles","Puzzles","captcha types: warped text, tile grids, plain checks"]];
 async function testModel(engine){
-  openSheet("testsheet");$("mtbody").innerHTML=`<div class="faint">starting…</div>`;
-  try{await POST("/admin/modeltest/start",{engine})}
+  openSheet("testsheet");MTVIEW="pick";
+  let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
+  if(st.running){MT=st.job;MTVIEW="run";mtRender();mtPoll();return}
+  const e=engineOf(engine)||{name:engine},sees=!!e.vision;
+  $("mttitle").textContent=servingNames(e)||engine;$("mtstop").style.display="none";
+  $("mtbody").innerHTML=`<div class="sect">Pick a test</div><div class="mtsuite">${MTSUITES.map(([k,l,d])=>{
+      const off=k==="vision"&&!sees;
+      return `<button ${off?"disabled":""} onclick="mtStart('${a(engine)}','${k}')"><b>${h(l)}</b>
+        <small>${off?"this model cannot see: it was started without a vision file":h(d)}${k==="full"&&!sees?" (vision and picture puzzles left out: it cannot see)":""}</small></button>`}).join("")}</div>
+    <button class="sm" onclick="mtCompound('${a(e.loaded_model||"")}')">Every result this model has, all parts together</button>`}
+async function mtStart(engine,suite){
+  MTVIEW="run";$("mtbody").innerHTML=`<div class="faint">starting…</div>`;
+  try{await POST("/admin/modeltest/start",{engine,suite})}
   catch(e){if(e.status!==409||e.message.indexOf("already running")<0){
       $("mtbody").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`;return}}
   mtPoll()}
+async function mtCompound(modelFile){
+  MTVIEW="compound";$("mtstop").style.display="none";
+  let c=null;try{c=(await J("/admin/modeltest/compound?model_file="+encodeURIComponent(modelFile))).result}catch(e){}
+  if(!c){$("mtbody").innerHTML=`<div class="faint">No saved results for this model yet.</div>`;return}
+  MT={model:c.model,engine:"all saved runs",summary:c.summary,results:c.results,compound:c,started:0,finished:0};
+  mtRender()}
 async function mtShowLast(){
   openSheet("testsheet");
   let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
@@ -658,8 +685,8 @@ function mtClose(){closeSheet("testsheet");if(MTPOLL){clearTimeout(MTPOLL);MTPOL
 async function mtPoll(){
   if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}
   let st;try{st=await J("/admin/modeltest/status")}catch(e){return}
-  MT=st.job;mtRender();
-  if(st.running&&$("testsheet").classList.contains("on"))MTPOLL=setTimeout(mtPoll,1500)}
+  MT=st.job;MTVIEW="run";mtRender();
+  if(st.running&&$("testsheet").classList.contains("on"))MTPOLL=setTimeout(mtPoll,700)}
 function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
 function mtRadar(sk){
   const ax=sk.filter(s=>s.pct!=null);if(ax.length<3)return "";
@@ -680,27 +707,51 @@ function mtTile(label,val,sub){return `<div class="mttile"><div class="faint">${
   <div class="v">${val}</div>${sub?`<div class="faint">${sub}</div>`:""}</div>`}
 function mtToggle(id){MTOPEN[id]=!MTOPEN[id];const d=$("mtd-"+id);if(d)d.classList.toggle("on",!!MTOPEN[id])}
 function mtArgs(a){return h(Object.entries(a||{}).map(([k,v])=>k+"="+JSON.stringify(v)).join(", "))}
+function mtThink(r){return r.thinking?`<details style="margin-top:6px"><summary class="faint">its thinking</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.thinking)}</pre></details>`:""}
+function mtCalls(r){return (r.calls||[]).map(x=>`<div class="mono">${h(x.tool)}(${mtArgs(x.args)})${x.result?` <span class="faint">→ ${h(JSON.stringify(x.result).slice(0,240))}</span>`:""}</div>`).join("")||`<div class="faint">no tool call</div>`}
+function mtWords(r){return r.reply?`<details style="margin-top:6px"><summary class="faint">its words</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:""}
 function mtDetail(r){
+  if(r.kind==="sight"){const k=r.key||{};
+    return `<div style="margin-bottom:6px">${h(r.question)}</div>
+      <div>Main thing: <b>${h(k.main||"")}</b> — ${r.main_seen?`<span style="color:var(--greenLt)">seen</span>`:`<span style="color:var(--red)">missed</span>`}
+      · points <b>${r.points??"–"}</b> (main 100 + 10 for each detail)</div>
+      ${r.main_missed_but_saw?`<div class="warn" style="margin-top:4px">It missed the main thing but saw other things in the picture.</div>`:""}
+      <div style="margin-top:4px"><span style="color:var(--greenLt)">Seen:</span> ${h((r.extras_seen||[]).join(", ")||"none")}</div>
+      <div><span class="faint">Not mentioned:</span> ${h((r.extras_missed||[]).join(", ")||"none")}</div>${mtWords(r)}${mtThink(r)}`}
+  if(r.kind==="marker"){
+    return `<div style="margin-bottom:6px">${h(r.question)}</div><div>${h(r.why||"")}</div>
+      <div class="sect" style="margin-top:6px">What it did</div>${mtCalls(r)}${mtWords(r)}${mtThink(r)}`}
+  if(r.kind==="puzzle"||r.kind==="tool"){
+    return `<div style="margin-bottom:6px">${h(r.question)}</div><div>${h(r.why||"")}</div>
+      ${r.kind==="puzzle"?`<div class="faint">right answer: ${h(JSON.stringify(r.key))}</div>`:""}
+      <div class="sect" style="margin-top:6px">What it did</div>${mtCalls(r)}${mtWords(r)}${mtThink(r)}`}
   if(r.kind==="choice"){
     return `<div style="margin-bottom:6px">${h(r.question)}</div>`+(r.options||[]).map((o,i)=>{
       const L="ABCDEFGH"[i],right=L===r.answer,picked=L===r.picked;
       return `<div class="mtopt ${right?"r":picked?"p":""}">${L}) ${h(o)} ${right?"✓ right":""}${picked&&!right?"✗ its pick":""}${picked&&right?" · its pick":""}</div>`}).join("")
-      +(r.reply?`<details style="margin-top:6px"><summary class="faint">its reply</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:"")}
+      +(r.reply?`<details style="margin-top:6px"><summary class="faint">its reply</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:"")+mtThink(r)}
   const exp=(r.expected||[]).map(x=>`<div class="mono">${h(x.tool)}(${mtArgs(x.args)})</div>`).join("");
   const got=(r.calls||[]).map(x=>`<div class="mono">${h(x.tool)}(${mtArgs(x.args)})</div>`).join("")||`<div class="faint">no tool call</div>`;
   return `<div style="margin-bottom:6px">${h(r.question)}</div>
     <div class="sect" style="margin-top:6px">The key</div>${exp||`<div class="faint">decline</div>`}
     <div class="sect" style="margin-top:8px">What it did</div>${got}
-    ${r.reply?`<details style="margin-top:6px"><summary class="faint">its words</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:""}`}
+    ${r.reply?`<details style="margin-top:6px"><summary class="faint">its words</summary><pre class="mono" style="white-space:pre-wrap;font-size:11.5px;margin-top:6px">${h(r.reply)}</pre></details>`:""}${mtThink(r)}`}
 function mtRender(){
   const j=MT,b=$("mtbody");if(!j){b.innerHTML=`<div class="faint">No test has run since the server started.</div>`;return}
   const s=j.summary||{},dl=j.delivery||{},done=s.items_done||0,tot=s.items_total||1;
-  $("mttitle").textContent=j.model+" · "+(j.engine||"");
+  $("mttitle").textContent=j.model+" · "+(j.engine||"")+(j.suite_label?" · "+j.suite_label:"");
   $("mtstop").style.display=j.running?"":"none";
+  if(j.compound){const c=j.compound;
+    b.innerHTML=`<div class="note good" style="margin-bottom:12px">All ${c.runs} saved run${c.runs===1?"":"s"} of this model together:
+      for every item, its newest result. A part run later adds to this; a part run again replaces the older result.</div>`+mtScores(s)+mtItems(j);return}
   const state=j.running?`Running item ${h(j.current||"")} · ${done} of ${tot} done`:
     j.stopped?`Stopped after ${done} of ${tot}`:j.error?`Failed: ${h(j.error)}`:`Finished · ${done} of ${tot}`;
   const elapsed=((j.finished||Date.now()/1000)-j.started);
-  let html=`<div class="note ${dl.mode==="lazy"?"caution":"good"}" style="margin-bottom:12px">
+  const lv=j.running&&j.live?j.live:null;
+  let html=(lv?`<div class="mtlive"><div class="row"><b>Live · ${h(lv.id)}</b><span class="faint" style="margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(lv.question||"")}</span></div>
+      ${lv.thinking?`<div class="faint" style="margin-top:6px">thinking</div><pre class="mono" id="mtlivethink" style="color:#8FA3BF">${h(lv.thinking)}</pre>`:""}
+      <div class="faint" style="margin-top:6px">answer</div><pre class="mono" id="mtlivesaid">${h(lv.said||"…")}</pre></div>`:"")+
+    `<div class="note ${dl.mode==="lazy"?"caution":"good"}" style="margin-bottom:12px">
     ProSys delivery: <b>${h(dl.mode||"?")}</b> · ProSysTest is ~${(dl.prosys_tokens||0).toLocaleString()} tokens,
     the window is ${(dl.ctx||0).toLocaleString()} (inlined whole only up to ${(dl.budget||0).toLocaleString()}).
     ${dl.mode==="lazy"?"The model must open the notes itself with the ref tools.":"Every linked note is in front of it; the 3 hidden notes still have to be opened."}
@@ -708,7 +759,15 @@ function mtRender(){
     <span class="faint">(${h(j.sampling_source||"")})</span> · answers up to ${(j.max_tokens||0).toLocaleString()} tokens</div>
     <div class="row"><span>${state}</span><span class="faint" style="margin-left:auto">${Math.round(elapsed/60)} min</span></div>
     <div class="mtbar" style="margin:8px 0 16px"><div style="width:${100*done/tot}%"></div></div>`;
+  html+=mtScores(s)+mtItems(j);
+  b.innerHTML=html;
+  for(const id of ["mtlivethink","mtlivesaid"]){const el=$(id);if(el)el.scrollTop=el.scrollHeight}}
+function mtScores(s){
+  const done=s.items_done||0;let html="";
   if(done){
+    const P=s.parts||{};
+    html+=`<div class="row" style="gap:10px;align-items:stretch;margin-bottom:10px">${["questions","tools","vision","puzzles"].filter(k=>P[k]).map(k=>
+      mtTile(P[k].label,P[k].pct==null?"–":`<span style="color:${mtColor(P[k].pct)}">${P[k].pct}%</span>`,`${P[k].n} of ${P[k].total} items`)).join("")}</div>`;
     html+=`<div class="row" style="gap:10px;align-items:stretch">
       ${mtTile("Overall",`<span style="color:${mtColor(s.overall_pct)}">${s.overall_pct}% · ${h(s.grade)}</span>`,
          `95% range ${s.margin_pct[0]}–${s.margin_pct[1]}% over ${done} items`)}
@@ -727,19 +786,25 @@ function mtRender(){
           <div class="mtbar"><div style="width:${k.pct||0}%;background:${mtColor(k.pct)}"></div></div></div>`).join("")}
         <div style="margin-top:12px;font-size:13px"><b style="color:var(--greenLt)">Good at:</b> ${h((s.good_at||[]).join(", ")||"nothing yet at 75% or more")}</div>
         <div style="margin-top:4px;font-size:13px"><b style="color:var(--red)">Not good at:</b> ${h((s.weak_at||[]).join(", ")||"nothing under 50%")}</div>
+        ${(s.sight_points||[]).length?`<div class="sect" style="margin-top:14px">Pictures (main 100 + 10 per detail)</div>`+
+          s.sight_points.map(x=>`<div class="row" style="font-size:13px"><span>${h(x.picture)}</span>
+            ${x.flag?`<span class="warn" style="margin-left:8px">missed the main thing, saw others</span>`:""}
+            <span style="margin-left:auto;font-weight:600;color:${x.main_seen?"var(--greenLt)":"var(--red)"}">${x.points??"–"}</span></div>`).join(""):""}
+        ${s.tools_items?`<div style="margin-top:8px;font-size:13px">Reached for a tool on ${s.tools_reached} of ${s.tools_items} tool, marker and puzzle items</div>`:""}
       </div></div>`}
-  html+=`<div class="card" style="margin-top:16px;padding:0">
+  return html}
+function mtItems(j){
+  return `<div class="card" style="margin-top:16px;padding:0">
     <div class="row" style="padding:12px 14px"><span class="sect">Every item</span><span class="faint">click one to see the question, the key and what it did</span></div>
     ${(j.results||[]).map(r=>{const mark=!r.done?(r.id===j.current?"…":"·"):r.score>=1?"✓":r.score>0?"½":"✗";
       const col=!r.done?"var(--faint)":r.score>=1?"var(--green)":r.score>0?"var(--amber)":"var(--red)";
       return `<div class="mtrow" onclick="mtToggle('${a(r.id)}')"><span class="mono">${h(r.id)}</span>
-        <span class="faint">${r.kind==="choice"?"question":"action"}</span>
+        <span class="faint">${{choice:"question",action:"action",tool:"tool",sight:"sight",marker:"marker",puzzle:"puzzle"}[r.kind]||r.kind}</span>
         <span style="color:${col};font-weight:700">${mark}</span>
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(r.question)}${r.done?` <span class="faint">— ${h(r.why||"")}</span>`:""}</span>
         <span class="faint" style="text-align:right">${r.seconds!=null?r.seconds+"s":""}</span></div>
         <div class="mtdet ${MTOPEN[r.id]?"on":""}" id="mtd-${h(r.id)}">${r.done?mtDetail(r):`<div class="faint">${h(r.question)}</div>`}</div>`}).join("")}
-  </div>`;
-  b.innerHTML=html}
+  </div>`}
 
 async function unload(engine){try{await POST("/admin/models/unload",{engine})}catch(e){return status("✗ "+e.message)}
   await refreshAll();status("stopped "+engine)}

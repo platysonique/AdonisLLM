@@ -1037,9 +1037,13 @@ def create_app() -> FastAPI:
             from ..models.registry import read_gguf_metadata
             meta = await run_in_threadpool(read_gguf_metadata, Path(m.path))
             sampling, source = suggested_params(m.family, meta, str(Path(m.path).parent))
+        # His suites (2026-12-20): full suite, questions, tool use, vision, puzzles. Vision only for a
+        # model that can see: one started with its vision file (mmproj).
+        from ..engines.router import engine_sees
         try:
             return _mt.start(model, name, _loaded_ctx_for(eng), str(eng.loaded_model),
-                             dict(sampling or {}), str(source))
+                             dict(sampling or {}), str(source),
+                             suite=str((body or {}).get("suite") or "full"), vision=engine_sees(eng))
         except RuntimeError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
@@ -1057,6 +1061,13 @@ def create_app() -> FastAPI:
     async def modeltest_latest(model: str | None = None):
         from ..brain import modeltest as _mt
         return {"result": _mt.latest(model)}
+
+    @app.get("/admin/modeltest/compound")
+    async def modeltest_compound(model_file: str | None = None, model: str | None = None):
+        """Every saved run of one model, newest result per item (his order 2026-12-20: results saved and
+        compounded)."""
+        from ..brain import modeltest as _mt
+        return {"result": _mt.compound(model_file, model)}
 
     @app.get("/admin/modeltest/history")
     async def modeltest_history():
