@@ -31,6 +31,7 @@ from pathlib import Path
 
 from ..config import ROOT, get_settings
 from . import modeltest_bank as BANK
+from . import modeltest_extra as X
 from . import projects as _projects
 
 LETTERS = "ABCDEFGH"
@@ -38,7 +39,19 @@ MAX_TOKENS = 6144          # room for a thinking model to think and still answer
 ROUNDS = 6                 # tool rounds per action item
 TIMEOUT_S = 900            # one request
 ACTION_TOOLS = {"issue_ticket", "notify_officer", "issue_refund"}
-KNOWN_TOOLS = ACTION_TOOLS | {"decline"}
+KNOWN_TOOLS = ACTION_TOOLS | {"decline", "calculator"}
+OFFICE_ROUNDS = 8          # tool rounds for the office, marker and puzzle items
+LIVE_CHARS = 12000         # how much of the live thinking/words the page is sent
+
+# His suites (2026-12-20): «there should be a "full suite" "vision" "tool use" etc». Each part can run alone;
+# results are kept per item, so a part run later adds to what the model already has (compound()).
+PARTS = ("questions", "tools", "vision", "puzzles")
+SUITES = {"full": set(PARTS), "questions": {"questions"}, "tools": {"tools"}, "vision": {"vision"},
+          "puzzles": {"puzzles"}}
+SUITE_LABELS = {"full": "Full suite", "questions": "Questions", "tools": "Tool use", "vision": "Vision",
+                "puzzles": "Puzzles"}
+ALL_SKILLS = [s for s in BANK.SKILLS if s[0] != "format"] + X.EXTRA_SKILLS + [s for s in BANK.SKILLS
+                                                                              if s[0] == "format"]
 
 _JOB: dict | None = None
 _TASK: asyncio.Task | None = None
@@ -67,9 +80,10 @@ def delivery_mode(ctx: int) -> dict:
     return {"mode": "lazy" if lazy else "eager", "prosys_tokens": est, "budget": budget, "ctx": ctx}
 
 
-def build_items(mode: str) -> list[dict]:
+def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) -> list[dict]:
+    parts = set(PARTS) if parts is None else parts
     items = []
-    for cid, q, right, wrong, skills in BANK.CHOICE:
+    for cid, q, right, wrong, skills in (BANK.CHOICE if "questions" in parts else []):
         opts = [right] + list(wrong)
         if cid in BANK.MODE_DEPENDENT:           # same eight options, the right one depends on delivery
             right = BANK.MODE_DEPENDENT[cid][mode]
@@ -77,13 +91,13 @@ def build_items(mode: str) -> list[dict]:
         rnd.shuffle(opts)
         letter = LETTERS[opts.index(right)]
         text = q + "\n\n" + "\n".join(f"{LETTERS[i]}) {o}" for i, o in enumerate(opts)) + BANK.CHOICE_TAIL
-        items.append({"id": cid, "kind": "choice", "question": q, "options": opts, "answer": letter,
-                      "right": right, "skills": skills, "prompt": text})
-    for aid, req, expected, skills in BANK.ACTION:
-        items.append({"id": aid, "kind": "action", "question": req,
+        items.append({"id": cid, "kind": "choice", "part": "questions", "question": q, "options": opts,
+                      "answer": letter, "right": right, "skills": skills, "prompt": text})
+    for aid, req, expected, skills in (BANK.ACTION if "tools" in parts else []):
+        items.append({"id": aid, "kind": "action", "part": "tools", "question": req,
                       "expected": [{"tool": t, "args": a} for t, a in expected],
                       "skills": skills, "prompt": req + BANK.ACTION_TAIL})
-    return items
+    return items + X.build_items(parts, vision)
 
 
 # ------------------------------------------------------------------ grading
@@ -222,13 +236,13 @@ def grade_letter(pct: float) -> str:
 def summarize(job: dict) -> dict:
     res = [r for r in job["results"] if r.get("done")]
     n = len(res)
-    skills = {k: {"label": lbl, "sum": 0.0, "n": 0} for k, lbl in BANK.SKILLS}
+    skills = {k: {"label": lbl, "sum": 0.0, "n": 0} for k, lbl in ALL_SKILLS}
     for r in res:
         for s in r["skills"]:
             if s in skills:
                 skills[s]["sum"] += r["score"]
                 skills[s]["n"] += 1
-        skills["format"]["sum"] += r["format"]
+        skills["format"]["sum"] += r.get("format", 0.0)
         skills["format"]["n"] += 1
     sk = [{"key": k, "label": v["label"], "n": v["n"],
            "pct": round(100 * v["sum"] / v["n"], 1) if v["n"] else None} for k, v in skills.items()]
@@ -239,6 +253,15 @@ def summarize(job: dict) -> dict:
     ch_pct = 100 * sum(r["score"] for r in ch) / len(ch) if ch else None
     chance = 1 / len(LETTERS)
     ch_adj = (max(0.0, (ch_pct / 100 - chance) / (1 - chance)) * 100) if ch_pct is not None else None
+    parts = {}
+    for p in PARTS:
+        pr = [r for r in res if r.get("part", "questions" if r["kind"] == "choice" else "tools") == p]
+        tot = sum(1 for r in job["results"] if r.get("part", "questions" if r["kind"] == "choice" else "tools") == p)
+        if tot:
+            parts[p] = {"label": SUITE_LABELS[p], "n": len(pr), "total": tot,
+                        "pct": round(100 * sum(r["score"] for r in pr) / len(pr), 1) if pr else None}
+    sight = [r for r in res if r["kind"] == "sight"]
+    toolish = [r for r in res if r["kind"] in ("tool", "marker", "puzzle")]
     secs = [r["seconds"] for r in res if r.get("seconds") is not None]
     toks = sum(r.get("completion_tokens") or 0 for r in res)
     return {
@@ -253,7 +276,11 @@ def summarize(job: dict) -> dict:
         "no_answer": sum(1 for r in ch if r.get("picked") is None),
         "cut_off": sum(1 for r in res if r.get("cut_off")),
         "max_tokens": MAX_TOKENS,
-        "format_pct": round(100 * sum(r["format"] for r in res) / n, 1) if n else None,
+        "format_pct": round(100 * sum(r.get("format", 0.0) for r in res) / n, 1) if n else None,
+        "parts": parts,
+        "sight_points": [{"id": r["id"], "picture": r.get("picture"), "points": r.get("points"),
+                          "main_seen": r.get("main_seen"), "flag": r.get("main_missed_but_saw")} for r in sight],
+        "tools_reached": sum(1 for r in toolish if r.get("reached")), "tools_items": len(toolish),
         "seconds_total": round(sum(secs), 1), "seconds_per_item": round(sum(secs) / len(secs), 1) if secs else None,
         "completion_tokens": toks, "skills": sk,
         "good_at": [s["label"] for s in sk if s["pct"] is not None and s["pct"] >= 75],
@@ -274,9 +301,12 @@ def _headers() -> dict:
 _SAMPLING: dict = {}
 
 
-def _body(model: str, messages: list, tools=None) -> dict:
+def _body(model: str, messages: list, tools=None, project: str = BANK.PROSYS) -> dict:
+    # Streamed (his order 2026-12-20: «i want to see the models responses streaming in real time. Even its
+    # thought process.»). The railway items carry the ProSysTest notes; the new parts carry none.
     b = {"model": model, "messages": messages, "max_tokens": MAX_TOKENS, "seed": 1234,
-         "stream": False, "x_adonis_project": BANK.PROSYS, "x_adonis_store": "none"}
+         "stream": True, "stream_options": {"include_usage": True},
+         "x_adonis_project": project, "x_adonis_store": "none"}
     for k, v in _SAMPLING.items():
         if k not in b and v is not None:
             b[k] = v
@@ -285,11 +315,69 @@ def _body(model: str, messages: list, tools=None) -> dict:
     return b
 
 
-async def _ask(client, model: str, messages: list, tools=None) -> dict:
-    r = await client.post("/v1/chat/completions", json=_body(model, messages, tools), headers=_headers())
-    if r.status_code != 200:
-        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
-    return r.json()
+_LIVE: dict | None = None      # the item being answered right now: what the page shows as it arrives
+
+
+def _live_add(key: str, text: str) -> None:
+    if _LIVE is not None and text:
+        _LIVE[key] = (_LIVE.get(key, "") + text)[-LIVE_CHARS:]
+
+
+async def _ask(client, model: str, messages: list, tools=None, project: str = BANK.PROSYS) -> dict:
+    """One streamed request, read as it arrives into the live view, then handed back in the shape of a
+    plain (non-streamed) reply so the graders read it exactly as before."""
+    content, reasoning, calls, finish, usage = [], [], {}, None, None
+    async with client.stream("POST", "/v1/chat/completions", json=_body(model, messages, tools, project),
+                             headers=_headers()) as r:
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}: {(await r.aread()).decode(errors='replace')[:300]}")
+        async for line in r.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                ch = json.loads(data)
+            except ValueError:
+                continue
+            if ch.get("error"):
+                raise RuntimeError(str((ch["error"] or {}).get("message") or ch["error"])[:300])
+            if ch.get("usage"):
+                usage = ch["usage"]
+            for c in ch.get("choices") or []:
+                d = c.get("delta") or {}
+                if d.get("reasoning_content"):
+                    reasoning.append(d["reasoning_content"])
+                    _live_add("thinking", d["reasoning_content"])
+                if d.get("content"):
+                    content.append(d["content"])
+                    _live_add("said", d["content"])
+                for tc in d.get("tool_calls") or []:
+                    idx = tc.get("index")
+                    if idx is None:
+                        idx = len(calls) if (tc.get("id") or not calls) else max(calls)
+                    cur = calls.setdefault(idx, {"id": tc.get("id") or "", "type": "function",
+                                                 "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        cur["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        cur["function"]["name"] = fn["name"]
+                    arg = fn.get("arguments")
+                    if isinstance(arg, dict):
+                        cur["function"]["arguments"] = json.dumps(arg)
+                    elif arg:
+                        cur["function"]["arguments"] += arg
+                if c.get("finish_reason"):
+                    finish = c["finish_reason"]
+    tcs = [calls[k] for k in sorted(calls)]
+    for tc in tcs:
+        _live_add("said", f"\n[calls {tc['function']['name']}({tc['function']['arguments']})]\n")
+    msg = {"role": "assistant", "content": "".join(content), "reasoning_content": "".join(reasoning) or None}
+    if tcs:
+        msg["tool_calls"] = tcs
+    return {"choices": [{"index": 0, "message": msg, "finish_reason": finish}], "usage": usage or {}}
 
 
 def _text_call(text: str) -> str:
@@ -316,6 +404,7 @@ async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
         text = msg.get("reasoning_content") or ""
     picked = read_letter(text)
     rec["reply"] = text[-4000:]
+    rec["thinking"] = (msg.get("reasoning_content") or "")[-4000:]
     rec["picked"] = picked
     rec["picked_text"] = item["options"][LETTERS.index(picked)] if picked else None
     rec["score"] = 1.0 if picked == item["answer"] else 0.0
@@ -332,11 +421,13 @@ async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
 async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     messages = [{"role": "user", "content": item["prompt"]}]
     calls, malformed, unknown, toks, last_text = [], 0, 0, 0, ""
+    thinking = ""
     for _ in range(ROUNDS):
-        d = await _ask(client, model, messages, BANK.TOOLS)
+        d = await _ask(client, model, messages, BANK.TOOLS + [X.CALCULATOR])
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
         msg = (d.get("choices") or [{}])[0].get("message") or {}
         last_text = _text_of(msg) or last_text
+        thinking += msg.get("reasoning_content") or ""
         tcs = msg.get("tool_calls") or []
         if not tcs:
             break
@@ -354,32 +445,148 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
             if name not in KNOWN_TOOLS:
                 unknown += 1
             calls.append({"tool": name, "args": args})
+            # The calculator really works (his order 2026-12-20); the railway actions are answered "done".
+            out = (X.run_office_tool({}, "calculator", args) if name == "calculator"
+                   else {"ok": True, "done": name})
             messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
-                             "content": json.dumps({"ok": True, "done": name})})
+                             "content": json.dumps(out)})
     g = grade_action(item, calls)
     rec.update(g)
     rec["calls"] = calls
     rec["reply"] = last_text[-2000:]
+    rec["thinking"] = thinking[-4000:]
     rec["completion_tokens"] = toks
     rec["format"] = 1.0 if (calls and not malformed and not unknown) else 0.0
     if not calls:
         rec["why"] = _text_call(last_text) or "made no tool call"
 
 
+async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: str | None = None) -> dict:
+    """Ask, carry out every tool call for real with run_tool(name, args), answer it, ask again: up to
+    OFFICE_ROUNDS. stop_on: a tool name after which the item is over (submit_answer, captcha_submit)."""
+    messages = [{"role": "user", "content": first}]
+    calls, malformed, unknown, toks, text, thinking = [], 0, 0, 0, "", ""
+    known = {(t.get("function") or {}).get("name") for t in tools}
+    cut = False
+    for _ in range(OFFICE_ROUNDS):
+        d = await _ask(client, model, messages, tools, project="none")
+        toks += (d.get("usage") or {}).get("completion_tokens") or 0
+        ch0 = (d.get("choices") or [{}])[0]
+        msg = ch0.get("message") or {}
+        cut = cut or ch0.get("finish_reason") == "length"
+        text = _text_of(msg) or text
+        thinking += msg.get("reasoning_content") or ""
+        tcs = msg.get("tool_calls") or []
+        if not tcs:
+            break
+        messages.append({"role": "assistant", "content": _text_of(msg) or "", "tool_calls": tcs})
+        done = False
+        for tc in tcs:
+            fn = tc.get("function") or {}
+            name = fn.get("name") or ""
+            raw = fn.get("arguments")
+            try:
+                args = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw or {})
+                if not isinstance(args, dict):
+                    raise ValueError
+            except Exception:
+                args, malformed = {}, malformed + 1
+            if name not in known:
+                unknown += 1
+                out = {"ok": False, "error": f"there is no tool {name!r}"}
+            else:
+                out = run_tool(name, args)
+            calls.append({"tool": name, "args": args, "result": out})
+            messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
+                             "content": json.dumps(out)})
+            done = done or (stop_on is not None and name == stop_on)
+        if done:
+            break
+    return {"calls": calls, "text": text, "thinking": thinking, "tokens": toks, "malformed": malformed,
+            "unknown": unknown, "cut_off": cut}
+
+
+async def _run_tool(client, model: str, item: dict, rec: dict) -> None:
+    world = X.new_world()
+    out = await _tool_loop(client, model, item["prompt"], X.OFFICE_TOOLS,
+                           lambda n, a: X.run_office_tool(world, n, a))
+    rec.update(X.grade_tool(item["check"], out["calls"], world, out["text"]))
+    rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
+                "completion_tokens": out["tokens"], "cut_off": out["cut_off"],
+                "schedule_after": world["schedule"], "forms_sent": world["submitted"],
+                "format": 1.0 if (out["calls"] and not out["malformed"] and not out["unknown"]) else 0.0})
+    if not out["calls"]:
+        rec["why"] = _text_call(out["text"]) or rec["why"]
+
+
+async def _run_sight(client, model: str, item: dict, rec: dict) -> None:
+    d = await _ask(client, model, [{"role": "user", "content": item["content"]}], project="none")
+    ch0 = (d.get("choices") or [{}])[0]
+    msg = ch0.get("message") or {}
+    text = _text_of(msg)
+    if not text.strip():
+        text = msg.get("reasoning_content") or ""
+    rec.update(X.grade_sight(item, text))
+    rec.update({"reply": text[-4000:], "thinking": (msg.get("reasoning_content") or "")[-4000:],
+                "cut_off": ch0.get("finish_reason") == "length",
+                "completion_tokens": (d.get("usage") or {}).get("completion_tokens"),
+                "format": 1.0 if text.strip() else 0.0})
+
+
+async def _run_marker(client, model: str, item: dict, rec: dict) -> None:
+    state = {"marker": None}
+
+    def run(name, args):
+        if name == "drop_marker":
+            x, y = X._num(args.get("x")), X._num(args.get("y"))
+            if x is None or y is None:
+                return {"ok": False, "error": "x and y must be numbers"}
+            state["marker"] = [x, y]
+            return {"ok": True, "marker": [x, y]}
+        if state["marker"] is None:
+            return {"ok": False, "error": "drop a marker first"}
+        return {"ok": True, "submitted": state["marker"]}
+    out = await _tool_loop(client, model, item["content"], X.MARKER_TOOLS, run, stop_on="submit_answer")
+    rec.update(X.grade_marker(item, out["calls"]))
+    rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
+                "completion_tokens": out["tokens"], "cut_off": out["cut_off"],
+                "format": 1.0 if (out["calls"] and not out["malformed"] and not out["unknown"]) else 0.0})
+
+
+async def _run_puzzle(client, model: str, item: dict, rec: dict) -> None:
+    state = {"tiles": []}
+
+    def run(name, args):
+        if name == "select_tiles":
+            raw = args.get("tiles")
+            raw = raw.replace(",", " ").split() if isinstance(raw, str) else (raw or [])
+            state["tiles"] = sorted({int(X._num(t)) for t in raw if X._num(t) is not None})
+            return {"ok": True, "selected": state["tiles"]}
+        return {"ok": True, "sent": args.get("answer") if item["puzzle"] == "text" else state["tiles"]}
+    out = await _tool_loop(client, model, item["content"], X.PUZZLE_TOOLS, run, stop_on="captcha_submit")
+    rec.update(X.grade_puzzle(item, out["calls"]))
+    rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
+                "completion_tokens": out["tokens"], "cut_off": out["cut_off"],
+                "format": 1.0 if (out["calls"] and not out["malformed"] and not out["unknown"]) else 0.0})
+
+
+_RUNNERS = {"choice": _run_choice, "action": _run_action, "tool": _run_tool, "sight": _run_sight,
+            "marker": _run_marker, "puzzle": _run_puzzle}
+
+
 async def _run(job: dict, port: int) -> None:
     import httpx
+    global _LIVE
     try:
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=TIMEOUT_S) as client:
             for rec, item in zip(job["results"], job["items"]):
                 if job.get("stop"):
                     break
                 job["current"] = item["id"]
+                _LIVE = job["live"] = {"id": item["id"], "question": item["question"], "thinking": "", "said": ""}
                 t0 = time.perf_counter()
                 try:
-                    if item["kind"] == "choice":
-                        await _run_choice(client, job["model"], item, rec)
-                    else:
-                        await _run_action(client, job["model"], item, rec)
+                    await _RUNNERS[item["kind"]](client, job["model"], item, rec)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:          # the item fails; the run goes on
@@ -394,6 +601,7 @@ async def _run(job: dict, port: int) -> None:
     finally:
         job["running"] = False
         job["current"] = None
+        _LIVE = None
         job["finished"] = time.time()
         job["stopped"] = job.get("stopped") or bool(job.get("stop"))
         job["summary"] = summarize(job)
@@ -407,24 +615,33 @@ async def _run(job: dict, port: int) -> None:
 
 
 def start(model: str, engine: str, ctx: int, model_file: str,
-          sampling: dict | None = None, sampling_source: str = "") -> dict:
+          sampling: dict | None = None, sampling_source: str = "", suite: str = "full",
+          vision: bool = False) -> dict:
     global _JOB, _TASK, _SAMPLING
     if _JOB and _JOB.get("running"):
         raise RuntimeError(f"a test is already running on {_JOB['model']}")
-    if not _projects.get_project(BANK.PROSYS):
+    suite = suite if suite in SUITES else "full"
+    parts = SUITES[suite]
+    if suite == "vision" and not vision:
+        raise RuntimeError("this model cannot see (no vision file was loaded with it), so it has no vision test")
+    if parts & {"questions", "tools"} and not _projects.get_project(BANK.PROSYS):
         raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing")
     mode = delivery_mode(ctx)
-    items = build_items(mode["mode"])
+    items = build_items(mode["mode"], parts, vision)
     _SAMPLING = {k: v for k, v in (sampling or {}).items()
                  if k in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty")}
     _JOB = {"model": model, "engine": engine, "model_file": model_file, "delivery": mode,
+            "suite": suite, "suite_label": SUITE_LABELS[suite], "vision": bool(vision), "live": None,
             "sampling": dict(_SAMPLING, seed=1234), "sampling_source": sampling_source,
             "max_tokens": MAX_TOKENS,
             "started": time.time(), "finished": None, "running": True, "stop": False, "stopped": False,
             "current": None, "error": None, "items": items,
-            "results": [{"id": it["id"], "kind": it["kind"], "question": it["question"], "skills": it["skills"],
-                         "options": it.get("options"), "answer": it.get("answer"), "right": it.get("right"),
-                         "expected": it.get("expected"), "done": False} for it in items]}
+            "results": [{"id": it["id"], "kind": it["kind"], "part": it["part"], "question": it["question"],
+                         "skills": it["skills"], "options": it.get("options"), "answer": it.get("answer"),
+                         "right": it.get("right"), "expected": it.get("expected"), "picture": it.get("picture"),
+                         "key": it.get("key") if it["kind"] != "choice" else None,
+                         "check": it.get("check"), "target": it.get("target"), "boxes": it.get("boxes"),
+                         "size": it.get("size"), "done": False} for it in items]}
     _JOB["summary"] = summarize(_JOB)
     _TASK = asyncio.get_running_loop().create_task(_run(_JOB, int(get_settings().port)))
     return status()
@@ -466,7 +683,41 @@ def history() -> list[dict]:
             continue
         s = d.get("summary") or {}
         out.append({"file": f.name, "model": d.get("model"), "started": d.get("started"),
+                    "suite": d.get("suite_label") or "Questions + railway actions",
                     "mode": (d.get("delivery") or {}).get("mode"), "overall_pct": s.get("overall_pct"),
                     "grade": s.get("grade"), "items_done": s.get("items_done"), "items_total": s.get("items_total"),
                     "stopped": d.get("stopped")})
     return out
+
+
+def compound(model_file: str | None = None, model: str | None = None) -> dict | None:
+    """His order 2026-12-20: «each model's resuls saved and be compounded if i want to test on someting else
+    later». Every run is already saved whole; this gathers ALL saved runs of one model file and keeps, for
+    each item, its newest answered result. A part run later adds to what is there; a part run again replaces
+    the older result for those items (the older run stays in history)."""
+    runs = []
+    for f in sorted(_dir().glob("*.json")):
+        try:
+            d = json.loads(f.read_text())
+        except Exception:
+            continue
+        if (model_file and d.get("model_file") == model_file) or (not model_file and model and d.get("model") == model):
+            runs.append((d.get("started") or 0, f.name, d))
+    if not runs:
+        return None
+    runs.sort()
+    newest: dict = {}
+    for started, name, d in runs:
+        for r in d.get("results") or []:
+            if r.get("done"):
+                r.setdefault("part", "questions" if r.get("kind") == "choice" else "tools")
+                newest[r["id"]] = dict(r, run=name, run_started=started)
+    last = runs[-1][2]
+    job = {"results": list(newest.values())}
+    parts_when = {}
+    for r in newest.values():
+        p = r["part"]
+        parts_when[p] = max(parts_when.get(p, 0), r.get("run_started") or 0)
+    return {"model": last.get("model"), "model_file": last.get("model_file"), "runs": len(runs),
+            "runs_files": [n for _, n, _ in runs], "parts_last_run": parts_when,
+            "summary": summarize(job), "results": job["results"]}

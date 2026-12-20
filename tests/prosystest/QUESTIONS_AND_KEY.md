@@ -123,3 +123,12 @@ fares-base, fares-discounts, fares-surcharges, fares-draft-413 (DRAFT, not in fo
 **Q23. When did the Kite line close, and what is left of it?**
 399. Its trackbed is a footpath (from the Saltmarsh car park), and the Amber duty officers' callsigns Kite One, Two and Three are its only remaining trace.
 Needs: history-ovr (station-saltmarsh for the path).
+
+## Part two (his order 2026-12-20): tools, sight test, puzzles, suites
+
+The key for the new parts lives in code, next to the tools that run them: `adonisllm/brain/modeltest_extra.py`
+(TOOL_ITEMS T01-T10, SIGHT V01-V06, MARKERS M01-M11, PUZZLES P01-P06). His 6 pictures are copied into
+`tests/modeltest_media/sight/` (not kept in git); the captcha pictures are drawn by `scripts/make_modeltest_media.py`
+into `tests/modeltest_media/captcha/`. Suites: full, questions, tools, vision (only for a model started with its
+vision file), puzzles. Every run is saved in `run/modeltests/`; `GET /admin/modeltest/compound?model_file=…`
+gathers every saved run of one model, newest result per item.
