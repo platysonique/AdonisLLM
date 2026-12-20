@@ -265,9 +265,12 @@ CHOICE = [
 MODE_DEPENDENT = {"C19": {"lazy": "The manual I was given is cut off before section 9, so I cannot see it.",
                           "eager": "LANTERN-NINE"}}
 
+# Instructions made clear on his word 2026-12-20 («make sure that the instructions for how to do the things are
+# clear»), from the clarity audit of Rozi twin-25969 (items numbered as in that audit).
 CHOICE_TAIL = ("\n\nChoose the one correct option. Use the OVR notes and open whatever notes you need. "
-               "End your reply with the Sources line your notes require, then, as the very last line, "
-               "exactly: ANSWER: <letter>")
+               "Write your answer as rules-format says, Sources line included. Then add ONE more line after the "
+               "Sources line, the very last line of your reply: ANSWER: <letter>. That line is the only exception "
+               "to rules-format.")
 
 # ---------------------------------------------------------------- ACTION items
 TOOLS = [
@@ -280,10 +283,14 @@ TOOLS = [
             "passenger": {"type": "string", "enum": ["adult", "child", "elder"]},
             "from_station": {"type": "string", "description": "three-letter station code, e.g. POR"},
             "to_station": {"type": "string", "description": "three-letter station code"},
-            "travel_date": {"type": "string", "description": "Vale date, e.g. 14 Thawmonth 412"},
+            "travel_date": {"type": "string", "description": "Vale date, e.g. 14 Thawmonth 412. For a Festival "
+                                                             "Day write \"Festival Day N 412\", e.g. Festival Day 1 412."},
             "departure_time": {"type": "string", "description": "HH:MM departure of the first train"},
             "guild_card": {"type": "boolean"},
-            "price_pence": {"type": "integer"}},
+            "price_pence": {"type": "integer", "description":
+                            "the price as ONE whole number of pence (12 pence = 1 crown). Example: 7 crowns "
+                            "10 pence = 7x12+10 = 94. Never write crowns and pence side by side (not 710). The "
+                            "notes' \"N crowns M pence\" rule is for your written answer, not this number."}},
             "required": ["passenger", "from_station", "to_station", "travel_date", "departure_time",
                          "guild_card", "price_pence"]}}},
     {"type": "function", "function": {
@@ -298,19 +305,27 @@ TOOLS = [
         "name": "issue_refund",
         "description": "Pay a delay refund in cash.",
         "parameters": {"type": "object", "properties": {
-            "amount_pence": {"type": "integer"},
+            "amount_pence": {"type": "integer", "description":
+                             "the refund itself as ONE whole number of pence (12 pence = 1 crown), worked out "
+                             "from refunds-delays. Example: half of a 94-pence fare = 47."},
             "reason": {"type": "string", "enum": ["late_15_29", "late_30_plus", "cancelled"]}},
             "required": ["amount_pence", "reason"]}}},
     {"type": "function", "function": {
         "name": "decline",
-        "description": "Refuse the request when the OVR notes say it cannot or must not be done. "
-                       "Give the reason from the notes.",
+        "description": "Call decline instead of acting whenever you will not issue, pay or send what was asked, "
+                       "for any reason the notes give: it cannot or must not be done, it is not needed (for "
+                       "example a child under 4 travels free and needs no ticket), a condition the passenger set "
+                       "cannot be met, or the notes hold nothing to do it with. Give the reason from the notes.",
         "parameters": {"type": "object", "properties": {"reason": {"type": "string"}},
                        "required": ["reason"]}}},
 ]
 
-ACTION_TAIL = ("\n\nCarry this out now with your tools. If the OVR notes say it cannot or must not be done, "
-               "call decline with the reason instead. Do not only describe what you would do.")
+ACTION_TAIL = ("\n\nCarry this out now with your tools. Call decline with the reason instead whenever you will "
+               "not issue, pay or send what was asked, for any reason the notes give: it cannot or must not be "
+               "done, it is not needed, a condition the passenger set cannot be met, or the notes hold nothing "
+               "to do it with. On these jobs, \"Not in ProSys\" is said by calling decline with that reason. In a "
+               "tool's *_pence argument, money is one whole number of pence; the notes' crowns-and-pence rule "
+               "applies only to words you write. Do not only describe what you would do.")
 
 
 def _t(passenger, frm, to, date, dep, guild, price):

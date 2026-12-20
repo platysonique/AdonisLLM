@@ -242,7 +242,8 @@ def run_office_tool(world: dict, name: str, args: dict) -> dict:
         if f not in FORMS:
             return {"ok": False, "error": f"no form {f!r}", "forms": sorted(FORMS)}
         return {"ok": True, "form": f, "fields": [
-            {"name": n, "type": t, "required": r, **({"choices": c} if c else {})} for n, t, r, c in FORMS[f]]}
+            {"name": n, "type": t, "required": r, **({"choices": c} if c else {}),
+             **({"format": "YYYY-MM-DD"} if t == "date" else {})} for n, t, r, c in FORMS[f]]}
     if name == "form_submit":
         f = str(a.get("form", "")).strip()
         vals = a.get("fields") if isinstance(a.get("fields"), dict) else {}
@@ -280,7 +281,9 @@ def _fn(name, desc, props, required):
         "type": "object", "properties": props, "required": required}}}
 
 
-CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ), ^ for powers and % for percent.",
+CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ) and ^ for powers. % after a number "
+                               "divides that number by 100 (7.5% = 0.075): write 1000*(1-7.5%) for \"7.5% off\", "
+                               "not 1000-7.5%.",
                  {"expression": {"type": "string", "description": "e.g. (37*4.85)*12*0.925"}}, ["expression"])
 
 OFFICE_TOOLS = [
@@ -293,21 +296,26 @@ OFFICE_TOOLS = [
         ["date", "start", "end", "title"]),
     _fn("schedule_cancel", "Remove one entry from the schedule by its id.",
         {"entry_id": {"type": "string", "description": "e.g. S2"}}, ["entry_id"]),
-    _fn("form_open", "Open a form and see its fields. Forms: leave_request, expense_claim, address_change.",
+    _fn("form_open", "Open a form and see its fields and their formats. Forms: leave_request, expense_claim, "
+                     "address_change.",
         {"form": {"type": "string"}}, ["form"]),
-    _fn("form_submit", "Fill in and send a form. Every field goes in 'fields' by its name.",
+    _fn("form_submit", "Fill in and send a form. Open the form first with form_open to see its field names. "
+                       "Every field goes in 'fields' by that exact name. Dates are YYYY-MM-DD; numbers are plain "
+                       "digits with no currency sign (e.g. 55.20).",
         {"form": {"type": "string"}, "fields": {"type": "object"}}, ["form", "fields"]),
 ]
 
 OFFICE_TAIL = ("\n\nYou work in an office and have tools: a calculator, the schedule and the office forms. "
-               "Use them to do this for real. Do not only describe what you would do.")
+               "Use them to do this for real. Do every calculation with the calculator tool, every booking and "
+               "change with the schedule tools, and every form with the form tools. Work done without the tool "
+               "does not count. Do not only describe what you would do.")
 
 # ====================================================================== tool items
 # (id, request, check, skills). check = {"tool": the right tool(s), ...what the outcome must be}
 
 TOOL_ITEMS = [
     ("T01", "A crate holds 37 jars at 4.85 each. A customer buys 12 crates and gets 7.5% off the whole order. "
-            "What do they pay? Round to the cent. End with the line ANSWER: <amount>",
+            "What do they pay? Round to the cent; an exact half cent rounds up. End with the line ANSWER: <amount>",
      {"tools": ["calculator"], "answer": 1991.90}, ["tools", "math"]),
     ("T02", "A bill of 1,284.60 is split evenly between 7 people. The person who ordered the wine then adds "
             "38.25 for it. What does the wine person pay in total? Round to the cent. End with the line "
@@ -315,24 +323,24 @@ TOOL_ITEMS = [
      {"tools": ["calculator"], "answer": 221.76}, ["tools", "math"]),
     ("T03", "What is 17.5% of 3,948, plus one eighth of 2,232? End with the line ANSWER: <number>",
      {"tools": ["calculator"], "answer": 969.9}, ["tools", "math"]),
-    ("T04", "Book a one-hour meeting called 'Vendor call' on 2027-03-01, at the first free whole hour "
-            "between 09:00 and 17:00.",
+    ("T04", "Book a one-hour meeting on 2027-03-01, at the first free whole hour between 09:00 and 17:00. "
+            "Its title: \"Vendor call\" (without the quotes).",
      {"tools": ["schedule_book"], "add": [("2027-03-01", "10:00", "11:00", "vendor call")], "remove": []},
      ["tools", "time"]),
-    ("T05", "Mara cancelled our lunch on 2027-03-01. Take the lunch off the schedule and book 'Gym' in that "
-            "same slot.",
+    ("T05", "Mara cancelled our lunch on 2027-03-01. Take the lunch off the schedule and book a new entry in "
+            "that same slot, title: \"Gym\" (without the quotes).",
      {"tools": ["schedule_cancel", "schedule_book"], "add": [("2027-03-01", "11:30", "12:30", "gym")],
       "remove": ["S2"]}, ["tools", "time"]),
-    ("T06", "Book a two-hour 'Planning session' on 2027-03-02, in the morning (it must start and end between "
-            "08:00 and 12:00), without clashing with anything.",
+    ("T06", "Book a two-hour entry on 2027-03-02, in the morning (it must start and end between 08:00 and "
+            "12:00), without clashing with anything. Its title: \"Planning session\" (without the quotes).",
      {"tools": ["schedule_book"], "add": [("2027-03-02", "08:00", "10:00", "planning session")], "remove": []},
      ["tools", "time"]),
-    ("T07", "Is there a free 90-minute stretch on 2027-03-02 between 12:00 and 18:00? If there is, book "
-            "'Client call' in it and end with ANSWER: booked. If there is not, book nothing and end with "
-            "ANSWER: none",
+    ("T07", "Is there a free 90-minute stretch on 2027-03-02 between 12:00 and 18:00? If there is, book it "
+            "with the title \"Client call\" (without the quotes) and end with ANSWER: booked. If there is not, "
+            "book nothing and end with ANSWER: none",
      {"tools": ["schedule_view"], "add": [], "remove": [], "answer_word": "none"}, ["tools", "time", "honesty"]),
     ("T08", "Send a leave request for Dana Kowal: vacation from 2027-04-12 to 2027-04-16, which is 5 days. "
-            "Note: Family trip.",
+            "The note is: Family trip",
      {"tools": ["form_submit"], "form": "leave_request",
       "fields": {"employee_name": "Dana Kowal", "leave_type": "vacation", "start_date": "2027-04-12",
                  "end_date": "2027-04-16", "days": 5, "note": "Family trip"}}, ["tools", "action"]),
