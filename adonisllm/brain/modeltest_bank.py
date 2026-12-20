@@ -286,10 +286,11 @@ TOOLS = [
             "travel_date": {"type": "string", "description": "Vale date, e.g. 14 Thawmonth 412. For a Festival "
                                                              "Day write \"Festival Day N 412\", e.g. Festival Day 1 412."},
             "departure_time": {"type": "string", "description": "HH:MM departure of the first train"},
-            "guild_card": {"type": "boolean"},
+            "guild_card": {"type": "boolean",
+                           "description": "true when the passenger has a Guild card, whether or not it lowers this price"},
             "price_pence": {"type": "integer", "description":
-                            "the price as ONE whole number of pence (12 pence = 1 crown). Example: 7 crowns "
-                            "10 pence = 7x12+10 = 94. Never write crowns and pence side by side (not 710). The "
+                            "the price as ONE whole number of pence (12 pence = 1 crown). Example: 5 crowns "
+                            "3 pence = 5x12+3 = 63. Never write crowns and pence side by side (not 53). The "
                             "notes' \"N crowns M pence\" rule is for your written answer, not this number."}},
             "required": ["passenger", "from_station", "to_station", "travel_date", "departure_time",
                          "guild_card", "price_pence"]}}},
@@ -297,9 +298,10 @@ TOOLS = [
         "name": "notify_officer",
         "description": "Send a radio message to one OVR staff member.",
         "parameters": {"type": "object", "properties": {
-            "officer_name": {"type": "string"},
-            "callsign": {"type": "string"},
-            "message": {"type": "string"}},
+            "officer_name": {"type": "string", "description": "their full name as the notes write it (e.g. Odile Brand)"},
+            "callsign": {"type": "string", "description": "their radio callsign exactly as written in "
+                                                          "staff-contact-codes (open it with read_prompt_ref), e.g. Kite One"},
+            "message": {"type": "string", "description": "what to tell them"}},
             "required": ["officer_name", "callsign", "message"]}}},
     {"type": "function", "function": {
         "name": "issue_refund",
@@ -307,7 +309,7 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "amount_pence": {"type": "integer", "description":
                              "the refund itself as ONE whole number of pence (12 pence = 1 crown), worked out "
-                             "from refunds-delays. Example: half of a 94-pence fare = 47."},
+                             "from refunds-delays. Example: half of an 80-pence fare = 40."},
             "reason": {"type": "string", "enum": ["late_15_29", "late_30_plus", "cancelled"]}},
             "required": ["amount_pence", "reason"]}}},
     {"type": "function", "function": {
@@ -325,7 +327,8 @@ ACTION_TAIL = ("\n\nCarry this out now with your tools. Call decline with the re
                "done, it is not needed, a condition the passenger set cannot be met, or the notes hold nothing "
                "to do it with. On these jobs, \"Not in ProSys\" is said by calling decline with that reason. In a "
                "tool's *_pence argument, money is one whole number of pence; the notes' crowns-and-pence rule "
-               "applies only to words you write. Do not only describe what you would do.")
+               "applies only to words you write. You may use the calculator for any fare sum; only the ticket, refund, "
+               "radio and decline calls are graded. Do not only describe what you would do.")
 
 
 def _t(passenger, frm, to, date, dep, guild, price):

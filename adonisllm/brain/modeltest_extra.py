@@ -284,7 +284,7 @@ def _fn(name, desc, props, required):
 CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ) and ^ for powers. % after a number "
                                "divides that number by 100 (7.5% = 0.075): write 1000*(1-7.5%) for \"7.5% off\", "
                                "not 1000-7.5%.",
-                 {"expression": {"type": "string", "description": "e.g. (37*4.85)*12*0.925"}}, ["expression"])
+                 {"expression": {"type": "string", "description": "e.g. (12*3.5)+4"}}, ["expression"])
 
 OFFICE_TOOLS = [
     CALCULATOR,
@@ -345,7 +345,7 @@ TOOL_ITEMS = [
       "fields": {"employee_name": "Dana Kowal", "leave_type": "vacation", "start_date": "2027-04-12",
                  "end_date": "2027-04-16", "days": 5, "note": "Family trip"}}, ["tools", "action"]),
     ("T09", "Send an expense claim for Dana Kowal: on 2027-03-01 she took 3 taxis at 18.40 each to visit a "
-            "client, and she kept the receipts. It is travel.",
+            "client, and she kept the receipts. It is travel. Description: taxis to visit a client.",
      {"tools": ["form_submit"], "form": "expense_claim",
       "fields": {"employee_name": "Dana Kowal", "date": "2027-03-01", "category": "travel", "amount": 55.2,
                  "receipt": "yes"}}, ["tools", "action", "math"]),
