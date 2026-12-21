@@ -265,6 +265,108 @@ def retire_ref(project: str, ref: str) -> dict:
     return {"retired": name, "to_trash": delete_ref(project, name), "unlinked_from": unlinked}
 
 
+def _repoint(project: str, old: str, new: str) -> list[str]:
+    """Every [[old]] becomes [[new]], and every `old` a page names in prose becomes `new`. In the page
+    `new` itself a link to `old` is taken out, not turned into a link to itself. Returns the pages changed."""
+    tok_old, tok_new = f"{_OPEN}{old}{_CLOSE}", f"{_OPEN}{new}{_CLOSE}"
+    changed: list[str] = []
+    for page in _pages(project):
+        if not page.exists():
+            continue
+        text = was = page.read_text()
+        if page.parent.name == "refs" and page.stem == new:
+            for pattern in (f" · {tok_old}", f"{tok_old} · ", tok_old):
+                text = text.replace(pattern, "")
+        else:
+            text = text.replace(tok_old, tok_new)
+        text = text.replace(f"`{old}`", f"`{new}`")
+        if text != was:
+            page.write_text(text if text.endswith("\n") else text + "\n")
+            changed.append(page.stem)
+    return changed
+
+
+def rename_ref(project: str, ref: str, to: str) -> dict:
+    """Give a note a new name, and carry the name through every page that links to it or names it, so
+    no wire is left pointing at the old name (his order 2026-12-21: a right-click menu on a note with
+    rename, delete, replace)."""
+    proj = get_project(project) or {"refs": {}}
+    old, new = _safe(ref), _safe(to)
+    for bad in (_OPEN, _CLOSE, "`", "\n"):
+        if bad in new:
+            return {"renamed": None, "why": "a name cannot hold [[ ]] ` or a line break"}
+    if old not in (proj.get("refs") or {}):
+        return {"renamed": None, "why": f"there is no note called {ref!r}"}
+    if new == old:
+        return {"renamed": None, "why": "that is the name it already has"}
+    if new == SYSTEM_NODE or new in (proj.get("refs") or {}):
+        return {"renamed": None, "why": f"there is already a note called {new!r}"}
+    d = _root() / _safe(project) / "refs"
+    (d / f"{old}.md").rename(d / f"{new}.md")
+    pages = _repoint(project, old, new)
+    lay = get_layout(project)
+    if old in lay["pos"]:
+        lay["pos"][new] = lay["pos"].pop(old)
+        save_layout(project, lay)
+    return {"renamed": old, "to": new, "pages": pages}
+
+
+def replace_ref(project: str, ref: str, with_ref: str) -> dict:
+    """Put another note of this project in a note's place: every page that linked to `ref` (or named it)
+    now links to `with_ref`. The note that was replaced is not deleted; it stays in the project with
+    nothing pointing at it. `ref` may be a link that was never written."""
+    proj = get_project(project) or {"refs": {}}
+    old, new = _safe(ref), _safe(with_ref)
+    if new not in (proj.get("refs") or {}):
+        return {"replaced": None, "why": f"there is no note called {with_ref!r} to put in its place"}
+    if new == old:
+        return {"replaced": None, "why": "that is the same note"}
+    if old == SYSTEM_NODE:
+        return {"replaced": None, "why": "the starter cannot be replaced"}
+    pages = _repoint(project, old, new)
+    if not pages:
+        return {"replaced": None, "why": f"nothing links to {ref!r}, so there is nothing to replace"}
+    return {"replaced": old, "with": new, "pages": pages, "kept": old in (proj.get("refs") or {})}
+
+
+# Where he put each note on the map (his order 2026-12-21: «the notes should not be locked in place ...
+# i want to be alble to drag them anway i like»). Kept on the server so the map looks the same from any
+# device, and outside the project's own folder so a ProSys stays just its instructions.
+def _layout_path(project: str) -> Path:
+    d = ROOT / "run" / "maps"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{_safe(project)}.json"
+
+
+def get_layout(project: str) -> dict:
+    try:
+        raw = json.loads(_layout_path(project).read_text())
+    except (OSError, ValueError):
+        raw = {}
+    pos = raw.get("pos") if isinstance(raw, dict) else None
+    return {"pos": pos if isinstance(pos, dict) else {},
+            "zoom": raw.get("zoom") if isinstance(raw, dict) and isinstance(raw.get("zoom"), (int, float)) else 1.0}
+
+
+def save_layout(project: str, layout: dict) -> dict:
+    pos = {}
+    for name, p in list(((layout or {}).get("pos") or {}).items())[:4000]:
+        try:
+            pos[str(name)] = {"x": round(float(p["x"]), 1), "y": round(float(p["y"]), 1)}
+        except (KeyError, TypeError, ValueError):
+            continue
+    try:
+        zoom = min(3.0, max(0.2, float((layout or {}).get("zoom") or 1.0)))
+    except (TypeError, ValueError):
+        zoom = 1.0
+    out = {"pos": pos, "zoom": round(zoom, 3)}
+    path = _layout_path(project)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(out))
+    tmp.replace(path)
+    return out
+
+
 def delete_ref(project: str, ref: str) -> bool:
     """Data-preservation law: trash, never destroy."""
     d = _root() / _safe(project)

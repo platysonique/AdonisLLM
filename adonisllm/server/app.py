@@ -2594,6 +2594,41 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail=out.get("why") or "cannot move that ref")
         return out
 
+    @app.post("/admin/projects/{name}/refs/{ref}/rename")
+    async def projects_ref_rename(name: str, ref: str, body: dict = Body(...)):
+        """Rename a note; every page that links to it or names it follows."""
+        try:
+            out = prompt_projects.rename_ref(name, ref, str((body or {}).get("to") or ""))
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        if out.get("renamed") is None:
+            raise HTTPException(status_code=409, detail=out.get("why") or "cannot rename that note")
+        return out
+
+    @app.post("/admin/projects/{name}/refs/{ref}/replace")
+    async def projects_ref_replace(name: str, ref: str, body: dict = Body(...)):
+        """Put another note of the project in this one's place: what linked to it now links to the other."""
+        try:
+            out = prompt_projects.replace_ref(name, ref, str((body or {}).get("with") or ""))
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+        if out.get("replaced") is None:
+            raise HTTPException(status_code=409, detail=out.get("why") or "cannot replace that note")
+        return out
+
+    @app.get("/admin/projects/{name}/layout")
+    async def projects_layout_get(name: str):
+        """Where each note sits on this ProSys's map, and how far it is zoomed."""
+        if not prompt_projects.get_project(name):
+            raise HTTPException(status_code=404, detail=f"there is no ProSys named {name!r}")
+        return prompt_projects.get_layout(name)
+
+    @app.post("/admin/projects/{name}/layout")
+    async def projects_layout_save(name: str, body: dict = Body(...)):
+        if not prompt_projects.get_project(name):
+            raise HTTPException(status_code=404, detail=f"there is no ProSys named {name!r}")
+        return prompt_projects.save_layout(name, body or {})
+
     @app.post("/admin/projects/{name}/refs/{ref}/retire")
     async def projects_ref_retire(name: str, ref: str):
         """Retire a ref: file to .trash (never destroyed) AND every link to it removed, so nothing is left
