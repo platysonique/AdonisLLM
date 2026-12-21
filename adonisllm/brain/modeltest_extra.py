@@ -32,8 +32,8 @@ Choices made by the builder where his words name nothing (each one is reported t
     answer worked out in its head without the tool scores 0 and is named so).
   - Sight: the item's score is his points (main 100 + 10 per extra) capped at 100% for the overall score; the
     uncapped points are kept and shown.
-  - Marker: the marker dropped last before submit_answer counts. Pixels as asked; a point that falls outside
-    the picture but lands on the target when read on a 0-1000 scale also counts, and is named so.
+  - Marker: the marker dropped last before submit_answer counts. Pixels as asked; a point that misses in
+    pixels but lands on the target when read on a 0-1000 scale also counts, and is named so.
   - Captcha types: warped text (2 pictures), pick-the-tiles grid (2 pictures), plain-text checks (2).
 
 No regex anywhere (his law): everything is read with str methods.
@@ -770,7 +770,11 @@ def grade_marker(item: dict, calls: list[dict]) -> dict:
     w, h = item["size"]
     if _inside(x, y, item["boxes"]):
         return {"score": 1.0, "reached": True, "marker": [x, y], "why": f"marker at {x:g}, {y:g}: on {item['target']}"}
-    if (x > w or y > h) and x <= 1000 and y <= 1000 and _inside(x * w / 1000, y * h / 1000, item["boxes"]):
+    # The 0-1000 reading is tried whenever the pixel reading misses, also when the point fits inside the
+    # picture. Seen 2026-12-20 21:18 (M08): the model answered every marker on 0-1000; 88, 155 was on the
+    # top-left DJ sign on that scale, but it also fits inside the 547 x 365 picture, so it was read as
+    # pixels only and marked wrong.
+    if 0 <= x <= 1000 and 0 <= y <= 1000 and _inside(x * w / 1000, y * h / 1000, item["boxes"]):
         return {"score": 1.0, "reached": True, "marker": [x, y], "scale": 1000,
                 "why": f"marker at {x:g}, {y:g} on a 0-1000 scale (not pixels as asked): on {item['target']}"}
     return {"score": 0.0, "reached": True, "marker": [x, y], "why": f"marker at {x:g}, {y:g}: not on {item['target']}"}
