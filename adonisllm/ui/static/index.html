@@ -737,9 +737,10 @@
     <button onclick="askDone(false)">Cancel</button><button class="primary" id="askok" onclick="askDone(true)">OK</button></div>
 </div></div>
 <div class="sheet" id="cogsheet"><div class="sheetbox" style="padding:24px 28px;max-width:640px">
-  <div class="row"><h1 style="font-size:20px">Settings</h1><span style="margin-left:auto"></span><button class="sm" onclick="closeSheet('cogsheet')">Close</button></div>
+  <div class="row"><h1 style="font-size:20px">Settings</h1><span style="margin-left:auto"></span><button class="sm" onclick="themeEditCancel();closeSheet('cogsheet')">Close</button></div>
   <div class="sect" style="margin-top:18px">Theme</div>
   <div id="themes" class="row" style="margin-top:10px;flex-wrap:wrap;gap:10px"></div>
+  <div id="themeedit" style="margin-top:12px"></div>
   <div class="sect" style="margin-top:22px">Encrypted network door</div>
   <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
   <div class="sect" style="margin-top:22px">Devices and fingerprint</div>
@@ -1670,20 +1671,80 @@ const THEMES={
   graphite:{name:"Graphite",show:["#121212","#1C1C1C","#8AB4F8","#B39DDB"],vars:{"--bg":"#121212","--bg2":"#0C0C0C","--panel":"#1C1C1C","--panel2":"#181818","--edge":"#2C2C2C","--edge2":"#3A3A3A","--dim":"#9A9A9A","--dim2":"#B8B8B8","--faint":"#727272","--blue":"#8AB4F8","--blueBg":"#1A2029","--blueEdge":"#33435C","--violet":"#9A84D6","--violetLt":"#C9BBF0","--violetBg":"#1C1926","--violetEdge":"#40385C"}},
   ocean:{name:"Ocean",show:["#0A161B","#0F2027","#3FD0C9","#5AA9FF"],vars:{"--bg":"#0A161B","--bg2":"#071014","--panel":"#0F2027","--panel2":"#0C1A20","--edge":"#1C3540","--edge2":"#284854","--dim":"#84A5AE","--dim2":"#A5C2C9","--faint":"#5C7C85","--blue":"#3FD0C9","--blueBg":"#0E2226","--blueEdge":"#1F5055","--violet":"#5AA9FF","--violetLt":"#A9D2FF","--violetBg":"#101E2C","--violetEdge":"#27405F"}},
   ember:{name:"Ember",show:["#17110D","#211812","#F2A65A","#E98A6C"],vars:{"--bg":"#17110D","--bg2":"#100C09","--panel":"#211812","--panel2":"#1B140F","--edge":"#382A20","--edge2":"#4A382B","--dim":"#B49A88","--dim2":"#CDB7A7","--faint":"#84705F","--blue":"#F2A65A","--blueBg":"#261B11","--blueEdge":"#5A4527","--violet":"#E98A6C","--violetLt":"#F5BFAC","--violetBg":"#26160F","--violetEdge":"#5C3525"}}};
+/* his own themes (his words 2026-12-21: «you made no way to actually custom make your own theme»): he picks the
+   ten colors below; the in-between shades the page also uses are worked out from them. Kept in this browser,
+   like the theme choice itself. */
+const THEME_PICKS=[["--bg","Background"],["--panel","Panels"],["--edge","Lines and borders"],["--fg","Text"],["--dim","Soft text"],
+  ["--blue","Main accent"],["--violet","Second accent"],["--green","Good / on"],["--amber","Warning"],["--red","Danger / off"]];
+const THEME_MINE="adonis.next.themes.mine";
+function hexMix(a,b,t){const p=x=>[1,3,5].map(i=>parseInt(String(x).slice(i,i+2),16)||0),A=p(a),B=p(b);
+  return "#"+A.map((v,i)=>Math.round(v+(B[i]-v)*t).toString(16).padStart(2,"0")).join("").toUpperCase()}
+function themeVars(c){const bg=c["--bg"],fg=c["--fg"];return {...c,
+  "--bg2":hexMix(bg,"#000000",.3),"--panel2":hexMix(c["--panel"],bg,.5),"--edge2":hexMix(c["--edge"],fg,.12),
+  "--dim2":hexMix(c["--dim"],fg,.35),"--faint":hexMix(c["--dim"],bg,.3),"--gold":hexMix(c["--amber"],"#FFE08A",.4),
+  "--blueBg":hexMix(c["--blue"],bg,.88),"--blueEdge":hexMix(c["--blue"],bg,.6),
+  "--violetLt":hexMix(c["--violet"],"#FFFFFF",.45),"--violetBg":hexMix(c["--violet"],bg,.88),"--violetEdge":hexMix(c["--violet"],bg,.6),
+  "--greenLt":hexMix(c["--green"],"#FFFFFF",.4),"--greenBg":hexMix(c["--green"],bg,.88),"--greenEdge":hexMix(c["--green"],bg,.6),
+  "--amberBg":hexMix(c["--amber"],bg,.88),"--amberEdge":hexMix(c["--amber"],bg,.6),
+  "--redBg":hexMix(c["--red"],bg,.88),"--redEdge":hexMix(c["--red"],bg,.6)}}
+function themesMine(){try{return JSON.parse(localStorage.getItem(THEME_MINE)||"{}")||{}}catch(e){return {}}}
+function themesMineLoad(){
+  Object.keys(THEMES).filter(k=>k.startsWith("mine-")).forEach(k=>delete THEMES[k]);
+  Object.entries(themesMine()).forEach(([k,t])=>{if(!k.startsWith("mine-")||!t||!t.pick)return;
+    THEMES[k]={name:String(t.name||"My theme"),mine:true,pick:t.pick,show:[t.pick["--bg"],t.pick["--panel"],t.pick["--blue"],t.pick["--violet"]],vars:themeVars(t.pick)}})}
+themesMineLoad();
+const THEME_ALLVARS=()=>[...new Set([...THEME_PICKS.map(x=>x[0]),...Object.keys(themeVars(Object.fromEntries(THEME_PICKS.map(x=>[x[0],"#000000"])))),
+  ...Object.values(THEMES).flatMap(x=>Object.keys(x.vars))])];
+function themeSet(vars){const root=document.documentElement;THEME_ALLVARS().forEach(v=>root.style.removeProperty(v));
+  Object.entries(vars).forEach(([v,c])=>root.style.setProperty(v,c))}
 function applyTheme(k){
-  const th=THEMES[k]||THEMES.midnight,root=document.documentElement;
-  Object.values(THEMES).forEach(x=>Object.keys(x.vars).forEach(v=>root.style.removeProperty(v)));
-  Object.entries(th.vars).forEach(([v,c])=>root.style.setProperty(v,c));
+  const th=THEMES[k]||THEMES.midnight;themeSet(th.vars);
   try{localStorage.setItem("adonis.next.theme",THEMES[k]?k:"midnight")}catch(e){}
   if($("themes"))paintThemes()}
 function themeNow(){let k="midnight";try{k=localStorage.getItem("adonis.next.theme")||"midnight"}catch(e){}return THEMES[k]?k:"midnight"}
 function paintThemes(){
-  const cur=themeNow();
-  $("themes").innerHTML=Object.entries(THEMES).map(([k,th])=>`<button onclick="applyTheme('${k}')" aria-pressed="${cur===k}"
+  const cur=themeNow(),mine=THEMES[cur]&&THEMES[cur].mine;
+  $("themes").innerHTML=Object.entries(THEMES).map(([k,th])=>`<button onclick="themeEditCancel();applyTheme('${a(k)}')" aria-pressed="${cur===k}"
     style="display:flex;align-items:center;gap:9px;padding:8px 12px;${cur===k?"border-color:var(--blue);color:var(--fg)":""}">
-    <span style="display:inline-flex;border-radius:5px;overflow:hidden;border:1px solid var(--edge2)">${th.show.map(c=>`<span style="width:13px;height:18px;background:${c}"></span>`).join("")}</span>${th.name}</button>`).join("")}
+    <span style="display:inline-flex;border-radius:5px;overflow:hidden;border:1px solid var(--edge2)">${th.show.map(c=>`<span style="width:13px;height:18px;background:${h(c)}"></span>`).join("")}</span>${h(th.name)}</button>`).join("")
+    +`<button onclick="themeEdit('')" title="pick your own colors, starting from the theme in use now">＋ Make your own</button>`
+    +(mine?`<button onclick="themeEdit('${a(cur)}')">Edit ${h(THEMES[cur].name)}</button>`:"")}
+/* the editor: every pick shows at once on the whole page; Save keeps it, Cancel puts the page back */
+let THEME_EDIT=null;
+function themeEdit(k){
+  const cs=getComputedStyle(document.documentElement),start=k&&THEMES[k]?{...THEMES[k].pick}
+    :Object.fromEntries(THEME_PICKS.map(([v])=>{const c=cs.getPropertyValue(v).trim();return [v,c.startsWith("#")&&c.length===7?c.toUpperCase():"#808080"]}));
+  THEME_EDIT={k,pick:start,name:k&&THEMES[k]?THEMES[k].name:""};themeEditPaint();themeSet(themeVars(start))}
+function themeEditPaint(){
+  const el=$("themeedit");if(!el)return;if(!THEME_EDIT){el.innerHTML="";return}
+  const t=THEME_EDIT;
+  el.innerHTML=`<div style="border:1px solid var(--edge2);border-radius:10px;padding:14px 16px;background:var(--panel2)">
+    <div class="row" style="gap:8px"><label for="themename" class="dim">Name</label>
+      <input id="themename" value="${a(t.name)}" placeholder="a name for your theme" maxlength="40" style="width:220px" oninput="THEME_EDIT.name=this.value"></div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;margin-top:12px">
+    ${THEME_PICKS.map(([v,label])=>`<label class="row" style="gap:9px;cursor:pointer"><input type="color" value="${a(t.pick[v])}" data-v="${a(v)}"
+      oninput="themeEditPick(this)" style="width:38px;height:28px;padding:0;border:1px solid var(--edge2);border-radius:6px;background:none;cursor:pointer">
+      <span>${h(label)}</span><span class="faint" style="font-family:var(--mono);font-size:12px;margin-left:auto" id="tv${a(v.slice(2))}">${h(t.pick[v])}</span></label>`).join("")}</div>
+    <div class="dim" style="font-size:12.5px;margin-top:10px">Every pick shows on the whole page at once. The in-between shades are worked out from these ten.</div>
+    <div class="row" style="margin-top:12px;gap:8px"><button class="primary sm" onclick="themeEditSave()">Save theme</button>
+      <button class="sm" onclick="themeEditCancel()">Cancel</button>
+      ${t.k?`<span style="margin-left:auto"></span><button class="sm danger" onclick="themeEditDelete()">Delete this theme</button>`:""}</div></div>`}
+function themeEditPick(inp){if(!THEME_EDIT)return;const v=inp.dataset.v;THEME_EDIT.pick[v]=inp.value.toUpperCase();
+  const s=$("tv"+v.slice(2));if(s)s.textContent=THEME_EDIT.pick[v];themeSet(themeVars(THEME_EDIT.pick))}
+function themeEditCancel(){if(!THEME_EDIT)return;THEME_EDIT=null;themeEditPaint();applyTheme(themeNow())}
+function themeEditSave(){
+  const t=THEME_EDIT;if(!t)return;const name=(t.name||"").trim();
+  if(!name){notice("Give your theme a name first.",true);$("themename").focus();return}
+  const all=themesMine(),k=t.k||("mine-"+Date.now().toString(36));
+  all[k]={name,pick:t.pick};
+  try{localStorage.setItem(THEME_MINE,JSON.stringify(all))}catch(e){notice("This browser would not keep it: "+e.message,true);return}
+  THEME_EDIT=null;themesMineLoad();themeEditPaint();applyTheme(k);notice(`Saved “${name}”. It is in use now.`)}
+function themeEditDelete(){
+  const t=THEME_EDIT;if(!t||!t.k)return;const all=themesMine(),name=(all[t.k]||{}).name||"this theme";delete all[t.k];
+  try{localStorage.setItem(THEME_MINE,JSON.stringify(all))}catch(e){}
+  THEME_EDIT=null;themesMineLoad();themeEditPaint();applyTheme("midnight");notice(`Deleted “${name}”. Back to Midnight.`)}
 applyTheme(themeNow());
-async function openCog(){paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices()}
+async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices()}
 async function paintDoor(){
   const el=$("cogdoor");let d;
   try{d=await J("/admin/network/secure")}catch(e){el.innerHTML=`Not available on this server yet (${h(e.message)}).`;return}
