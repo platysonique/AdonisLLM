@@ -1345,7 +1345,12 @@ const FPU=txt=>{const t=String(txt||"").split("-").join("+").split("_").join("/"
   const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u};
 const FPT=s=>new TextEncoder().encode(s);
 const FPSITE=()=>location.hostname;
+/* a number address (127.0.0.1, [::1], 10.x…) can never hold a passkey: browsers take only a name, like localhost */
+const fpNumberAddress=()=>{const n=location.hostname;return n.includes(":")||n.startsWith("[")||[...n].every(ch=>"0123456789.".includes(ch))};
+const fpLocalhostUrl=()=>`${location.protocol}//localhost${location.port?":"+location.port:""}${location.pathname}${location.hash}`;
 function fpWhyNot(){
+  if(fpNumberAddress()&&window.isSecureContext)
+    return `A fingerprint cannot be used at a number address like ${location.hostname}: browsers only make passkeys for a name. On this machine, open the console at localhost instead: ${fpLocalhostUrl()}`;
   if(window.isSecureContext===false||!navigator.credentials||typeof PublicKeyCredential==="undefined")
     return `A fingerprint cannot be used at this address (${location.host}): browsers only allow it at localhost on this machine, or at an https name with a valid certificate. Passwords work here as always.`;
   return ""}
@@ -1487,7 +1492,7 @@ async function paintDevices(code){
   let out=`A registered device opens anything that has a password with its fingerprint, face or screen lock. The password keeps working too.
     A phone is reached through the browser's own QR code and Bluetooth; a USB fingerprint key is plugged into this computer.
     A device belongs to the address it was registered at: one registered here works whenever the console is opened at <b>${h(FPSITE())}</b>.`;
-  if(why)out+=`<div class="warn" style="margin-top:10px">${h(why)}</div>`;
+  if(why)out+=`<div class="warn" style="margin-top:10px">${h(why)}${fpNumberAddress()&&window.isSecureContext?`<div style="margin-top:8px"><a href="${a(fpLocalhostUrl())}"><b>Open the console at localhost</b></a></div>`:""}</div>`;
   if(code)out+=`<div class="warn" style="margin-top:12px"><b>Recovery code. It is shown this once.</b> Write it down and keep it away from this computer.
     It is the only way to name a new master when the master device is lost. Without it and without the master device, nobody can add or remove a device again.
     <code id="devcode" style="display:block;margin-top:9px;font-size:16px;letter-spacing:1px;user-select:all">${h(code)}</code>
