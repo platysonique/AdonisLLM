@@ -1697,13 +1697,17 @@ function themesMineLoad(){
 themesMineLoad();
 const THEME_ALLVARS=()=>[...new Set([...THEME_PICKS.map(x=>x[0]),...Object.keys(themeVars(Object.fromEntries(THEME_PICKS.map(x=>[x[0],"#000000"])))),
   ...Object.values(THEMES).flatMap(x=>Object.keys(x.vars))])];
-// Pick black or white text for an accent-coloured fill, from the accent's brightness,
-// so button text stays readable on every theme (his words 2026-12-21: "the text needs to
-// be black... and auto change based on theme colors if it needs to").
+// Pick black or white text for an accent-coloured fill so it stays readable on every
+// theme (his words 2026-12-21: "the text needs to be black... and auto change based on
+// theme colors if it needs to"). Uses the WCAG contrast ratio against black vs white and
+// keeps whichever actually reads better — a plain brightness cutoff puts cyan on the wrong
+// side of the line and turns its text white, which is the bug he caught.
 function onAccent(hex){hex=(hex||"").trim();const m=hex.match(/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
   if(!m)return"#071019";let h=m[1];if(h.length===3)h=h.split("").map(c=>c+c).join("");
-  const r=parseInt(h.slice(0,2),16),g=parseInt(h.slice(2,4),16),b=parseInt(h.slice(4,6),16);
-  return (0.299*r+0.587*g+0.114*b)/255>0.6?"#071019":"#FFFFFF"}
+  const lin=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};
+  const L=0.2126*lin(parseInt(h.slice(0,2),16))+0.7152*lin(parseInt(h.slice(2,4),16))+0.0722*lin(parseInt(h.slice(4,6),16));
+  const cWhite=1.05/(L+0.05), cBlack=(L+0.05)/0.05;    // contrast ratio vs white, vs black
+  return cBlack>=cWhite?"#071019":"#FFFFFF"}
 function themeSet(vars){const root=document.documentElement;THEME_ALLVARS().forEach(v=>root.style.removeProperty(v));
   Object.entries(vars).forEach(([v,c])=>root.style.setProperty(v,c));
   const cs=getComputedStyle(root);
