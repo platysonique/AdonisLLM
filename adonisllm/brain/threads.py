@@ -112,7 +112,7 @@ def save(tid: str, title: str | None = None, messages: list | None = None, model
 def remove(tid: str) -> bool:
     n = sqlbox.write(_db(), lambda c: c.execute(
         "UPDATE threads SET gone=? WHERE id=? AND gone IS NULL", (time.time(), str(tid))).rowcount)
-    vault.drop(_scope(tid))
+    vault.retire(_scope(tid))
     return bool(n)
 
 
@@ -145,6 +145,26 @@ def unlock(tid: str, password: str) -> dict:
     return _brief(_row(tid))
 
 
+def unlock_key(tid: str, key: bytes) -> dict:
+    """Open with the key itself (it came out of the fingerprint keyhole, brain/devices.py)."""
+    r = _row(tid)
+    if r["salt"] is not None:
+        if not vault.right_key(key, bytes(r["chk"])):
+            raise vault.WrongPassword("that key does not open this thread")
+        vault.hold(_scope(tid), key)
+    return _brief(_row(tid))
+
+
+def scope_of(tid: str) -> str:
+    return _scope(_row(tid)["id"])
+
+
+def is_locked(tid: str) -> bool:
+    """Has a password and is not open. KeyError when there is no such thread."""
+    r = _row(tid)
+    return r["salt"] is not None and vault.held(_scope(tid)) is None
+
+
 def lock(tid: str) -> dict:
     r = _row(tid)
     vault.drop(_scope(tid))
@@ -160,5 +180,5 @@ def unprotect(tid: str, password: str) -> dict:
     sqlbox.write(_db(), lambda c: c.execute(
         "UPDATE threads SET title=?, model=?, body=?, sealed=NULL, salt=NULL, chk=NULL WHERE id=?",
         (d["title"], d["model"], json.dumps(d["messages"], ensure_ascii=False), r["id"])))
-    vault.drop(_scope(tid))
+    vault.retire(_scope(tid))
     return _brief(_row(tid))

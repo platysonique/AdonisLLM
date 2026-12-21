@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AdonisLLM</title>
+<title>AdonisLLM · new layout</title>
 <style>
   :root{--bg:#0F131A;--bg2:#0B0E14;--panel:#131A26;--panel2:#11161F;--edge:#222C3C;--edge2:#2E3A4D;
         --fg:#E9EEF6;--dim:#8B9BB4;--dim2:#A9B8CE;--faint:#64748B;
@@ -62,6 +62,11 @@
   .navitem.on{background:#17202E;color:var(--fg);font-weight:600}
   .fav{padding:8px 11px;border-radius:7px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
   .fav:hover{background:#141B26}
+  .can{display:inline-flex;gap:6px;align-items:center;flex:0 0 auto}
+  .can svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .can .y{color:var(--violetLt)}
+  .can .n{color:#2B3547}
+  .can .q{color:#5B6577;opacity:.7}
   .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:#2E3A4D}
   .dot.up{background:var(--green)}
 
@@ -83,6 +88,30 @@
   .note.good{background:var(--greenBg);border:1px solid var(--greenEdge);color:#C8E6D6}
   .note.caution{background:#1F1810;border:1px solid var(--amberEdge);color:#D8C3A0}
 
+  .dials{display:grid;grid-template-columns:repeat(auto-fill,minmax(345px,1fr));gap:10px}
+  .dial{display:flex;gap:13px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--panel2);border:1px solid var(--edge)}
+  .dial.chg{border-color:var(--blueEdge)}
+  .dialsvg{flex:0 0 84px;width:84px;height:84px;cursor:grab;touch-action:none;outline:none;border-radius:50%}
+  .dialsvg:focus-visible{box-shadow:0 0 0 2px var(--blue)}
+  .dialsvg .trk{fill:none;stroke:var(--edge2);stroke-width:7;stroke-linecap:round}
+  .dialsvg .arc{fill:none;stroke:var(--blue);stroke-width:7;stroke-linecap:round}
+  .dialsvg .dot{fill:var(--fg);stroke:var(--bg);stroke-width:2}
+  .dialsvg .dv{fill:var(--fg);font:600 15px var(--mono)}
+  .dialsvg .doff{fill:var(--faint);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase}
+  .dial.off .arc{stroke:var(--faint)}
+  .nodial{display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:24px;border:2px dashed var(--edge2);cursor:default}
+  .dbody{flex:1 1 auto;min-width:0}
+  .dtop{display:flex;align-items:center;gap:8px}
+  .dtop .nm{font-size:13.5px;font-weight:600;flex:1 1 auto;min-width:0}
+  .dnum{width:96px;padding:4px 7px;font-family:var(--mono);font-size:12.5px;text-align:right}
+  .dial .why{font-size:12.5px;color:var(--dim2);margin-top:5px;line-height:1.5}
+  .dial .why.fix{color:var(--amber)}
+  .lm{margin-top:6px;padding:0;border:0;background:none;color:var(--blue);font-size:12px;cursor:pointer}
+  .lm:hover{text-decoration:underline}
+  .more{margin-top:7px;padding-top:8px;border-top:1px solid var(--edge);font-size:12.5px;color:var(--dim2);line-height:1.55}
+  .more p{margin:0 0 7px}
+  .swpart{margin-top:18px;padding:16px 18px;border:1px solid var(--edge);border-radius:14px}
+  .swpart>h2{font-size:15.5px}
   .knob{padding:11px 13px;border-radius:10px;background:#141B26;margin-bottom:9px}
   .knob.src{background:#17202E;border:1px solid var(--blueEdge)}
   .knob.fix{background:#1F1810;border:1px solid var(--amberEdge)}
@@ -131,6 +160,25 @@
   .node.sel{border-color:var(--green);background:#1F2E29}
   .node.ghost{background:#251820;border:1.5px dashed #C4566A;color:#E9A8B4}
   .node b{display:block;font-size:13px}
+  .node{touch-action:none}
+  .node.drag{cursor:grabbing;z-index:5;box-shadow:0 10px 26px rgba(0,0,0,.5)}
+  .node.hi{border-color:var(--gold);box-shadow:0 0 0 3px rgba(242,197,90,.28)}
+  .node.dim{opacity:.45}
+  #ctx{position:fixed;z-index:95;min-width:210px;max-width:320px;display:none;padding:6px;border-radius:10px;
+       background:#182131;border:1px solid var(--edge2);box-shadow:0 16px 40px rgba(0,0,0,.6);font-size:13px}
+  #ctx .it{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;cursor:pointer;color:var(--fg)}
+  #ctx .it:hover{background:#223049}
+  #ctx .it.off{color:var(--faint);cursor:default}
+  #ctx .it.off:hover{background:transparent}
+  #ctx .it kbd{margin-left:auto;color:var(--faint);font:11px var(--mono)}
+  #ctx .sep{height:1px;background:var(--edge);margin:5px 4px}
+  #ctx .hd{padding:6px 10px 4px;color:var(--dim);font-size:11.5px}
+  #ctx .form{padding:4px 8px 8px}
+  #ctx .form input,#ctx .form select{width:100%;padding:6px 9px;margin-bottom:8px}
+  .refchip{display:inline-block;margin:0 6px 6px 0;padding:3px 9px;border-radius:14px;font-size:12px;cursor:pointer;
+           background:var(--violetBg);border:1px solid var(--violetEdge);color:var(--violetLt)}
+  .refchip:hover{border-color:var(--gold);color:var(--gold)}
+  .refchip.ghost{background:#251820;border:1px dashed #C4566A;color:#E9A8B4}
   .node span{color:var(--dim);font-size:10.5px}
 
   /* ---------- A PHONE ---------- */
@@ -175,41 +223,79 @@
   .mtsuite button small{display:block;color:var(--faint);font-weight:400;margin-top:3px}
   .mtlive{border:1px solid var(--edge);border-radius:10px;background:#0F151F;padding:10px 13px;margin-bottom:14px}
   .mtlive pre{white-space:pre-wrap;font-size:11.5px;max-height:220px;overflow-y:auto;margin:5px 0 0}
+
+  /* ===== the proposed layout (2026-12-21): one frame for every page ===== */
+  #side{width:186px}
+  .scroll{padding:20px max(26px,calc((100% - 1280px)/2))}
+  .phead{flex:0 0 auto;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 26px;
+         border-bottom:1px solid var(--edge);min-height:56px}
+  .phead h1{font-size:18px}
+  .phead .what{color:var(--dim);font-size:13px}
+  #mttitle{max-width:60ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #runbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0}
+  .chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--edge2);border-radius:9px;
+        padding:3px 5px 3px 10px;font-size:12.5px;color:var(--dim);background:#0F141D;min-height:32px}
+  .chip select{border:none;background:transparent;padding:3px 4px;font-size:12.5px;font-weight:600;max-width:190px}
+  .chip b{color:var(--fg);font-weight:600}
+  .chip button{padding:3px 9px;font-size:12px}
+  .tabs{display:flex;gap:4px}
+  .tabs button{border:none;border-radius:8px;padding:6px 13px;font-size:13px}
+  .tabs button.on{background:#17202E;color:var(--fg)}
+  button.on{color:var(--fg);border-color:var(--blue)}
+  .lrow{display:flex;align-items:center;gap:12px;padding:9px 13px;border-bottom:1px solid var(--edge)}
+  .lrow:last-child{border-bottom:none}
+  .lrow:hover{background:#151D2A}
+  .list{border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--panel)}
+  .how{font-size:13px;line-height:1.6;color:var(--dim2)}
+  .how li{margin:0 0 9px 18px}
+  .logblk{padding:9px 12px;margin:0 0 8px;border-radius:9px;background:#111823;border:1px solid var(--edge)}
+  .logblk .hd{font-size:11.5px;color:var(--dim);margin-bottom:4px}
+  .logblk .bd{white-space:pre-wrap;word-break:break-word}
+  @media (max-width: 820px){
+    .pane > .phead{flex-direction:row}
+    header #runbar{flex:1 1 100%}
+  }
 </style>
 </head>
 <body>
 <header>
   <span class="brand">AdonisLLM</span>
-  <div id="srv" class="dim">connecting…</div>
+  <div id="runbar"></div>
   <span style="margin-left:auto"></span>
-  <button class="sm" onclick="openPalette()">⌘K</button>
-  <button class="sm" id="codeload" onclick="loadCode()" title="load code updates into the running server — models stay loaded, nothing restarts">⇪ Load updates</button>
-  <button class="sm" onclick="restartServer()" title="restart the server — models unload, it comes back on its own">⟳ Restart</button>
-  <button class="sm danger" onclick="shutdownServer()" title="stop the server — it STAYS down">⏻ Shut down</button>
+  <span id="testchip"></span>
+  <a href="/ui/old" class="faint" title="the console that was here before this layout. It still works and nothing was removed from it.">the old console</a>
+  <span id="lockwarn"></span>
+  <button class="sm" onclick="openPalette()" title="find anything: a model, a ProSys, a command">Search <span class="faint">⌘K</span></button>
+  <button class="sm" onclick="openCog()" title="Settings: theme, encrypted network door, locks" aria-label="Settings" style="font-size:16px;line-height:1;padding:5px 9px">⚙</button>
 </header>
 
 <div id="shell">
   <nav id="side">
-    <button class="sm" style="text-align:left;margin-bottom:12px" onclick="openPalette()">
-      Search everything <span class="faint" style="float:right">⌘K</span></button>
-    <div class="sect" style="padding:0 6px 6px">★ Favorites</div>
-    <div id="favs"></div>
-    <div style="height:12px"></div>
-    <div class="navitem on" data-go="chat" onclick="go('chat')">Chats</div>
+    <div class="navitem on" data-go="chat" onclick="go('chat')">Chat</div>
     <div class="navitem" data-go="models" onclick="go('models')">Models</div>
     <div class="navitem" data-go="prosys" onclick="go('prosys')">ProSys</div>
+    <div class="navitem" data-go="memory" onclick="go('memory')">Memory</div>
+    <div class="navitem" data-go="tests" onclick="go('tests')">Tests</div>
     <div class="navitem" data-go="activity" onclick="go('activity')">Activity</div>
-    <div class="navitem" data-go="speed" onclick="go('speed')">Speed test</div>
-    <div style="margin-top:auto;padding:10px 6px 0" class="faint">
-      Four places. Nothing is mapped to anything behind your back.</div>
+    <div class="sect" style="padding:16px 6px 6px">★ Favorites</div>
+    <div id="favs"></div>
+    <div style="margin-top:auto"></div>
+    <div class="navitem" data-go="server" onclick="go('server')">Server and network</div>
   </nav>
 
   <main>
     <!-- ============ CHAT ============ -->
     <div class="pane on" id="pane-chat">
-      <div style="flex:0 0 auto;border-bottom:1px solid var(--edge);padding:11px 26px;display:flex;
-                  align-items:center;gap:13px" id="inforce"></div>
+      <div class="phead"><h1>Chat</h1><span class="what" id="chatwho"></span>
+        <span id="threadhead" class="row" style="gap:8px;margin-left:14px;min-width:0"></span>
+        <span style="margin-left:auto"></span>
+        <button class="sm" id="knobbtn" onclick="toggleKnobs()" title="how it picks its words: temperature and the rest">Sampling</button></div>
       <div style="flex:1 1 auto;min-height:0;display:flex">
+        <aside id="threadcol" style="display:none;width:236px;flex:0 0 auto;border-right:1px solid var(--edge);padding:12px 10px;overflow-y:auto">
+          <div class="row" style="margin-bottom:8px"><div class="sect">Threads</div><span style="margin-left:auto"></span>
+            <button class="sm" onclick="newChat()" title="start a new conversation; it is kept as a thread once you send a message">＋ New</button></div>
+          <div id="threadlist"></div>
+        </aside>
         <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding:0 26px">
           <div id="chatscroll"></div>
           <div style="flex:0 0 auto;padding-bottom:18px">
@@ -232,7 +318,7 @@
             <div id="status" class="faint" style="margin-top:7px;min-height:16px"></div>
           </div>
         </div>
-        <aside class="sidecol" style="width:300px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto">
+        <aside class="sidecol" id="knobcol" style="width:300px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto;display:none">
           <div class="sect">Sampling</div>
           <div class="faint" style="margin:4px 0 10px">Hover any name for what it does.</div>
           <div id="knobs"></div>
@@ -242,32 +328,30 @@
 
     <!-- ============ MODELS ============ -->
     <div class="pane" id="pane-models">
+      <div class="phead"><h1>Models</h1><span class="what" id="diskcount"></span>
+        <span style="margin-left:auto"></span>
+        <input id="modelq" placeholder="filter…" style="max-width:220px;padding:6px 10px" oninput="renderModels()">
+        <button class="sm" onclick="openGet()" title="search for a model and download it to this machine">Find a model to download</button>
+        <button class="sm" onclick="refreshModels(true)" title="look at the disk again for model files">↻ Rescan</button></div>
       <div class="scroll">
-        <div class="row" style="margin-bottom:14px">
-          <h1 style="font-size:23px">Models</h1>
-          <span id="diskcount" class="dim" style="font-size:13px"></span>
-          <span style="margin-left:auto"></span>
-          <input id="modelq" placeholder="filter…" style="max-width:220px" oninput="renderModels()">
-          <button class="sm" onclick="mtShowLast()" title="the running or the last model test">Test results</button>
-          <button class="sm" onclick="refreshModels(true)">↻ Rescan</button>
-        </div>
-        <div id="engines" style="margin-bottom:16px"></div>
-        <div id="models"></div>
+        <div class="sect" style="margin-bottom:8px">Running</div>
+        <div id="engines" style="margin-bottom:18px"></div>
+        <div class="sect" style="margin-bottom:8px">On disk · starred first</div>
+        <div id="models" class="list"></div>
       </div>
     </div>
 
     <!-- ============ PROSYS ============ -->
     <div class="pane" id="pane-prosys">
+      <div class="phead"><h1>ProSys</h1>
+        <span class="what">Standing instructions: one starter plus pieces that link to each other. Any number of models can use the same one.</span>
+        <span style="margin-left:auto"></span>
+        <button class="sm primary" onclick="newProSys()">＋ New ProSys</button></div>
       <div style="flex:1 1 auto;min-height:0;display:flex">
-        <div class="sidecol" style="width:230px;flex:0 0 auto;border-right:1px solid var(--edge);padding:16px;overflow-y:auto">
-          <div class="row" style="margin-bottom:10px">
-            <h2 style="font-size:15px">ProSys</h2>
-            <button class="sm" style="margin-left:auto" onclick="newProSys()">＋ New</button>
-          </div>
+        <div class="sidecol" style="width:230px;flex:0 0 auto;border-right:1px solid var(--edge);padding:14px;overflow-y:auto">
+          <input id="prosq" placeholder="find a ProSys" style="width:100%;padding:6px 10px;margin-bottom:10px" oninput="renderProList()">
           <div id="proslist"></div>
-          <div class="faint" style="margin-top:14px;line-height:1.5">
-            A ProSys is one system prompt plus pieces that link to each other. It belongs to nothing —
-            any number of models can use the same one at once.</div>
+          <div class="faint" style="margin-top:12px;line-height:1.5"><span class="dot up" style="display:inline-block"></span> = on a running model right now</div>
         </div>
         <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column">
           <div class="row" style="flex:0 0 auto;padding:12px 18px;border-bottom:1px solid var(--edge)">
@@ -278,15 +362,23 @@
               title="how this ProSys's notes reach a model: on = opened when needed, off = all at once">
               <input type="checkbox" id="lazybox" style="width:15px;height:15px;accent-color:var(--blue)" onchange="lazySet(this.checked)"> Lazy load</label>
             <span style="margin-left:auto"></span>
+            <button class="sm" onclick="useProSys()" title="put this ProSys on the running model now, without restarting it">Use on running model</button>
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
-            <button class="sm" onclick="netTidy()">⤢ Tidy</button>
+            <button class="sm" onclick="netArrange()" title="lay every note out under the note that leads to it">⤢ Auto arrange</button>
+            <button class="sm" id="netundo" onclick="netUndoArrange()" style="display:none" title="put the notes back where they were before Auto arrange">Undo arrange</button>
+            <button class="sm" onclick="proDuplicate()" title="copy this whole ProSys, every note with it, under a new name">Duplicate</button>
+            <button class="sm danger" onclick="proDelete()" title="delete this whole ProSys; it goes to the trash and can be brought back">Delete</button>
           </div>
           <div id="lazyline" class="faint" style="display:none;flex:0 0 auto;padding:7px 18px 0;line-height:1.5"></div>
           <div class="faint" style="flex:0 0 auto;padding:7px 18px">
-            click a piece to edit it · right-click to delete · <span style="color:#E98A9C">red dashed = linked but never written</span></div>
-          <div style="flex:1 1 auto;min-height:0;overflow:auto;background:
+            drag a note anywhere · click it to edit · right-click it for rename, delete, replace, duplicate, copy to, move to ·
+            Alt + scroll zooms (<span id="netzoom">100%</span>) · Shift + scroll moves left and right ·
+            <span style="color:#E98A9C">red dashed = linked but never written</span></div>
+          <div id="netwrap" style="flex:1 1 auto;min-height:0;overflow:auto;background:
                radial-gradient(circle at 1px 1px,#1B2230 1px,transparent 0) 0 0/26px 26px">
-            <div id="netfield"><svg id="netsvg" style="position:absolute;inset:0;pointer-events:none"></svg></div>
+            <div id="netsize" style="position:relative;overflow:hidden">
+              <div id="netfield" style="transform-origin:0 0"><svg id="netsvg" style="position:absolute;inset:0;pointer-events:none;overflow:visible"></svg></div>
+            </div>
           </div>
         </div>
         <aside class="sidecol" style="width:360px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto"
@@ -294,31 +386,57 @@
       </div>
     </div>
 
-    <!-- ============ ACTIVITY ============ -->
-    <div class="pane" id="pane-activity">
-      <div class="row" style="flex:0 0 auto;padding:12px 20px;border-bottom:1px solid var(--edge)">
-        <h2 style="font-size:15px">Activity</h2>
-        <span id="livedot" class="pill on">streaming</span>
-        <span id="livespeed" class="faint"></span>
+    <!-- ============ MEMORY ============ -->
+    <div class="pane" id="pane-memory">
+      <div class="phead"><h1>Memory</h1>
+        <span class="what">Notebooks a model reads from and writes to. A bank belongs to a name, not to a model file.</span>
         <span style="margin-left:auto"></span>
-        <select id="logsrc" onchange="logSwitch()">
-          <option value="model">what it thinks &amp; says</option>
-          <option value="server">server</option>
-          <option value="llamacpp_sycl">sycl child</option>
-          <option value="llamacpp_vulkan">vulkan child</option>
-          <option value="llamacpp_cpu">cpu child</option>
-          <option value="kaimera">kaimera child</option>
-        </select>
-        <button class="sm" onclick="logToggle()"><span id="logpause">pause</span></button>
-        <button class="sm" onclick="logClear()">clear</button>
+        <label for="bankname" style="position:absolute;width:1px;height:1px;overflow:hidden">Name for a new memory bank</label>
+        <input id="bankname" placeholder="name for a new bank" style="width:200px;padding:6px 10px">
+        <button class="sm primary" onclick="bankCreate()">＋ New bank</button></div>
+      <div style="flex:1 1 auto;min-height:0;display:flex">
+        <div class="sidecol" style="width:230px;flex:0 0 auto;border-right:1px solid var(--edge);padding:14px;overflow-y:auto">
+          <div id="banklist"></div>
+          <div class="faint" style="margin-top:12px;line-height:1.5"><span class="dot up" style="display:inline-block"></span> = on a running model right now</div>
+        </div>
+        <div class="scroll" id="bankmain" style="flex:1 1 auto;min-width:0;padding:20px 24px"></div>
+        <aside class="sidecol" style="width:330px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto">
+          <div class="sect" style="margin-bottom:10px">How a memory bank works</div>
+          <ol class="how">
+            <li>A bank is a named notebook, kept in a database on this machine. Several models can write to it at once, and it can be sealed with a password.</li>
+            <li>You put it on a model: with <b>Use on running model</b> here, in the bar at the top of every page, or in the Start dialog.</li>
+            <li>On every message the server takes the newest entries, plus older ones that share words with what was just asked, and hands them to the model together with its instructions. The model does not search; it is given them.</li>
+            <li>After every answer, that exchange is written into the bank, stamped with the model that answered. You can switch that off for a bank.</li>
+            <li>You can write an entry yourself with <b>Remember this</b>.</li>
+            <li>The bank belongs to the name. Swap the model behind the name and the memories stay.</li>
+            <li><b>Forget</b> marks an entry as forgotten, so it is no longer given to a model. Nothing is destroyed.</li>
+          </ol>
+        </aside>
       </div>
-      <div id="logbody"></div>
     </div>
-    <!-- ============ SPEED TEST ============ -->
-    <div class="pane" id="pane-speed">
+
+    <!-- ============ TESTS ============ -->
+    <div class="pane" id="pane-tests">
+      <div class="phead"><h1>Tests</h1>
+        <div class="tabs"><button id="tt-model" class="on" onclick="testTab('model')">Model test</button><button id="tt-speed" onclick="testTab('speed')">Speed test</button></div>
+        <span class="what" id="mttitle"></span>
+        <span style="margin-left:auto"></span>
+        <span id="mtctl" class="row">
+          <label class="faint" style="font-size:12.5px;display:flex;align-items:center;gap:5px" title="also put the model's thinking for every item in the PDF (many more pages)"><input type="checkbox" id="mtpdfthink">with thinking</label>
+          <button class="sm" id="mtpdf" onclick="mtPdf()" title="download these results as a PDF: the scores, the skills and every item with its question, the key and what the model did">Export PDF</button>
+          <button class="sm danger" id="mtstop" onclick="mtStop()" style="display:none">Stop test</button>
+          <button class="sm primary" onclick="mtNew()" title="pick a test for the running model">Start a test</button></span>
+      </div>
+      <div id="tests-model" style="flex:1 1 auto;min-height:0;display:flex">
+        <div class="sidecol" style="width:290px;flex:0 0 auto;border-right:1px solid var(--edge);padding:14px;overflow-y:auto">
+          <div class="sect" style="margin-bottom:8px">Past runs</div>
+          <div id="mtpast"></div>
+        </div>
+        <div class="scroll" style="flex:1 1 auto;min-width:0;padding:20px 24px"><div id="mtback"></div><div id="mtbody"></div></div>
+      </div>
+      <div id="tests-speed" style="flex:1 1 auto;min-height:0;display:none;flex-direction:column">
       <div class="scroll">
         <div class="row" style="margin-bottom:6px">
-          <h1 style="font-size:23px">Speed test</h1>
           <span class="dim" style="font-size:13.5px">write something, send it, and watch every part of the machine as it happens</span>
           <span style="margin-left:auto"></span>
           <span id="boxload"></span>
@@ -352,6 +470,77 @@
         <div id="bruns_out" style="margin-top:14px"></div>
         <div id="bgrade" style="margin-top:14px"></div>
       </div>
+      </div>
+    </div>
+
+    <!-- ============ ACTIVITY ============ -->
+    <div class="pane" id="pane-activity">
+      <div class="phead"><h1>Activity</h1>
+        <span id="livedot" class="pill on">streaming</span>
+        <span id="livespeed" class="faint"></span>
+        <span style="margin-left:auto"></span>
+        <label for="logq" style="position:absolute;width:1px;height:1px;overflow:hidden">Search the activity</label>
+        <input id="logq" placeholder="search" style="width:170px;padding:6px 10px" oninput="logRender()">
+        <div class="tabs" id="logkinds"></div>
+        <select id="logsrc" onchange="logSwitch()" style="padding:6px 9px" title="what to show">
+          <option value="model">what it thinks and says</option>
+          <option value="server">the server's own log</option>
+          <optgroup label="engine logs, for troubleshooting" id="logengines">
+            <option value="kaimera">both halves (kaimera)</option>
+            <option value="llamacpp_sycl">sycl</option>
+            <option value="llamacpp_vulkan">vulkan</option>
+            <option value="llamacpp_cpu">processor</option>
+          </optgroup>
+        </select>
+        <label for="logwho" style="position:absolute;width:1px;height:1px;overflow:hidden">Which model</label>
+        <select id="logwho" onchange="logRender()" style="padding:6px 9px;display:none" title="several models are running: show one of them, or all"></select>
+        <button class="sm" onclick="logToggle()"><span id="logpause">pause</span></button>
+        <button class="sm" onclick="logClear()">clear</button>
+        <button class="sm" onclick="logSave()" title="download what this source holds as a text file">Save as file</button>
+      </div>
+      <div id="logbody"></div>
+    </div>
+
+    <!-- ============ SERVER AND NETWORK ============ -->
+    <div class="pane" id="pane-server">
+      <div class="phead"><h1>Server and network</h1>
+        <span class="what">This install, how other devices reach it, and the other installs it can find.</span></div>
+      <div class="scroll">
+        <div class="card"><div class="sect">This install</div>
+          <div id="srv" class="dim" style="margin-top:9px">connecting…</div>
+          <div id="hwbox" class="faint" style="margin-top:8px"></div></div>
+
+        <div class="card" style="margin-top:14px"><div class="sect">Reach this install from another device</div>
+          <div class="faint" style="margin-top:5px">Open the console address in a browser on the other device. Give an app the address for apps.</div>
+          <div id="herebox" style="margin-top:10px"></div></div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="row"><div class="sect">Other AdonisLLM installs on your networks</div>
+            <span style="margin-left:auto"></span>
+            <button class="sm primary" id="findgo" onclick="netFind()">Find installs</button></div>
+          <div class="faint" style="margin-top:5px">Asks every address on the networks this machine is on, and every switched-on machine
+            on your Tailscale, whether it is an AdonisLLM. Takes about five seconds. Nothing has to be set up on the other machine.</div>
+          <div id="findbox" style="margin-top:10px"></div></div>
+
+        <div class="card" style="margin-top:14px"><div class="sect">Access key</div>
+          <div id="keybox" style="margin-top:9px"></div></div>
+
+        <div class="card" style="margin-top:14px"><div class="sect">Alerts</div>
+          <div id="alertbox" style="margin-top:9px" class="faint"></div></div>
+
+        <div class="sect" style="margin:18px 0 8px">Server controls</div>
+        <div class="list">
+          <div class="lrow"><div style="flex:1 1 auto"><b>Load code updates</b>
+            <div class="faint">Loads changed code into the running server. Models stay loaded; nothing restarts.</div></div>
+            <button class="sm" id="codeload" onclick="loadCode()">⇪ Load updates</button></div>
+          <div class="lrow"><div style="flex:1 1 auto"><b>Restart</b>
+            <div class="faint">Every running model unloads. The server comes back on its own in a few seconds.</div></div>
+            <button class="sm" onclick="restartServer()">⟳ Restart…</button></div>
+          <div class="lrow"><div style="flex:1 1 auto"><b>Shut down</b>
+            <div class="faint">It stays down until you start it again.</div></div>
+            <button class="sm danger" onclick="shutdownServer()">⏻ Shut down…</button></div>
+        </div>
+      </div>
     </div>
   </main>
 </div>
@@ -362,7 +551,39 @@
   <p class="dim" style="font-size:13.5px;margin-top:7px">
     These are this model's preferences. Tick a box to keep it for next time.</p>
 
-  <div style="margin-top:20px">
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
+    <div style="font-weight:600;margin-bottom:10px">How it runs</div>
+    <div class="row" style="flex-wrap:nowrap;gap:12px">
+      <div style="flex:1 1 0"><label for="lctx" class="faint">Remembers</label>
+        <input id="lctx" type="number" step="1024" style="width:100%;margin-top:5px"></div>
+      <div style="flex:1 1 0"><label for="lengine" class="faint">Runs on</label>
+        <select id="lengine" style="width:100%;margin-top:5px">
+          <option value="auto">let it choose</option>
+          <optgroup label="this machine, both halves together">
+            <option value="kaimera">both halves (kaimera)</option>
+            <option value="kaimera2">both halves, second (kaimera2)</option>
+            <option value="kaimera3">both halves, third (kaimera3)</option></optgroup>
+          <optgroup label="the other machine's card">
+            <option value="remote">remote</option>
+            <option value="remote2">remote, second (remote2)</option>
+            <option value="remote3">remote, third (remote3)</option></optgroup>
+          <optgroup label="this machine, one way only">
+            <option value="llamacpp_sycl">sycl</option>
+            <option value="llamacpp_sycl2">sycl, second</option>
+            <option value="llamacpp_sycl3">sycl, third</option>
+            <option value="llamacpp_vulkan">vulkan</option>
+            <option value="llamacpp_vulkan2">vulkan, second</option>
+            <option value="llamacpp_vulkan3">vulkan, third</option>
+            <option value="llamacpp_cpu">processor</option>
+            <option value="llamacpp_cpu2">processor, second</option>
+            <option value="llamacpp_cpu3">processor, third</option></optgroup></select></div>
+      <div style="flex:1 1 0"><label for="lthink" class="faint">Thinks first</label>
+        <select id="lthink" style="width:100%;margin-top:5px">
+          <option value="auto">auto</option><option value="off">no</option><option value="on">yes</option></select></div>
+    </div>
+  </div>
+
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
     <label for="lid" style="font-weight:600">Model ID</label>
     <p class="faint" style="margin:4px 0 8px">The name your apps ask for. Leave blank and the file name is used.</p>
     <input id="lid" style="width:100%" oninput="idCheck()" placeholder="(blank — use the file name)">
@@ -387,6 +608,8 @@
 
   <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
     <label for="lmem" style="font-weight:600">Memory</label>
+    <p class="faint" style="margin:4px 0 0">A notebook it reads from and writes to on every message.
+      <a href="#" onclick="closeSheet('loadsheet');go('memory');return false">Make or open a memory bank</a></p>
     <select id="lmem" style="width:100%;margin-top:8px"></select>
     <label class="row" style="margin-top:9px;cursor:pointer">
       <input type="checkbox" id="rmem" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
@@ -409,35 +632,6 @@
     <label class="row" style="margin-top:9px;cursor:pointer">
       <input type="checkbox" id="rmanage" style="width:15px;height:15px;accent-color:var(--blue)">
       Remember for next load</label>
-  </div>
-
-  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
-    <div style="font-weight:600;margin-bottom:10px">How it runs</div>
-    <div class="row" style="flex-wrap:nowrap;gap:12px">
-      <div style="flex:1 1 0"><label for="lctx" class="faint">Remembers</label>
-        <input id="lctx" type="number" step="1024" style="width:100%;margin-top:5px"></div>
-      <div style="flex:1 1 0"><label for="lengine" class="faint">Runs on</label>
-        <select id="lengine" style="width:100%;margin-top:5px">
-          <option value="auto">let it choose</option>
-          <option value="kaimera">both halves (kaimera)</option>
-          <option value="kaimera2">both halves, second (kaimera2)</option>
-          <option value="kaimera3">both halves, third (kaimera3)</option>
-          <option value="remote">remote (the other machine's card)</option>
-          <option value="remote2">remote, second (remote2)</option>
-          <option value="remote3">remote, third (remote3)</option>
-          <option value="llamacpp_sycl">sycl</option>
-          <option value="llamacpp_sycl2">sycl, second</option>
-          <option value="llamacpp_sycl3">sycl, third</option>
-          <option value="llamacpp_vulkan">vulkan</option>
-          <option value="llamacpp_vulkan2">vulkan, second</option>
-          <option value="llamacpp_vulkan3">vulkan, third</option>
-          <option value="llamacpp_cpu">processor</option>
-          <option value="llamacpp_cpu2">processor, second</option>
-          <option value="llamacpp_cpu3">processor, third</option></select></div>
-      <div style="flex:1 1 0"><label for="lthink" class="faint">Thinks first</label>
-        <select id="lthink" style="width:100%;margin-top:5px">
-          <option value="auto">auto</option><option value="off">no</option><option value="on">yes</option></select></div>
-    </div>
   </div>
 
   <div class="row" style="margin-top:22px">
@@ -491,31 +685,30 @@
 
 <!-- ============ SETTINGS ============ -->
 <div class="sheet" id="setsheet"><div class="sheetbox wide" style="padding:24px 28px">
-  <div class="row"><h1 id="settitle" style="font-size:21px">Settings</h1>
-    <span style="margin-left:auto"></span>
-    <button onclick="closeSheet('setsheet')">Close</button></div>
-  <div id="setprov" style="margin-top:14px"></div>
-  <div class="row" style="margin-top:16px">
-    <span class="sect">Presets</span><span id="presets" class="row" style="gap:7px"></span></div>
-  <div id="setbody" style="margin-top:16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px"></div>
-  <div class="row" style="margin-top:18px;padding-top:15px;border-top:1px solid var(--edge)">
-    <label class="row" style="cursor:pointer"><input type="checkbox" id="setremember" checked
-      style="width:16px;height:16px;accent-color:var(--blue)"> Remember for next load</label>
-    <span class="faint">Saved to this model. Nothing else is affected.</span>
-    <span style="margin-left:auto"></span>
-    <button class="primary" onclick="saveSettings()">Save</button></div>
+  <div class="row" style="flex-wrap:nowrap">
+    <h1 id="settitle" style="font-size:21px;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Settings</h1>
+    <span id="setstate" class="faint" aria-live="polite" style="flex:0 0 190px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></span>
+    <button class="sm" id="setundo" onclick="setUndo()" disabled title="take back the last change" style="flex:0 0 auto;white-space:nowrap">↶ Undo</button>
+    <button class="sm" onclick="setReset()" title="put every dial back to the values the model's maker gave" style="flex:0 0 auto">Reset</button>
+    <button onclick="setClose()" style="flex:0 0 auto">Close</button></div>
+  <div id="setbody" style="margin-top:12px"></div>
 </div></div>
 
-<!-- ============ MODEL TEST (his order 2026-12-06) ============ -->
-<div class="sheet" id="testsheet"><div class="sheetbox wide" style="padding:24px 28px">
-  <div class="row"><h1 style="font-size:21px">Test model</h1>
-    <span id="mttitle" class="dim" style="font-size:14px"></span>
-    <span style="margin-left:auto"></span>
-    <label class="faint" style="font-size:12.5px;display:flex;align-items:center;gap:5px" title="also put the model's thinking for every item in the PDF (many more pages)"><input type="checkbox" id="mtpdfthink">with thinking</label>
-    <button id="mtpdf" onclick="mtPdf()" title="download these results as a PDF: the scores, the skills and every item with its question, the key and what the model did">Export PDF</button>
-    <button id="mtstop" class="danger" onclick="mtStop()" style="display:none">Stop test</button>
-    <button onclick="mtClose()">Close</button></div>
-  <div id="mtbody" style="margin-top:14px"></div>
+<!-- ============ FIND A MODEL TO DOWNLOAD ============ -->
+<div class="sheet" id="getsheet"><div class="sheetbox" style="padding:24px 28px">
+  <div class="row"><h1 style="font-size:21px">Find a model to download</h1>
+    <span style="margin-left:auto"></span><button onclick="closeSheet('getsheet')">Close</button></div>
+  <p class="dim" style="font-size:13.5px;margin-top:7px">Searches Hugging Face and downloads to this machine, over whatever
+    connection this machine is on. Model files are large: check the size before you press Download.</p>
+  <div class="row" style="margin-top:14px;flex-wrap:nowrap">
+    <label for="getq" style="position:absolute;width:1px;height:1px;overflow:hidden">What to look for</label>
+    <input id="getq" style="flex:1 1 auto" placeholder="a model's name, e.g. qwen3 gguf">
+    <label class="row faint" style="cursor:pointer;gap:6px;flex-wrap:nowrap"><input type="checkbox" id="getgguf" checked
+      style="width:15px;height:15px;accent-color:var(--blue)">only files this runs</label>
+    <button class="primary" onclick="getSearch()">Search</button></div>
+  <div id="getres" style="margin-top:14px"></div>
+  <div class="sect" style="margin:18px 0 8px">Downloads</div>
+  <div id="getjobs"></div>
 </div></div>
 
 <!-- ============ PALETTE ============ -->
@@ -526,7 +719,38 @@
     <div id="palist" style="max-height:52vh;overflow-y:auto;padding:6px"></div>
   </div></div>
 
+<div class="sheet" id="detsheet"><div class="sheetbox" style="padding:24px 28px;max-width:980px;width:94vw">
+  <div class="row"><h1 style="font-size:20px" id="dettitle">Details</h1><span id="detcan"></span>
+    <span style="margin-left:auto"></span><button class="sm" onclick="closeSheet('detsheet')">Close</button></div>
+  <div id="detbody" style="margin-top:14px"></div>
+</div></div>
+<div class="sheet" id="asksheet"><div class="sheetbox" style="padding:24px 28px;max-width:470px">
+  <h1 id="asktitle" style="font-size:19px"></h1>
+  <p id="asktext" class="dim" style="font-size:13.5px;margin-top:8px;line-height:1.55"></p>
+  <label for="ask1" id="asklab1" style="display:block;margin:14px 0 5px;font-weight:600"></label>
+  <input id="ask1" style="width:100%" autocomplete="off">
+  <label for="ask2" id="asklab2" style="display:block;margin:12px 0 5px;font-weight:600"></label>
+  <input id="ask2" style="width:100%" autocomplete="off">
+  <div id="askmsg" style="display:none;color:var(--red);margin-top:10px;font-size:13px"></div>
+  <div class="row" style="margin-top:18px"><button id="askmaster" class="sm danger" style="display:none" onclick="askMaster()"></button><span style="margin-left:auto"></span>
+    <button id="askfp" style="display:none" onclick="askFp()" title="open it with a registered device's fingerprint instead of the password">Use fingerprint</button>
+    <button onclick="askDone(false)">Cancel</button><button class="primary" id="askok" onclick="askDone(true)">OK</button></div>
+</div></div>
+<div class="sheet" id="cogsheet"><div class="sheetbox" style="padding:24px 28px;max-width:640px">
+  <div class="row"><h1 style="font-size:20px">Settings</h1><span style="margin-left:auto"></span><button class="sm" onclick="closeSheet('cogsheet')">Close</button></div>
+  <div class="sect" style="margin-top:18px">Theme</div>
+  <div id="themes" class="row" style="margin-top:10px;flex-wrap:wrap;gap:10px"></div>
+  <div class="sect" style="margin-top:22px">Encrypted network door</div>
+  <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+  <div class="sect" style="margin-top:22px">Devices and fingerprint</div>
+  <div id="cogdev" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+  <div class="sect" style="margin-top:22px">Locks</div>
+  <div class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">Close every memory bank and chat thread that has a password and is open right now.
+    They stay sealed on disk either way; this only throws the keys out of the server's memory.</div>
+  <div class="row" style="margin-top:10px"><button class="sm" onclick="lockAll()">Lock everything now</button><span id="coglocks" class="faint"></span></div>
+</div></div>
 <div id="tip"></div>
+<div id="ctx"></div>
 <script>
 /* =====================================================================
    AdonisLLM console. HOUSE LAW: no regex anywhere in product code.
@@ -563,16 +787,20 @@ let MODELS=[],ENGINES=[],PROS=[],STORES=[],META=null,FAVS=[],MSGS=[],
 try{FAVS=JSON.parse(localStorage.getItem("adonis.favs")||"[]")}catch(e){FAVS=[]}
 
 /* ---------- nav ---------- */
-let TAB=localStorage.getItem("adonis.tab")||"chat";
-function go(k){TAB=k;try{localStorage.setItem("adonis.tab",k)}catch(e){}
-  ["chat","models","prosys","activity","speed"].forEach(n=>{
+let TAB=localStorage.getItem("adonis.next.tab")||"chat";
+const PANES=["chat","models","prosys","memory","tests","activity","server"];
+function go(k,quiet){if(PANES.indexOf(k)<0)k="chat";
+  TAB=k;try{localStorage.setItem("adonis.next.tab",k)}catch(e){}
+  PANES.forEach(n=>{
     $("pane-"+n).classList.toggle("on",n===k);
     const nav=document.querySelector('[data-go="'+n+'"]');if(nav)nav.classList.toggle("on",n===k)});
   if(k==="models")renderModels();
   if(k==="prosys")enterProSys();
   if(k==="chat")renderInForce();
   if(k==="activity")logRender();
-  if(k==="speed")boxLoad()}
+  if(k==="memory")enterMemory();
+  if(k==="server")enterServer();
+  if(k==="tests"&&!quiet){paintTestTab();TTAB==="speed"?boxLoad():enterTests()}}
 
 function closeSheet(id){$(id).classList.remove("on")}
 function openSheet(id){$(id).classList.add("on")}
@@ -617,6 +845,93 @@ function renderFavs(){
 const short=id=>String(id).split("/").pop();
 function highlight(id){$("modelq").value=short(id);renderModels()}
 
+/* ---------- what a model can do (his order 2026-12-21: «icons that show what a model can do? like text,
+   voice, vision, listen, and multimodal») ---------- */
+const CANS=[
+  ["text","Text",`<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/>`,"reads and writes text","does not chat: it only measures text"],
+  ["voice","Voice",`<path d="M4 10v4h3l5 4V6l-5 4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.6 7.6 0 0 1 0 10.4"/>`,"can produce speech","does not produce speech"],
+  ["vision","Vision",`<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>`,"takes pictures","does not take pictures"],
+  ["listen","Listen",`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>`,"takes sound","does not take sound"],
+  ["multimodal","Multimodal",`<circle cx="8" cy="8.5" r="4.5"/><rect x="11" y="11" width="9.5" height="9.5" rx="1.6"/><path d="M17.5 2.8l3.6 6h-7.2z"/>`,"handles more than text","text only"]];
+function canIcons(c){
+  if(!c)return "";
+  const how=c.from==="running"?"the running model says so":"going by the vision/audio file beside it";
+  return `<span class="can">`+CANS.map(([k,name,svg,yes,no])=>{
+    const unknown=!c.known&&k!=="text",cls=unknown?"q":c[k]?"y":"n";
+    const tip=unknown?`${name}: not known, its file is on another machine`
+      :c[k]?`${name}: ${yes}${k==="text"?"":" ("+how+")"}${k==="voice"?". AdonisLLM has no door for speech yet.":""}`
+      :`${name}: ${no}`;
+    return `<span class="${cls}" title="${h(tip)}"><svg viewBox="0 0 24 24" role="img" aria-label="${h(tip)}">${svg}</svg></span>`}).join("")+`</span>`}
+
+/* ---------- DETAILS: the inside view of a model (his order 2026-12-21) ---------- */
+let DET=null;
+const gb=b=>b>=1e9?(b/1e9).toFixed(2)+" GB":b>=1e6?(b/1e6).toFixed(1)+" MB":b>=1e3?(b/1e3).toFixed(1)+" KB":b+" bytes";
+const bigN=n=>n>=1e9?(n/1e9).toFixed(2)+" billion":n>=1e6?(n/1e6).toFixed(1)+" million":n>=1e3?(n/1e3).toFixed(1)+" thousand":String(n);
+function detBars(rows,unit){
+  return rows.map(r=>`<div class="row" style="gap:10px;margin-top:6px;align-items:center">
+    <span style="flex:0 0 150px;font-weight:600">${h(r.name)}</span>
+    <span style="flex:1 1 auto;height:10px;border-radius:5px;background:#182131;overflow:hidden"><span style="display:block;height:100%;width:${Math.max(0.6,r.share*100).toFixed(1)}%;background:var(--violet)"></span></span>
+    <span class="faint" style="flex:0 0 330px;text-align:right">${(r.share*100).toFixed(1)}% · ${gb(r.bytes)} · ${bigN(r.numbers)} numbers${unit?` · ${r.bits?r.bits.toFixed(1):"?"} bits each`:""}</span></div>
+    ${r.means?`<div class="faint" style="margin:1px 0 0 160px;font-size:12px">${h(r.means)}</div>`:""}`).join("")}
+async function openDetails(id){
+  if(!id)return;
+  $("dettitle").textContent=short(id);$("detcan").innerHTML="";$("detbody").innerHTML=`<div class="faint">reading the file…</div>`;openSheet("detsheet");
+  try{DET=await J("/admin/models/details?id="+encodeURIComponent(id))}
+  catch(e){$("detbody").innerHTML=`<div class="warn">✗ The details could not be read: ${h(e.message)}</div>`;return}
+  paintDetails()}
+function paintDetails(){
+  const d=DET,f=d.file||{},L=d.live;$("detcan").innerHTML=canIcons(d.can);
+  const sec=(title,what,body)=>`<div class="card" style="margin-top:14px;padding:14px 17px"><div class="sect">${title}</div>
+    ${what?`<div class="faint" style="margin-top:4px">${what}</div>`:""}<div style="margin-top:9px">${body}</div></div>`;
+  let out=d.note?`<div class="note caution">${h(d.note)}</div>`:"";
+  if(d.plain)out+=sec("In plain words","Worked out from the file itself. Nothing here is a guess.",
+    `<ul style="margin-left:18px;line-height:1.75">${d.plain.map(x=>`<li>${h(x)}</li>`).join("")}</ul>
+     <div class="faint" style="margin-top:8px">The file: ${gb(f.bytes||0)} at <code style="user-select:all">${h(f.path||"")}</code>, last changed ${f.modified?new Date(f.modified*1000).toLocaleString():"?"}. The header that describes it takes ${gb(f.header_bytes||0)}; the rest is the numbers.</div>`);
+  if(L)out+=sec("Right now, while it is running","What the engine holding it reports.",
+    `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 22px">${[
+      ["Engine",L.name],["Answers to",(L.serving_ids||[]).join(", ")],["Window it was started with",L.loaded_ctx?L.loaded_ctx.toLocaleString()+" tokens":null],
+      ["Window for one conversation",L.window_per_conversation?L.window_per_conversation.toLocaleString()+" tokens":null],
+      ["Conversations at once",L.at_once||L.slots],["On the graphics card",L.gpu_active===false?"no, on the processor":L.gpu_active===true?"yes":null],
+      ["Last measured speed",L.last_decode_tps?L.last_decode_tps.toFixed(1)+" tokens a second":null],
+      ["Takes pictures / sound",L.takes?`${L.takes.vision?"pictures":"no pictures"}, ${L.takes.audio?"sound":"no sound"}`:null],
+      ["ProSys",L.prosys||"none"],["Memory bank",L.memory_store||"none"],
+      ["Manages its own context",L.manage_context?`yes, ${(L.reserve_tokens||0).toLocaleString()} tokens pinned`:"no"],
+      ["Conversation format in use",L.format_in_use_chars?L.format_in_use_chars.toLocaleString()+" characters":null],
+      ["Engine build",L.engine_build]].filter(x=>x[1]!==null&&x[1]!==undefined&&x[1]!=="").map(([k,v])=>
+        `<div><span class="faint">${h(k)}</span><br><b>${h(String(v))}</b></div>`).join("")}</div>
+     ${L.engine_note?`<div style="color:var(--red);margin-top:8px">${h(L.engine_note)}</div>`:""}`);
+  if((d.beside||[]).length)out+=sec("Files beside it","A vision/audio file in the same folder is what lets a text model take pictures or sound.",
+    d.beside.map(b=>`<div class="row" style="gap:10px;margin-top:4px"><code>${h(b.file)}</code><span class="faint">${gb(b.bytes)}</span>
+      <span>${[b.vision?"pictures":"",b.audio?"sound":"",b.speech?"speech out":""].filter(Boolean).join(" · ")||"says nothing about what it handles"}</span></div>`).join(""));
+  if(d.storage)out+=sec("How its numbers are stored","A model is trained at full precision and then packed smaller. Fewer bits each means a smaller, faster file and a little less exactness.",detBars(d.storage,true));
+  if(d.parts)out+=sec("Where the size goes","The same file, split by what each part of the network does.",detBars(d.parts,false));
+  if(d.metadata)out+=sec(`Everything the file says about itself · ${d.metadata.length} fields`,"Every field, as written by whoever made the file.",
+    `<label for="detq" style="position:absolute;width:1px;height:1px;overflow:hidden">Find a field</label>
+     <input id="detq" placeholder="find a field…" style="width:260px;padding:5px 9px" oninput="paintDetMeta()"><div id="detmeta" style="margin-top:8px"></div>`);
+  if(d.pieces)out+=sec(`Every piece of the network · ${d.pieces.length.toLocaleString()}`,"Each piece is one block of numbers. The shape says how it is laid out.",
+    `<label for="detp" style="position:absolute;width:1px;height:1px;overflow:hidden">Find a piece</label>
+     <input id="detp" placeholder="find a piece… (try blk.0. for the first layer)" style="width:340px;padding:5px 9px" oninput="paintDetPieces()"><div id="detpieces" style="margin-top:8px"></div>`);
+  $("detbody").innerHTML=out;if(d.metadata)paintDetMeta();if(d.pieces)paintDetPieces()}
+function paintDetMeta(){
+  const q=($("detq").value||"").trim().toLowerCase();
+  const rows=DET.metadata.filter(m=>!q||(m.key+" "+m.means).toLowerCase().indexOf(q)>=0);
+  $("detmeta").innerHTML=rows.map(m=>{
+    let v;
+    if(m.list)v=`<span class="faint">a list of ${m.length.toLocaleString()}; it begins:</span> ${m.first.map(x=>`<code>${h(JSON.stringify(x))}</code>`).join(" ")}`;
+    else if(typeof m.value==="string"&&m.value.length>160)v=`<details><summary class="faint" style="cursor:pointer">${(m.length||m.value.length).toLocaleString()} characters · click to read${m.length>m.value.length?" the first "+m.value.length.toLocaleString():""}</summary>
+      <pre style="white-space:pre-wrap;word-break:break-word;font:12px var(--mono);margin-top:6px;max-height:320px;overflow:auto">${h(m.value)}</pre></details>`;
+    else v=`<b>${h(String(m.value))}</b>`;
+    return `<div class="lrow" style="align-items:flex-start;padding:7px 4px"><div style="flex:0 0 310px;min-width:0"><code style="word-break:break-all">${h(m.key)}</code>
+      ${m.means?`<div class="faint" style="font-size:12px">${h(m.means)}</div>`:""}</div><div style="flex:1 1 auto;min-width:0">${v}</div></div>`}).join("")
+    ||`<div class="faint">nothing matches</div>`}
+function paintDetPieces(){
+  const q=($("detp").value||"").trim().toLowerCase();
+  const all=DET.pieces.filter(p=>!q||p.name.toLowerCase().indexOf(q)>=0),rows=all.slice(0,300);
+  $("detpieces").innerHTML=`<div class="faint" style="margin-bottom:5px">showing ${rows.length.toLocaleString()} of ${all.length.toLocaleString()}</div>`+
+    rows.map(p=>`<div class="lrow" style="padding:5px 4px;gap:10px"><code style="flex:1 1 auto;min-width:0;word-break:break-all">${h(p.name)}</code>
+      <span class="faint" style="flex:0 0 110px">${h(p.part)}</span><span style="flex:0 0 150px">${h(p.shape.join(" × ")||"–")}</span>
+      <span style="flex:0 0 80px">${h(p.type)}</span><span class="faint" style="flex:0 0 150px;text-align:right">${bigN(p.numbers)} · ${gb(p.bytes)}</span></div>`).join("")}
+
 /* ---------- models ---------- */
 async function refreshModels(force){
   try{MODELS=(await J("/admin/models"+(force?"?refresh=true":""))).models||[]}catch(e){}
@@ -630,7 +945,8 @@ function renderModels(){
     return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px">
       <span class="dot up"></span>
       <div style="min-width:0">
-        <div style="font-weight:600">${h(servingNames(e))}</div>
+        <div style="font-weight:600;display:flex;align-items:center;gap:10px">${h(servingNames(e))}
+          ${canIcons((MODELS.find(m=>m.loaded_on===e.name)||{}).can)}</div>
         <div class="faint">${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()} ${gpu}</div>
         ${e.manage_context?`<div class="faint" style="margin-top:3px">
           Managing its own context · ${(e.reserve_tokens||0).toLocaleString()} tokens pinned for its
@@ -638,14 +954,15 @@ function renderModels(){
           ${e.reserve_note?`<div style="color:#E0A34A;margin-top:3px">${h(e.reserve_note)}</div>`:""}</div>`:""}
       </div>
       <span style="margin-left:auto"></span>
+      <button class="sm" onclick="openDetails('${a((MODELS.find(m=>m.loaded_on===e.name)||{}).id||"")}')" title="the inside view of this model, and what its engine reports right now">Details</button>
       <button class="sm" onclick="chatWith('${a(servingId(e))}')">Chat</button>
       <button class="sm" onclick="testModel('${a(e.name)}')" title="run the ProSysTest exam on this model">Test model</button>
       <button class="sm" onclick="clearContext('${a(e.name)}')">Clear context</button>
       <button class="sm danger" onclick="unload('${a(e.name)}')">Stop</button></div>`}).join("")
     ||`<div class="note caution" style="margin-bottom:10px">Nothing is running. Pick a model below and press Start.</div>`;
 
-  const rows=MODELS.filter(m=>!q||m.id.toLowerCase().indexOf(q)>=0);
-  $("models").innerHTML=rows.map(m=>`<div class="card" style="margin-bottom:9px;display:flex;align-items:center;gap:13px">
+  const rows=MODELS.filter(m=>!q||m.id.toLowerCase().indexOf(q)>=0).sort((x,y)=>isFav(y.id)-isFav(x.id));
+  $("models").innerHTML=rows.map(m=>`<div class="lrow">
       <button class="sm" title="favourite" onclick="toggleFav('${a(m.id)}')"
         style="border:none;color:${isFav(m.id)?"var(--gold)":"var(--faint)"};padding:4px 6px">★</button>
       <div style="min-width:0;flex:1 1 auto">
@@ -655,6 +972,8 @@ function renderModels(){
           on <span style="color:var(--fg)">${h(m.location||"this machine")}</span>
           ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingNames(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
+      ${canIcons(m.can)}
+      <button class="sm" onclick="openDetails('${a(m.id)}')" title="the inside view: what this model is made of and what its file says about itself">Details</button>
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
       <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
         title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>
@@ -671,7 +990,7 @@ const MTSUITES=[["full","Full suite","every part below"],["questions","Questions
   ["tools","Tool use","railway tickets + calculator, schedule, forms"],["vision","Vision","his 6 pictures: describe, then find with a marker"],
   ["puzzles","Puzzles","captcha types: warped text, tile grids, plain checks"]];
 async function testModel(engine){
-  openSheet("testsheet");MTVIEW="pick";
+  MTVIEW="pick";MTWATCH=true;showTests();
   let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
   if(st.running){MT=st.job;MTVIEW="run";mtRender();mtPoll();return}
   const e=engineOf(engine)||{name:engine},sees=!!e.vision;
@@ -686,19 +1005,19 @@ async function testModel(engine){
     <button class="sm" onclick="mtCompound('${a(e.loaded_model||"")}')">Every result this model has, all parts together</button>`}
 async function mtStart(engine,suite){
   const count=parseInt(($("mtcount")||{}).value||"")||null,items=(($("mtids")||{}).value||"").trim()||null;
-  MTVIEW="run";$("mtbody").innerHTML=`<div class="faint">starting…</div>`;
+  MTVIEW="run";MTWATCH=true;$("mtbody").innerHTML=`<div class="faint">starting…</div>`;
   try{await POST("/admin/modeltest/start",{engine,suite,count,items})}
   catch(e){if(e.status!==409||e.message.indexOf("already running")<0){
       $("mtbody").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`;return}}
   mtPoll()}
 async function mtCompound(modelFile){
-  MTVIEW="compound";$("mtstop").style.display="none";
+  MTVIEW="compound";MTWATCH=false;$("mtstop").style.display="none";
   let c=null;try{c=(await J("/admin/modeltest/compound?model_file="+encodeURIComponent(modelFile))).result}catch(e){}
   if(!c){$("mtbody").innerHTML=`<div class="faint">No saved results for this model yet.</div>`;return}
   MT={model:c.model,engine:"all saved runs",summary:c.summary,results:c.results,compound:c,started:0,finished:0};
   mtRender()}
 async function mtShowLast(){
-  openSheet("testsheet");
+  MTWATCH=true;showTests();
   let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
   if(st.job){MT=st.job;mtRender();if(st.running)mtPoll();return}
   try{MT=(await J("/admin/modeltest/latest")).result}catch(e){MT=null}
@@ -721,12 +1040,15 @@ async function mtPdf(){
     $("mtbody").insertAdjacentHTML("afterbegin",`<div class="warn" style="margin-bottom:10px">✗ The PDF was not made: ${h(e.message)}</div>`)}
   finally{btn.disabled=false;btn.textContent="Export PDF"}}
 async function mtStop(){try{await POST("/admin/modeltest/stop")}catch(e){};mtPoll()}
-function mtClose(){closeSheet("testsheet");if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}}
+function mtClose(){}
 async function mtPoll(){
   if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}
   let st;try{st=await J("/admin/modeltest/status")}catch(e){return}
-  MT=st.job;MTVIEW="run";mtRender();
-  if(st.running&&$("testsheet").classList.contains("on"))MTPOLL=setTimeout(mtPoll,700)}
+  paintTestChip(st);
+  if(MTWATCH){MT=st.job;MTVIEW="run";mtRender()}
+  if(st.running)MTPOLL=setTimeout(mtPoll,TAB==="tests"&&MTWATCH?700:4000);
+  else if(MTWAS){mtPast()}
+  MTWAS=!!st.running}
 function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
 function mtRadar(sk){
   const ax=sk.filter(s=>s.pct!=null);if(ax.length<3)return "";
@@ -779,7 +1101,7 @@ function mtDetail(r){
 function mtRender(){
   const j=MT,b=$("mtbody");if(!j){b.innerHTML=`<div class="faint">No test has run since the server started.</div>`;return}
   const s=j.summary||{},dl=j.delivery||{},done=s.items_done||0,tot=s.items_total||1;
-  $("mttitle").textContent=j.model+" · "+(j.engine||"")+(j.suite_label?" · "+j.suite_label:"");
+  $("mttitle").textContent=short(j.model||"")+" · "+(j.engine||"")+(j.suite_label?" · "+j.suite_label:"");
   $("mtstop").style.display=j.running?"":"none";
   if(j.compound){const c=j.compound;
     b.innerHTML=`<div class="note good" style="margin-bottom:12px">All ${c.runs} saved run${c.runs===1?"":"s"} of this model together:
@@ -859,7 +1181,7 @@ async function clearContext(engine){
     const m=`Context cleared on ${who}: `+(r.forgot_tokens==null?"its conversation was forgotten":
       r.forgot_tokens?`forgot ${r.forgot_tokens.toLocaleString()} tokens of conversation`:"it was already empty")+
       ". The model stayed loaded.";
-    status(m);notice(m);MSGS=[];$("chatscroll").innerHTML="";
+    status(m);notice(m);MSGS=[];$("chatscroll").innerHTML="";THREAD=null;if(THREADS)paintThreads();
     renderInForce()}catch(err){status("✗ "+err.message);notice("✗ Clear context failed: "+err.message,true)}}
 
 /* ---------- the load dialog ---------- */
@@ -933,21 +1255,34 @@ async function refreshProSys(){
   try{STORES=(await J("/admin/stores")).stores||[]}catch(e){STORES=[]}
   renderProList()}
 
+function proUsers(name){return loadedEngines().filter(e=>e.prosys===name||
+  Object.values(e.prosys_by_name||{}).indexOf(name)>=0)}
 function renderProList(){
-  $("proslist").innerHTML=PROS.map(p=>`<div class="fav" style="padding:9px 11px"
+  const q=(($("prosq")||{}).value||"").trim().toLowerCase();
+  $("proslist").innerHTML=PROS.filter(p=>!q||p.name.toLowerCase().indexOf(q)>=0).map(p=>{
+    const used=proUsers(p.name).length>0,n=p.refs.length;
+    return `<div class="fav" style="padding:8px 9px;${CURPRO===p.name?"background:#17202E":""}"
       onclick="openProSys('${a(p.name)}')">
+      <span class="dot ${used?"up":""}" title="${used?"on a running model right now":"not on a running model"}"></span>
       <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
         ${CURPRO===p.name?"font-weight:600":""}">${h(p.name)}</span>
-      <span class="faint">${p.refs.length}</span></div>`).join("")
-    ||`<div class="faint" style="padding:4px 6px">none yet</div>`}
+      <span class="faint" style="white-space:nowrap">${n} piece${n===1?"":"s"}</span></div>`}).join("")
+    ||`<div class="faint" style="padding:4px 6px">${PROS.length?"nothing matches":"none yet"}</div>`}
+function useProSys(){
+  if(!CURPRO)return notice("Open a ProSys first.",true);
+  if(!curEngine())return notice("Nothing is running. Start a model, then put this ProSys on it.",true);
+  setRole("prosys",CURPRO)}
 
-let CURPRO="",DOC=null,NET={pos:{},sel:null},NEWPRO=false;
+let CURPRO="",DOC=null,NET={pos:{},sel:null,zoom:1,hi:null,w:900,h:600,prev:null},NEWPRO=false;
 function enterProSys(){if(!CURPRO&&PROS.length)openProSys(PROS[0].name);else paintNet()}
 
 async function openProSys(name){
+  flushLayout();
   CURPRO=name;go("prosys");
   try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){DOC=null}
-  NET.pos={};NET.sel=null;renderProList();paintNet();loadLazy()}
+  let lay={};try{lay=await J("/admin/projects/"+encodeURIComponent(name)+"/layout")}catch(e){}
+  NET.pos=lay.pos||{};NET.zoom=lay.zoom||1;NET.hi=null;NET.prev=null;NET.sel="SYSTEM";
+  $("netwrap").scrollLeft=0;$("netwrap").scrollTop=0;renderProList();paintNet();loadLazy()}
 
 /* LAZY LOAD, per ProSys (his order 2026-12-21: «an option to each prosys web that is a toggle - lazy load»).
    The box has three looks: ticked = on, empty = off, a dash = never set (the server decides by size). */
@@ -975,6 +1310,420 @@ async function lazySet(v){
       :`Lazy load for ${CURPRO} is ${v?"on":"off"}. It applies from the next message.`)}
   catch(e){notice("Lazy load was not changed: "+e.message,true);loadLazy()}}
 
+/* ---------- a small box that asks for one thing (a password, a name) ---------- */
+let ASK=null,ASKO={};
+function ask(o){
+  ASKO=o;$("askfp").style.display=o.fp&&fpHere()?"":"none";
+  $("askmaster").style.display=o.master&&FPS&&FPS.set_up?"":"none";$("askmaster").textContent=o.master||"";
+  $("asktitle").textContent=o.title||"";$("asktext").innerHTML=o.text||"";
+  $("asklab1").textContent=o.label||"";$("ask1").type=o.password?"password":"text";$("ask1").value=o.value||"";
+  const two=!!o.label2;$("asklab2").style.display=$("ask2").style.display=two?"":"none";
+  $("asklab2").textContent=o.label2||"";$("ask2").type=o.password?"password":"text";$("ask2").value="";
+  $("askok").textContent=o.ok||"OK";$("askmsg").style.display="none";
+  openSheet("asksheet");setTimeout(()=>{$("ask1").focus();$("ask1").select()},30);
+  return new Promise(res=>{ASK=res})}
+function askDone(yes){
+  if(!ASK)return closeSheet("asksheet");
+  const say=m=>{$("askmsg").textContent=m;$("askmsg").style.display=""};
+  if(yes){const v=$("ask1").value;
+    if(!v)return say("Type it first.");
+    if($("ask2").style.display!=="none"&&v!==$("ask2").value)return say("The two do not match.");
+    const r=ASK;ASK=null;closeSheet("asksheet");$("ask1").value=$("ask2").value="";return r(v)}
+  const r=ASK;ASK=null;closeSheet("asksheet");$("ask1").value=$("ask2").value="";r(null)}
+["ask1","ask2"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();askDone(true)}}));
+const LOSTPW="If the password is lost, what it sealed cannot be recovered by anyone. There is no back door.";
+
+/* ---------- REGISTERED DEVICES and the fingerprint keyhole (his orders 2026-12-21: «is there any way to add
+   bluetooth biometric unlocking?» · «i'd like to register multiple ones so no limit but a MASTER must be
+   set.» · «The first person to register is the master anyways.» · «master can delete anything even if its
+   password protected.» · «BUILD AWAY»). The rules are in brain/devices.py. What happens HERE and never on
+   the server: the owner's private key is opened with the secret a device hands back after its fingerprint,
+   and it opens one locked thing's key, which is all the server is given. ---------- */
+/*FP-CORE-BEGIN*/
+const FPB=buf=>{const u=new Uint8Array(buf);let s="";for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)};
+const FPU=txt=>{const t=String(txt||"").split("-").join("+").split("_").join("/"),s=atob(t+"=".repeat((4-t.length%4)%4));
+  const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u};
+const FPT=s=>new TextEncoder().encode(s);
+const FPSITE=()=>location.hostname;
+function fpWhyNot(){
+  if(window.isSecureContext===false||!navigator.credentials||typeof PublicKeyCredential==="undefined")
+    return `A fingerprint cannot be used at this address (${location.host}): browsers only allow it at localhost on this machine, or at an https name with a valid certificate. Passwords work here as always.`;
+  return ""}
+async function fpHkdf(secret,salt,info){
+  const base=await crypto.subtle.importKey("raw",secret,"HKDF",false,["deriveBits"]);
+  return crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt,info:FPT(info)},base,256)}
+const fpAes=bits=>crypto.subtle.importKey("raw",bits,"AES-GCM",false,["encrypt","decrypt"]);
+async function fpSeal(bits,plain){
+  const iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},await fpAes(bits),plain));
+  const out=new Uint8Array(12+ct.length);out.set(iv);out.set(ct,12);return out}
+async function fpOpen(bits,blob,aad){
+  const how={name:"AES-GCM",iv:blob.subarray(0,12)};if(aad)how.additionalData=aad;
+  return crypto.subtle.decrypt(how,await fpAes(bits),blob.subarray(12))}
+const fpSalt=()=>crypto.subtle.digest("SHA-256",FPT("adonisllm owner key v1"));
+const fpDevKey=secret=>fpHkdf(secret,new Uint8Array(0),"adonisllm device wrap v1");
+const fpSecret=ext=>(ext&&ext.prf&&ext.prf.results&&ext.prf.results.first)||null;
+/* one fingerprint on a registered device, checked by the server */
+async function fpTouch(needKey){
+  const why=fpWhyNot();if(why)throw new Error(why);
+  const c=await POST("/admin/devices/challenge",{site:FPSITE()});
+  if(!c.credentials.length)throw new Error(`No device is registered at ${FPSITE()}. A passkey belongs to the address it was made at.`);
+  const cred=await navigator.credentials.get({publicKey:{challenge:FPU(c.challenge),rpId:FPSITE(),userVerification:"required",timeout:180000,
+    allowCredentials:c.credentials.map(x=>{const d={type:"public-key",id:FPU(x.id)};if((x.kinds||[]).length)d.transports=x.kinds;return d}),
+    extensions:{prf:{eval:{first:await fpSalt()}}}}});
+  const r=cred.response,sec=fpSecret(cred.getClientExtensionResults());
+  const p=await POST("/admin/devices/prove",{cred:FPB(cred.rawId),client:FPB(r.clientDataJSON),auth:FPB(r.authenticatorData),sig:FPB(r.signature)});
+  if(sec)p.pkcs8=new Uint8Array(await fpOpen(await fpDevKey(sec),FPU(p.wrap)));
+  else if(needKey)throw new Error(`${p.name} proved itself but handed back no secret this time, so it cannot open anything.`);
+  return p}
+/* open one locked thing: o = {kind:"bank"|"thread"|"note", name, project} */
+async function fpUnlock(o){
+  const p=await fpTouch(true);
+  const hole=await POST("/admin/devices/keyhole",{ticket:p.ticket,...o});
+  const priv=await crypto.subtle.importKey("pkcs8",p.pkcs8,{name:"ECDH",namedCurve:"P-256"},false,["deriveBits"]);
+  const once=FPU(hole.once),pub=await crypto.subtle.importKey("spki",once,{name:"ECDH",namedCurve:"P-256"},false,[]);
+  const shared=await crypto.subtle.deriveBits({name:"ECDH",public:pub},priv,256);
+  const key=await fpOpen(await fpHkdf(shared,once,"adonisllm keyhole v1|"+hole.scope),FPU(hole.blob),FPT(hole.scope));
+  return POST("/admin/devices/unlock",{ticket:p.ticket,...o,key:FPB(key)})}
+/* a NEW passkey on a device: what the server keeps about it, and the secret only that device gives */
+async function fpMake(label){
+  const why=fpWhyNot();if(why)throw new Error(why);
+  const c=await POST("/admin/devices/challenge",{site:FPSITE()}),salt=await fpSalt();
+  const cred=await navigator.credentials.create({publicKey:{rp:{name:"AdonisLLM",id:FPSITE()},
+    user:{id:crypto.getRandomValues(new Uint8Array(16)),name:label,displayName:label},challenge:FPU(c.challenge),
+    pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],timeout:180000,attestation:"none",
+    excludeCredentials:c.credentials.map(x=>({type:"public-key",id:FPU(x.id)})),
+    authenticatorSelection:{residentKey:"preferred",userVerification:"required"},extensions:{prf:{eval:{first:salt}}}}});
+  const r=cred.response,ext=cred.getClientExtensionResults();
+  let sec=fpSecret(ext);
+  if(!sec&&ext.prf&&ext.prf.enabled){      // some keys hand the secret over only when used, not when made: one more touch
+    const again=await navigator.credentials.get({publicKey:{challenge:crypto.getRandomValues(new Uint8Array(32)),rpId:FPSITE(),
+      userVerification:"required",allowCredentials:[{type:"public-key",id:cred.rawId}],extensions:{prf:{eval:{first:salt}}}}});
+    sec=fpSecret(again.getClientExtensionResults())}
+  if(!sec)throw new Error("NOSECRET");
+  const pub=r.getPublicKey?r.getPublicKey():null;
+  if(!pub)throw new Error("This device made a passkey of a kind this server cannot check. It was not registered.");
+  return {body:{cred:FPB(cred.rawId),pub:FPB(pub),client:FPB(r.clientDataJSON),name:label,kinds:r.getTransports?r.getTransports():[]},sec}}
+/* the recovery code: 32 letters and digits, none that look alike */
+const FPALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function fpCodeText(bytes){
+  let bits=0,n=0,out="";
+  for(const b of bytes){bits=bits<<8|b;n+=8;while(n>=5){out+=FPALPHA[bits>>>(n-5)&31];n-=5}bits&=(1<<n)-1}
+  const g=[];for(let i=0;i<out.length;i+=4)g.push(out.slice(i,i+4));return g.join("-")}
+function fpCodeBytes(text){
+  const u=[];let bits=0,n=0,k=0;
+  for(const ch of String(text||"").toUpperCase()){const v=FPALPHA.indexOf(ch);if(v<0)continue;
+    k++;bits=bits<<5|v;n+=5;if(n>=8){u.push(bits>>>(n-8)&255);n-=8}bits&=(1<<n)-1}
+  if(k!==32)throw new Error("A recovery code has 32 letters and digits, in 8 groups of 4.");
+  return new Uint8Array(u)}
+async function fpRecoveryParts(code,pkcs8){   // what the server keeps for a code: a proof it can check, and a sealed copy
+  const out={recovery_auth:FPB(await fpHkdf(code,new Uint8Array(0),"adonisllm recovery auth v1"))};
+  if(pkcs8)out.recovery_wrap=FPB(await fpSeal(await fpHkdf(code,new Uint8Array(0),"adonisllm recovery wrap v1"),pkcs8));
+  return out}
+/* the FIRST device: it becomes the master. Returns the recovery code, which is shown once. */
+async function fpSetup(label){
+  const m=await fpMake(label);
+  const pair=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
+  const pkcs8=new Uint8Array(await crypto.subtle.exportKey("pkcs8",pair.privateKey)),code=crypto.getRandomValues(new Uint8Array(20));
+  await POST("/admin/devices/setup",{...m.body,owner_pub:FPB(await crypto.subtle.exportKey("spki",pair.publicKey)),
+    wrap:FPB(await fpSeal(await fpDevKey(m.sec),pkcs8)),...await fpRecoveryParts(code,pkcs8)});
+  return fpCodeText(code)}
+/* another device: the master's fingerprint first, then the new device's */
+async function fpAdd(label){
+  const p=await fpTouch(true);
+  if(!p.master)throw new Error(`${p.name} is not the master. Only the master adds a device.`);
+  const m=await fpMake(label);
+  return POST("/admin/devices/add",{...m.body,pass:p.master_pass,wrap:FPB(await fpSeal(await fpDevKey(m.sec),p.pkcs8))})}
+/* the master device is gone: the recovery code names a new master. Returns the NEW code; the old one stops working. */
+async function fpRecover(codeText,label){
+  const old=fpCodeBytes(codeText);
+  const r=await POST("/admin/devices/recover",{auth:(await fpRecoveryParts(old)).recovery_auth});
+  const pkcs8=new Uint8Array(await fpOpen(await fpHkdf(old,new Uint8Array(0),"adonisllm recovery wrap v1"),FPU(r.recovery_wrap)));
+  const m=await fpMake(label),code=crypto.getRandomValues(new Uint8Array(20));
+  await POST("/admin/devices/add",{...m.body,pass:r.pass,make_master:true,wrap:FPB(await fpSeal(await fpDevKey(m.sec),pkcs8)),...await fpRecoveryParts(code,pkcs8)});
+  return fpCodeText(code)}
+/* the master's word for one action: a pass the server gives after checking the master device's fingerprint */
+async function fpMasterPass(){
+  const p=await fpTouch(false);
+  if(!p.master)throw new Error(`${p.name} is not the master device.`);
+  return p.master_pass}
+/*FP-CORE-END*/
+let FPS=null;
+const FPDONE={},FPMASTER={};
+async function fpLoad(){try{FPS=await J("/admin/devices")}catch(e){FPS=null}return FPS}
+const fpHere=()=>!!(FPS&&(FPS.devices||[]).some(d=>d.site===FPSITE()))&&!fpWhyNot();
+const fpScope=o=>o.kind==="note"?`note:${o.project}/${o.name}`:`${o.kind}:${o.name}`;
+const fpHasHole=o=>!!(FPS&&(FPS.keyholes||[]).includes(fpScope(o)));
+const NOHOLE="This has no fingerprint keyhole yet. Open it once with its password, and the fingerprint works from then on.";
+function fpSay(e){
+  if(e&&e.name==="NotAllowedError")return "the fingerprint was cancelled, or it took too long.";
+  if(e&&e.name==="InvalidStateError")return "this device is already registered here.";
+  if(e&&e.message==="NOSECRET")return "this device's passkey store handed back no secret, so it cannot hold a key here. On a phone, choose another passkey store (Google's works; Samsung Pass gives none) and try again. The passkey it just made is not registered here and can be deleted on the device.";
+  return (e&&e.message)||"it did not work"}
+async function fpOpenIt(o){
+  if(!fpHasHole(o)){notice(NOHOLE,true);return false}
+  notice("Waiting for the fingerprint…");
+  try{await fpUnlock(o);await fpLoad();return true}catch(e){notice("Not unlocked: "+fpSay(e),true);return false}}
+async function askFp(){
+  if(!ASK||!ASKO.fp)return;
+  const say=m=>{$("askmsg").textContent=m;$("askmsg").style.display=""};
+  if(!fpHasHole(ASKO.fp))return say(NOHOLE);
+  say("Waiting for the fingerprint…");
+  try{await fpUnlock(ASKO.fp)}catch(e){return say("Not unlocked: "+fpSay(e))}
+  await fpLoad();if(!ASK)return;
+  const r=ASK;ASK=null;closeSheet("asksheet");$("ask1").value=$("ask2").value="";r(FPDONE)}
+function askMaster(){if(!ASK)return;const r=ASK;ASK=null;closeSheet("asksheet");$("ask1").value=$("ask2").value="";r(FPMASTER)}
+/* delete something LOCKED on the master's word. Returns the server's answer, or null when it did not happen. */
+async function masterDelete(url,what,method){
+  if(!confirm(`Delete ${what} as the master?\n\nIt is locked, and it is deleted without its password. The master device's fingerprint is asked for now.\n\nNothing is destroyed: it is kept, still sealed.`))return null;
+  let pass;notice("Waiting for the master device's fingerprint…");
+  try{pass=await fpMasterPass()}catch(e){notice("Not deleted: "+fpSay(e),true);return null}
+  try{return await J(url,{method:method||"DELETE",headers:{"X-Master-Pass":pass}})}catch(e){notice("Not deleted: "+e.message,true);return null}}
+/* the Devices part of Settings */
+async function paintDevices(code){
+  const el=$("cogdev");if(!el)return;await fpLoad();
+  if(!FPS){el.innerHTML="Not available on this server yet.";return}
+  const why=fpWhyNot(),devs=FPS.devices||[],off=why?"disabled":"";
+  const when=ts=>new Date(ts*1000).toLocaleDateString([],{year:"numeric",month:"short",day:"numeric"});
+  let out=`A registered device opens anything that has a password with its fingerprint, face or screen lock. The password keeps working too.
+    A phone is reached through the browser's own QR code and Bluetooth; a USB fingerprint key is plugged into this computer.
+    A device belongs to the address it was registered at: one registered here works whenever the console is opened at <b>${h(FPSITE())}</b>.`;
+  if(why)out+=`<div class="warn" style="margin-top:10px">${h(why)}</div>`;
+  if(code)out+=`<div class="warn" style="margin-top:12px"><b>Recovery code. It is shown this once.</b> Write it down and keep it away from this computer.
+    It is the only way to name a new master when the master device is lost. Without it and without the master device, nobody can add or remove a device again.
+    <code id="devcode" style="display:block;margin-top:9px;font-size:16px;letter-spacing:1px;user-select:all">${h(code)}</code>
+    <div class="row" style="margin-top:9px"><button class="sm" onclick="copyText('${a(code)}')">Copy</button><button class="sm" onclick="paintDevices()">I have written it down</button></div></div>`;
+  if(!FPS.set_up)out+=`<div style="margin-top:10px">No device is registered. <b>The first one registered is the master.</b> Only the master adds or removes a device, and the master can delete anything that is locked without its password.</div>
+    <div class="row" style="margin-top:10px"><label for="devname" style="position:absolute;width:1px;height:1px;overflow:hidden">Name for the device</label>
+      <input id="devname" placeholder="a name for it, like My phone" style="width:250px" maxlength="60" autocomplete="off">
+      <button class="sm primary" onclick="devSetup()" ${off}>Register the master device</button></div>`;
+  else out+=`<div id="devlist" style="margin-top:10px">${devs.map(d=>`<div class="row" style="margin-top:7px;gap:8px"><b>${h(d.name)}</b>${d.master?`<span class="pill on">master</span>`:""}
+      <span class="faint">added ${when(d.added)} at ${h(d.site)}</span><span style="margin-left:auto"></span>
+      ${d.master?"":`<button class="sm" onclick="devMaster('${a(d.id)}','${a(d.name)}')" ${off} title="hand the master role to this device">Make master</button>
+        <button class="sm danger" onclick="devRemove('${a(d.id)}','${a(d.name)}')" ${off}>Remove</button>`}</div>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><label for="devname" style="position:absolute;width:1px;height:1px;overflow:hidden">Name for the device</label>
+      <input id="devname" placeholder="a name for the new device" style="width:250px" maxlength="60" autocomplete="off">
+      <button class="sm" onclick="devAdd()" ${off} title="the master device's fingerprint is asked for first, then the new device's">Add a device</button>
+      <button class="sm" onclick="devRecover()" ${off} title="the master device is lost: the recovery code names a new master">Use the recovery code</button></div>
+    <div class="faint" style="margin-top:9px">${(FPS.keyholes||[]).length} locked thing${(FPS.keyholes||[]).length===1?"":"s"} can be opened by fingerprint.
+      Something locked before a device was registered gets its fingerprint keyhole the next time it is opened with its password.</div>
+    ${Object.keys(FPS.not_added||{}).length?`<div style="color:var(--red);margin-top:7px">No fingerprint keyhole could be added for: ${h(Object.keys(FPS.not_added).join(", "))}. Their passwords still open them.</div>`:""}`;
+  el.innerHTML=out}
+const devName=()=>($("devname").value||"").trim();
+async function devSetup(){
+  const name=devName();if(!name)return notice("Give the device a name first.",true);
+  notice("Waiting for the device…");
+  try{const code=await fpSetup(name);await paintDevices(code);notice(`${name} is registered and is the master. Write the recovery code down now.`)}
+  catch(e){notice("Not registered: "+fpSay(e),true);paintDevices()}}
+async function devAdd(){
+  const name=devName();if(!name)return notice("Give the new device a name first.",true);
+  notice("First the master device's fingerprint, then the new device's…");
+  try{await fpAdd(name);notice(`${name} is registered.`)}catch(e){notice("Not registered: "+fpSay(e),true)}
+  paintDevices()}
+async function devRemove(id,name){
+  if(!confirm(`Remove ${name}?\n\nIts fingerprint opens nothing here any more. The master device's fingerprint is asked for now.`))return;
+  notice("Waiting for the master device's fingerprint…");
+  try{const pass=await fpMasterPass();await J("/admin/devices/"+encodeURIComponent(id),{method:"DELETE",headers:{"X-Master-Pass":pass}});notice(`${name} was removed.`)}
+  catch(e){notice("Not removed: "+fpSay(e),true)}
+  paintDevices()}
+async function devMaster(id,name){
+  if(!confirm(`Make ${name} the master?\n\nThe device that is master now stays registered but stops being the master. Its fingerprint is asked for now.`))return;
+  notice("Waiting for the master device's fingerprint…");
+  try{const pass=await fpMasterPass();await J("/admin/devices/"+encodeURIComponent(id)+"/master",{method:"POST",headers:{"X-Master-Pass":pass}});notice(`${name} is the master now.`)}
+  catch(e){notice("The master was not changed: "+fpSay(e),true)}
+  paintDevices()}
+async function devRecover(){
+  const code=await ask({title:"Use the recovery code",text:"For when the master device is lost. The device you register next becomes the master, and a NEW recovery code is shown: this one stops working.",label:"Recovery code",ok:"Next"});if(!code)return;
+  const name=await ask({title:"Name the new master device",label:"Name",value:devName()||"My phone",ok:"Register it"});if(!name)return;
+  notice("Waiting for the new device…");
+  try{const fresh=await fpRecover(code,name.trim());await paintDevices(fresh);notice(`${name.trim()} is registered and is the master. Write the NEW recovery code down now.`)}
+  catch(e){notice("Not done: "+fpSay(e),true);paintDevices()}}
+fpLoad();
+
+/* ---------- CHAT THREADS (his order 2026-12-21: «in chat i want chat threads that can be encrypted and
+   password protected»). A conversation is kept on the server as a thread once a message is sent. ---------- */
+let THREADS=null,THREAD=null;
+function msgText(c){
+  if(typeof c==="string")return c;
+  if(Array.isArray(c))return c.map(p=>p.type==="text"?p.text:p.type==="image_url"?"[picture]":p.type==="input_audio"?"[audio]":"[file]").join("\n");
+  return ""}
+async function loadThreads(){
+  try{THREADS=(await J("/admin/threads")).threads||[]}catch(e){THREADS=null}
+  paintThreads()}
+function paintThreads(){
+  const col=$("threadcol");if(!THREADS){col.style.display="none";$("threadhead").innerHTML="";return}
+  col.style.display="";
+  const when=ts=>new Date(ts*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  $("threadlist").innerHTML=THREADS.map(t=>`<div class="fav" style="align-items:flex-start;padding:8px 9px;${THREAD===t.id?"background:#17202E":""}"
+      onclick="openThread('${a(t.id)}')" title="${t.locked?"locked: its password is needed to read it":t.protected?"has a password; open right now":"no password"}">
+      <span style="flex:0 0 auto;width:17px">${t.locked?"🔒":t.protected?"🔓":""}</span>
+      <span style="flex:1 1 auto;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${THREAD===t.id?"font-weight:600":""}">${t.locked?"Locked thread":h(t.title||"Untitled")}</span>
+        <span class="faint" style="font-size:11.5px">${when(t.updated)} · ${t.count} message${t.count===1?"":"s"}</span></span></div>`).join("")
+    ||`<div class="faint" style="padding:4px 6px;line-height:1.5">No thread yet. Send a message and the conversation is kept here.</div>`;
+  const t=THREADS.find(x=>x.id===THREAD);
+  $("threadhead").innerHTML=!t?"":`<b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px">${t.protected?"🔓 ":""}${h(t.title||"Untitled")}</b>
+    <button class="sm" onclick="threadRename()">Rename</button>
+    ${t.protected?`<button class="sm" onclick="threadLock()" title="close it again; the password is needed to open it">Lock now</button>
+      <button class="sm" onclick="threadUnprotect()">Take the password off</button>`
+      :`<button class="sm" onclick="threadProtect()" title="seal this thread with a password">Put a password on it</button>`}
+    <button class="sm danger" onclick="threadDelete()">Delete</button>`}
+function threadShow(msgs){
+  MSGS=msgs||[];ATT=[];attPaint();$("chatscroll").innerHTML="";
+  MSGS.forEach(m=>{if(m.role==="user")bubble("me",msgText(m.content));else if(m.role==="assistant")bubble("",msgText(m.content))})}
+async function openThread(id){
+  if(SENDING)return notice("Wait for the answer to finish first.",true);
+  const t=(THREADS||[]).find(x=>x.id===id);if(!t)return;
+  if(t.locked){
+    const pw=await ask({title:"Unlock this thread",text:"Type the password it was locked with.",label:"Password",password:true,ok:"Unlock",
+      fp:{kind:"thread",name:id},master:"Delete as master"});
+    if(!pw)return;
+    if(pw===FPMASTER){
+      if(await masterDelete("/admin/threads/"+encodeURIComponent(id),"this locked thread")){await loadThreads();notice("The thread was deleted by the master. It is kept on the server, marked as deleted.")}
+      return}
+    if(pw!==FPDONE)try{await POST("/admin/threads/"+encodeURIComponent(id)+"/unlock",{password:pw});fpLoad()}catch(e){return notice("Not unlocked: "+e.message,true)}}
+  let d;try{d=await J("/admin/threads/"+encodeURIComponent(id))}catch(e){return notice("That thread could not be opened: "+e.message,true)}
+  THREAD=id;threadShow(d.messages);await loadThreads();status("thread opened")}
+async function threadSave(){
+  if(!THREADS||!MSGS.length)return;
+  const model=(loadedEngines().map(servingNames)[0])||"";
+  try{
+    if(!THREAD){
+      const first=MSGS.find(m=>m.role==="user"),line=msgText(first?first.content:"").split("\n")[0].trim();
+      THREAD=(await POST("/admin/threads",{title:line.slice(0,60)||"Untitled",model,messages:MSGS})).id}
+    else await POST("/admin/threads/"+encodeURIComponent(THREAD),{messages:MSGS,model});
+    await loadThreads()}
+  catch(e){notice("This conversation was NOT saved to its thread: "+e.message,true)}}
+async function threadRename(){
+  const t=THREADS.find(x=>x.id===THREAD);if(!t)return;
+  const v=await ask({title:"Rename this thread",label:"Name",value:t.title||"",ok:"Rename"});if(!v)return;
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD),{title:v.trim().slice(0,120)});await loadThreads()}
+  catch(e){notice("Not renamed: "+e.message,true)}}
+async function threadProtect(){
+  const pw=await ask({title:"Put a password on this thread",text:"Its title and every message are sealed with this password. "+LOSTPW,
+    label:"Password",label2:"The same password again",password:true,ok:"Seal it"});if(!pw)return;
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD)+"/protect",{password:pw});await loadThreads();
+    notice("This thread now has a password. It stays open until you press Lock now or the server stops.")}
+  catch(e){notice("No password was put on it: "+e.message,true)}}
+async function threadLock(){
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD)+"/lock",{});newChat();await loadThreads();notice("Thread locked.")}
+  catch(e){notice("Not locked: "+e.message,true)}}
+async function threadUnprotect(){
+  const pw=await ask({title:"Take the password off this thread",text:"It will be kept in plain form again.",label:"Its password",password:true,ok:"Take it off"});if(!pw)return;
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD)+"/unprotect",{password:pw});await loadThreads();notice("The password is off this thread.")}
+  catch(e){notice("The password was not taken off: "+e.message,true)}}
+async function threadDelete(){
+  const t=THREADS.find(x=>x.id===THREAD);if(!t)return;
+  if(!confirm(`Delete the thread "${t.title||"Untitled"}"?\n\nIt leaves the list. It is kept on the server, marked as deleted.`))return;
+  try{await DEL("/admin/threads/"+encodeURIComponent(THREAD));newChat();await loadThreads()}
+  catch(e){notice("Not deleted: "+e.message,true)}}
+
+/* ---------- a password on a memory bank ---------- */
+async function bankProtect(){
+  const pw=await ask({title:`Put a password on ${BANK}`,text:`Every memory in this bank is sealed with this password. While the bank is locked, a model that uses it runs without its memories and records nothing. The bank's old plain-text files on this machine are deleted. ${LOSTPW}`,
+    label:"Password",label2:"The same password again",password:true,ok:"Seal it"});if(!pw)return;
+  try{const r=await POST("/admin/stores/"+encodeURIComponent(BANK)+"/protect",{password:pw});await loadBanks();renderBanks();paintBank();
+    notice(`${BANK} now has a password.`+(r.plain_files_deleted?" Its old plain-text files were deleted.":""))}
+  catch(e){notice("No password was put on it: "+e.message,true)}}
+async function bankUnlock(){
+  const pw=$("bankpw").value;if(!pw)return notice("Type the password first.",true);
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/unlock",{password:pw});fpLoad();await loadBanks();renderBanks();paintBank();paintLockWarn()}
+  catch(e){notice("Not unlocked: "+e.message,true)}}
+async function bankFp(){
+  if(await fpOpenIt({kind:"bank",name:BANK})){await loadBanks();renderBanks();paintBank();paintLockWarn();notice(`${BANK} is open.`)}}
+function bankGone(r){
+  notice(`${r.deleted} was deleted. Nothing was destroyed: it is kept in the memory database as “${r.kept_as}”.`);BANK="";return enterMemory()}
+async function bankMasterDelete(){
+  const r=await masterDelete("/admin/stores/"+encodeURIComponent(BANK),`the locked memory bank ${BANK}`);if(r)await bankGone(r)}
+async function bankDelete(){
+  if(!confirm(`Delete the whole memory bank “${BANK}”?\n\nIt leaves the list and its name is free again. Nothing is destroyed: the bank and its memories are kept in the memory database, marked as deleted.`))return;
+  try{await bankGone(await DEL("/admin/stores/"+encodeURIComponent(BANK)))}catch(e){notice("Not deleted: "+e.message,true)}}
+async function bankLock(){
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/lock",{});await loadBanks();renderBanks();paintBank();paintLockWarn()}
+  catch(e){notice("Not locked: "+e.message,true)}}
+async function bankUnprotect(){
+  const pw=await ask({title:`Take the password off ${BANK}`,text:"Its memories will be kept in plain form again.",label:"Its password",password:true,ok:"Take it off"});if(!pw)return;
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/unprotect",{password:pw});await loadBanks();renderBanks();paintBank();notice(`The password is off ${BANK}.`)}
+  catch(e){notice("The password was not taken off: "+e.message,true)}}
+/* a running model whose memory bank is locked is running WITHOUT its memories: say so on every page */
+async function paintLockWarn(){
+  const el=$("lockwarn");if(!el)return;
+  let notes="";
+  for(const e of loadedEngines().filter(x=>x.prosys)){
+    let l;try{l=await J("/admin/projects/"+encodeURIComponent(e.prosys)+"/locks")}catch(ex){continue}
+    if((l.locked||[]).length)notes+=`<button class="sm" onclick="openProSys('${a(e.prosys)}')" style="border-color:var(--redEdge);color:var(--red);background:var(--redBg)"
+      title="unlock on the ProSys map: ${h(l.locked.join(", "))}">🔒 ${l.locked.length} locked note${l.locked.length===1?"":"s"} in ${h(e.prosys)}: ${h(servingNames(e))} is not given ${l.locked.length===1?"it":"them"}</button>`}
+  const used=loadedEngines().filter(e=>e.memory_store);
+  if(!used.length){el.innerHTML=notes;return}
+  let st=[];try{st=(await J("/admin/stores")).stores||[]}catch(e){el.innerHTML=notes;return}
+  const bad=used.map(e=>({e,s:st.find(x=>x.name===e.memory_store)})).filter(x=>x.s&&x.s.locked);
+  el.innerHTML=notes+bad.map(x=>`<button class="sm" onclick="BANK='${a(x.s.name)}';go('memory')" style="border-color:var(--redEdge);color:var(--red);background:var(--redBg)"
+    title="unlock it on the Memory page">🔒 ${h(x.s.name)} is locked: ${h(servingNames(x.e))} is not remembering${x.s.missed?` (${x.s.missed} not recorded)`:""}</button>`).join("")}
+
+/* ---------- SETTINGS (his words 2026-12-21: «we'll need a settings cog of course», «we can put neat things
+   in there like themeing and stuff») ---------- */
+const THEMES={
+  midnight:{name:"Midnight",show:["#0F131A","#131A26","#5AA9FF","#8C6FD6"],vars:{}},
+  graphite:{name:"Graphite",show:["#121212","#1C1C1C","#8AB4F8","#B39DDB"],vars:{"--bg":"#121212","--bg2":"#0C0C0C","--panel":"#1C1C1C","--panel2":"#181818","--edge":"#2C2C2C","--edge2":"#3A3A3A","--dim":"#9A9A9A","--dim2":"#B8B8B8","--faint":"#727272","--blue":"#8AB4F8","--blueBg":"#1A2029","--blueEdge":"#33435C","--violet":"#9A84D6","--violetLt":"#C9BBF0","--violetBg":"#1C1926","--violetEdge":"#40385C"}},
+  ocean:{name:"Ocean",show:["#0A161B","#0F2027","#3FD0C9","#5AA9FF"],vars:{"--bg":"#0A161B","--bg2":"#071014","--panel":"#0F2027","--panel2":"#0C1A20","--edge":"#1C3540","--edge2":"#284854","--dim":"#84A5AE","--dim2":"#A5C2C9","--faint":"#5C7C85","--blue":"#3FD0C9","--blueBg":"#0E2226","--blueEdge":"#1F5055","--violet":"#5AA9FF","--violetLt":"#A9D2FF","--violetBg":"#101E2C","--violetEdge":"#27405F"}},
+  ember:{name:"Ember",show:["#17110D","#211812","#F2A65A","#E98A6C"],vars:{"--bg":"#17110D","--bg2":"#100C09","--panel":"#211812","--panel2":"#1B140F","--edge":"#382A20","--edge2":"#4A382B","--dim":"#B49A88","--dim2":"#CDB7A7","--faint":"#84705F","--blue":"#F2A65A","--blueBg":"#261B11","--blueEdge":"#5A4527","--violet":"#E98A6C","--violetLt":"#F5BFAC","--violetBg":"#26160F","--violetEdge":"#5C3525"}}};
+function applyTheme(k){
+  const th=THEMES[k]||THEMES.midnight,root=document.documentElement;
+  Object.values(THEMES).forEach(x=>Object.keys(x.vars).forEach(v=>root.style.removeProperty(v)));
+  Object.entries(th.vars).forEach(([v,c])=>root.style.setProperty(v,c));
+  try{localStorage.setItem("adonis.next.theme",THEMES[k]?k:"midnight")}catch(e){}
+  if($("themes"))paintThemes()}
+function themeNow(){let k="midnight";try{k=localStorage.getItem("adonis.next.theme")||"midnight"}catch(e){}return THEMES[k]?k:"midnight"}
+function paintThemes(){
+  const cur=themeNow();
+  $("themes").innerHTML=Object.entries(THEMES).map(([k,th])=>`<button onclick="applyTheme('${k}')" aria-pressed="${cur===k}"
+    style="display:flex;align-items:center;gap:9px;padding:8px 12px;${cur===k?"border-color:var(--blue);color:var(--fg)":""}">
+    <span style="display:inline-flex;border-radius:5px;overflow:hidden;border:1px solid var(--edge2)">${th.show.map(c=>`<span style="width:13px;height:18px;background:${c}"></span>`).join("")}</span>${th.name}</button>`).join("")}
+applyTheme(themeNow());
+async function openCog(){paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices()}
+async function paintDoor(){
+  const el=$("cogdoor");let d;
+  try{d=await J("/admin/network/secure")}catch(e){el.innerHTML=`Not available on this server yet (${h(e.message)}).`;return}
+  el.innerHTML=`Everything between another device and this machine travels encrypted (the same protection https gives).
+    Measured on this machine: about a third of a millisecond added to a request; streaming is not slowed in any way you can see.
+    The plain door on port 11500 stays as it is, so nothing that uses it breaks.
+    <div class="row" style="margin-top:10px"><span class="pill ${d.on?"on":"off"}">${d.on?"on":"off"}</span>
+      <button class="sm ${d.on?"":"primary"}" onclick="doorSet(${d.on?"false":"true"})">${d.on?"Turn it off":"Turn it on"}</button></div>
+    ${d.on?`<div style="margin-top:10px">Open one of these on the other device:</div>
+      ${(d.addresses||[]).map(x=>`<div class="row" style="margin-top:5px;gap:8px"><span class="faint" style="min-width:120px">${h(x.network||"")}</span>
+        <code style="user-select:all">${h(x.console)}</code><button class="sm" onclick="copyText('${a(x.console)}')">Copy</button></div>`).join("")}
+      <div style="margin-top:10px">The certificate is made by this machine, so the browser warns the first time. It is the right machine if the
+        certificate's SHA-256 fingerprint there reads:</div>
+      <code style="display:block;margin-top:5px;word-break:break-all;user-select:all;font-size:12px">${h(d.fingerprint||"")}</code>`:""}`}
+async function doorSet(on){
+  $("cogdoor").innerHTML="working…";
+  try{await POST("/admin/network/secure",{on});notice(on?"The encrypted door is on.":"The encrypted door is off.")}
+  catch(e){notice("The encrypted door was not changed: "+e.message,true)}
+  paintDoor()}
+async function lockAll(){
+  try{const r=await POST("/admin/locks/lock_all",{});$("coglocks").textContent=`${r.locked} closed`;
+    if(THREAD&&(THREADS||[]).some(t=>t.id===THREAD&&t.protected))newChat();
+    await loadThreads();if(typeof loadBanks==="function"){await loadBanks();if(TAB==="memory"){renderBanks();paintBank()}}paintLockWarn()}
+  catch(e){notice("Not locked: "+e.message,true)}}
+
+/* ---------- Activity with several models running: every engine's own log can be picked, and what the
+   models think and say can be narrowed to one of them ---------- */
+function paintLogSources(){
+  const grp=$("logengines"),who=$("logwho");if(!grp)return;
+  const names={kaimera:"both halves (kaimera)",llamacpp_sycl:"sycl",llamacpp_vulkan:"vulkan",llamacpp_cpu:"processor"};
+  const base=["kaimera","llamacpp_sycl","llamacpp_vulkan","llamacpp_cpu"];
+  const run=loadedEngines(),list=[...new Set([...run.map(e=>e.name),...base])];
+  const sig=list.map(n=>n+(run.some(e=>e.name===n)?"*":"")).join("|");
+  if(grp.dataset.sig!==sig){grp.dataset.sig=sig;const cur=$("logsrc").value;
+    grp.innerHTML=list.map(n=>{const e=run.find(x=>x.name===n);
+      return `<option value="${h(n)}">${h(names[n]||n)}${e?" · running "+h(servingNames(e)):""}</option>`}).join("");
+    $("logsrc").value=cur;if($("logsrc").value!==cur)$("logsrc").value="model"}
+  const labels=[...new Set(run.flatMap(e=>[...(e.serving_ids&&e.serving_ids.length?e.serving_ids:[servingId(e)]),short(e.loaded_model)]).filter(Boolean))];
+  const show=LSRC==="model"&&run.length>1,wsig=labels.join("|");
+  who.style.display=show?"":"none";
+  if(who.dataset.sig!==wsig){who.dataset.sig=wsig;const cur=who.value;
+    who.innerHTML=`<option value="">every running model</option>`+labels.map(l=>`<option value="${h(l)}">only ${h(l)}</option>`).join("");
+    who.value=cur;if(who.value!==cur)who.value=""}
+  if(!show)who.value=""}
+
 function newProSys(fromLoad){
   NEWPRO=!!fromLoad;$("npname").value="";$("npsys").value="";
   $("npaddref").disabled=true;$("npmsg").textContent="";openSheet("newsheet")}
@@ -993,8 +1742,10 @@ async function saveNewProSys(){
   if(NEWPRO){PROSPICK=prosPicked();PROSPICK[0]=name;prosRows();$("rpros").checked=true}
   paintNet()}
 
-function netAddHere(){
-  if(!CURPRO)return status("pick or create a ProSys first");
+let REFAT=null;   /* Add ref → New from the text's right-click menu: where in the text the link goes */
+function netAddHere(at){
+  if(!CURPRO)return notice("Pick or create a ProSys first.",true);
+  REFAT=at||null;
   const parent=NET.sel||"SYSTEM";
   $("refparent").textContent=parent;
   $("rfname").value="";$("rfdef").value="";$("rfbody").value="";$("refmsg").textContent="";
@@ -1005,7 +1756,15 @@ async function saveRef(){
   if(!name)return void($("refmsg").textContent="name it");
   const body={name,content:$("rfbody").value,definition:($("rfdef").value||"").trim(),
               parent:$("refparent").textContent};
-  try{const r=await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",body);
+  try{
+    if(REFAT&&REFAT.k===body.parent&&$("enbody")){
+      /* the link goes where he right-clicked: write it into the note there first; the server then
+         finds it already in the note and does not add a second one at the bottom */
+      const tx=$("enbody").value,p=Math.min(REFAT.pos,tx.length),txt=tx.slice(0,p)+"[["+name+"]]"+tx.slice(p);
+      if(body.parent==="SYSTEM")await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/system",{text:txt});
+      else await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",{name:body.parent,content:txt})}
+    REFAT=null;
+    const r=await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",body);
     closeSheet("refsheet");closeSheet("newsheet");
     DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));
     await refreshProSys();NET.sel=name;paintNet();
@@ -1019,27 +1778,64 @@ function edges(txt){const out=[];let p=0;const s=String(txt||"");
 
 function nodes(){
   if(!DOC)return {};
-  const n={SYSTEM:{content:DOC.system||"",sys:true}};
-  for(const k in (DOC.refs||{}))n[k]={content:DOC.refs[k]};
+  const sl=DOC.sealed||{};
+  const n={SYSTEM:{content:DOC.system||"",sys:true,sealed:sl.SYSTEM||""}};
+  for(const k in (DOC.refs||{}))n[k]={content:DOC.refs[k],sealed:sl[k]||""};
   for(const k in {...n})for(const e of edges(n[k].content))if(!n[e])n[e]={content:"",ghost:true};
   return n}
 
+/* THE MAP (his order 2026-12-21: «the notes should not be locked in place ... i want to be alble to drag
+   them anway i like, or click auto arrange and it logically arranges them»). Where he puts a note is
+   kept on the server per ProSys; Auto arrange lays every note out under the note that leads to it. */
+const NW=200,NH=128,NODEW=172;
+function arrange(N){
+  const kids={},seen={SYSTEM:1},order=["SYSTEM"];
+  for(let i=0;i<order.length;i++){const k=order[i];kids[k]=[];
+    for(const e of edges((N[k]||{}).content))if(N[e]&&!seen[e]){seen[e]=1;kids[k].push(e);order.push(e)}}
+  const size={},pos={};
+  const split=k=>[kids[k].filter(c=>kids[c].length),kids[k].filter(c=>!kids[c].length)];
+  const measure=k=>{const [br,lf]=split(k);let w=0,hh=0;
+    br.forEach(c=>{const s=measure(c);w+=s.w;hh=Math.max(hh,s.h)});
+    const cols=lf.length?Math.min(lf.length,br.length?2:4):0,rows=cols?Math.ceil(lf.length/cols):0;
+    w+=cols*NW;hh=Math.max(hh,rows*NH);
+    return size[k]={w:Math.max(NW,w),inner:w,h:NH+hh,cols}};
+  const place=(k,x,y)=>{const s=size[k],[br,lf]=split(k);
+    pos[k]={x:Math.round(x+(s.w-NW)/2),y};
+    let cx=x+(s.w-s.inner)/2;
+    br.forEach(c=>{place(c,cx,y+NH);cx+=size[c].w});
+    lf.forEach((c,i)=>{pos[c]={x:Math.round(cx+(i%s.cols)*NW),y:y+NH+Math.floor(i/s.cols)*NH}})};
+  measure("SYSTEM");place("SYSTEM",40,40);
+  /* notes nothing leads to: a row of their own underneath */
+  const loose=Object.keys(N).filter(k=>!seen[k]),base=40+size.SYSTEM.h+30;
+  loose.forEach((k,i)=>{pos[k]={x:40+(i%5)*NW,y:base+Math.floor(i/5)*NH}});
+  return pos}
 function layout(N){
-  const depth={SYSTEM:0},q=["SYSTEM"];
-  while(q.length){const k=q.shift();
-    for(const e of edges((N[k]||{}).content))if(N[e]&&depth[e]===undefined){depth[e]=depth[k]+1;q.push(e)}}
-  let max=0;for(const k in depth)max=Math.max(max,depth[k]);
-  for(const k in N)if(depth[k]===undefined)depth[k]=max+1;
-  const rows={};for(const k in depth)(rows[depth[k]]=rows[depth[k]]||[]).push(k);
-  const W=200,H=132,wrapW=($("netfield").parentElement||{}).clientWidth||900;
-  const per=Math.max(2,Math.floor((wrapW-70)/W));
-  let y=40,maxX=0;
-  Object.keys(rows).map(Number).sort((x,z)=>x-z).forEach(d=>{
-    rows[d].forEach((k,i)=>{const col=i%per;if(i&&col===0)y+=H;
-      if(!NET.pos[k])NET.pos[k]={x:50+col*W,y};maxX=Math.max(maxX,NET.pos[k].x+W)});
-    y+=H});
-  const f=$("netfield");f.style.width=Math.max(maxX+60,wrapW)+"px";f.style.height=(y+80)+"px";
-  const svg=$("netsvg");svg.setAttribute("width",f.style.width);svg.setAttribute("height",f.style.height)}
+  if(!DOC)return;
+  for(const k in NET.pos)if(!N[k])delete NET.pos[k];
+  if(!Object.keys(N).some(k=>NET.pos[k])){NET.pos=arrange(N);return}
+  /* a note with no place yet goes under the note that leads to it, in the first free spot */
+  const taken=(x,y)=>Object.keys(NET.pos).some(k=>Math.abs(NET.pos[k].x-x)<180&&Math.abs(NET.pos[k].y-y)<90);
+  for(const k in N){if(NET.pos[k])continue;
+    const par=Object.keys(N).find(p=>NET.pos[p]&&edges(N[p].content).indexOf(k)>=0);
+    let low=0;for(const o in NET.pos)low=Math.max(low,NET.pos[o].y);
+    let x=par?NET.pos[par].x:40;const y=par?NET.pos[par].y+NH:low+NH;
+    while(taken(x,y))x+=NW;
+    NET.pos[k]={x,y}}}
+function fitField(){
+  const wrap=$("netwrap"),z=NET.zoom;let mx=0,my=0;
+  for(const k in NET.pos){mx=Math.max(mx,NET.pos[k].x);my=Math.max(my,NET.pos[k].y)}
+  NET.w=Math.max(mx+260,Math.ceil(wrap.clientWidth/z));NET.h=Math.max(my+200,Math.ceil(wrap.clientHeight/z));
+  const f=$("netfield");f.style.width=NET.w+"px";f.style.height=NET.h+"px";f.style.transform=`scale(${z})`;
+  $("netsize").style.width=Math.ceil(NET.w*z)+"px";$("netsize").style.height=Math.ceil(NET.h*z)+"px";
+  const svg=$("netsvg");svg.setAttribute("width",NET.w);svg.setAttribute("height",NET.h);
+  $("netzoom").textContent=Math.round(z*100)+"%"}
+let LAYT=null;
+function flushLayout(){
+  if(!LAYT)return;clearTimeout(LAYT);LAYT=null;
+  if(!CURPRO||!DOC)return;
+  POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/layout",{pos:NET.pos,zoom:NET.zoom})
+    .catch(e=>notice("The map's arrangement was not saved: "+e.message,true))}
+function saveLayoutSoon(){clearTimeout(LAYT);LAYT=setTimeout(flushLayout,450)}
 
 /* token counter (his ask 2026-12-19: «a universal token counter for whatever prosys i select
    that shows me the total number of toks in that network»): the starter plus every note.
@@ -1069,38 +1865,106 @@ function paintNet(){
     ?(using.length?`· in use by <b style="color:var(--greenLt)">${using.map(h).join(", ")}</b>`
                   :`· not in use right now`):"";
   tokCount();
-  const N=nodes();layout(N);
+  paintMap();
+  const N=NET.N||{};
+  if(NET.sel&&N[NET.sel])editNode(NET.sel,N[NET.sel]);else $("netedit").innerHTML=
+    `<div class="faint">Click a note to edit it, or <b>＋ Add Ref here</b> to hang a new one off it.</div>`}
+
+function wirePath(A,B,ha,hb){
+  const ax=A.x+NODEW/2,bx=B.x+NODEW/2;
+  if(B.y>A.y+ha+14){const y1=A.y+ha,y2=B.y,m=Math.max(30,(y2-y1)/2);
+    return `M${ax},${y1} C${ax},${y1+m} ${bx},${y2-m} ${bx},${y2}`}
+  if(B.y+hb+14<A.y){const y1=A.y,y2=B.y+hb,m=Math.max(30,(y1-y2)/2);
+    return `M${ax},${y1} C${ax},${y1-m} ${bx},${y2+m} ${bx},${y2}`}
+  const right=B.x>A.x,x1=right?A.x+NODEW:A.x,x2=right?B.x:B.x+NODEW,y1=A.y+ha/2,y2=B.y+hb/2,
+        m=Math.max(30,Math.abs(x2-x1)/2);
+  return `M${x1},${y1} C${x1+(right?m:-m)},${y1} ${x2+(right?-m:m)},${y2} ${x2},${y2}`}
+function drawWires(){
+  const N=NET.N||{},hh=NET.hh||{},hi=NET.hi;
+  const mk=(id,c)=>`<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
+  let svg=`<defs>${mk("arw","#8C6FD6")}${mk("arwg","#C4566A")}${mk("arwh","#F2C55A")}</defs>`,top="";
+  for(const k in N)for(const e of edges(N[k].content)){
+    const A=NET.pos[k],B=NET.pos[e];if(!A||!B||k===e)continue;
+    const g=N[e].ghost,on=hi&&hi.from===k&&hi.to===e;
+    const p=`<path d="${wirePath(A,B,hh[k]||58,hh[e]||58)}" fill="none" stroke="${on?"#F2C55A":g?"#C4566A":"#8C6FD6"}"
+      stroke-width="${on?3.6:2}" ${g&&!on?'stroke-dasharray="6 5"':""} opacity="${on?1:hi?.2:.8}"
+      marker-end="url(#${on?"arwh":g?"arwg":"arw"})"/>`;
+    if(on)top+=p;else svg+=p}
+  $("netsvg").innerHTML=svg+top}
+function paintMap(){
+  const N=NET.N=nodes();layout(N);fitField();
   const f=$("netfield");
   [...f.querySelectorAll(".node")].forEach(n=>n.remove());
-  let svg="";
-  for(const k in N)for(const e of edges(N[k].content)){
-    const A=NET.pos[k],B=NET.pos[e];if(!A||!B)continue;
-    const g=N[e].ghost;
-    svg+=`<path d="M${A.x+86},${A.y+46} C${A.x+86},${A.y+96} ${B.x+86},${B.y-40} ${B.x+86},${B.y}"
-      fill="none" stroke="${g?"#C4566A":"#8C6FD6"}" stroke-width="2"
-      ${g?'stroke-dasharray="6 5"':""} opacity=".8"/>`}
-  $("netsvg").innerHTML=svg;
+  NET.hh={};const hi=NET.hi;
   for(const k in N){const p=NET.pos[k];if(!p)continue;const n=N[k];
     const el=document.createElement("div");
-    el.className="node"+(n.sys?" sys":"")+(n.ghost?" ghost":"")+(NET.sel===k?" sel":"");
+    el.className="node"+(n.sys?" sys":"")+(n.ghost?" ghost":"")+(NET.sel===k?" sel":"")+
+      (hi?(hi.to===k?" hi":hi.from===k?"":" dim"):"");
     el.style.left=p.x+"px";el.style.top=p.y+"px";
     const first=(n.content||"").split("\n").filter(x=>x.trim())[0]||"";
-    el.innerHTML=`<b>${n.sys?"⌂ SYSTEM":h(k)}</b><span>${n.ghost?"linked but never written":h(first.slice(0,46))}</span>`;
-    el.onclick=()=>{NET.sel=n.sys?"SYSTEM":k;paintNet();editNode(k,n)};
-    el.oncontextmenu=ev=>{ev.preventDefault();
-      if(n.sys)return status("SYSTEM is the starter — it cannot be deleted");
-      if(n.ghost)return status(`[[${k}]] does not exist yet — click it to write it`);
-      delRef(k)};
-    f.appendChild(el)}
-  if(NET.sel&&N[NET.sel])editNode(NET.sel,N[NET.sel]);else $("netedit").innerHTML=
-    `<div class="faint">Click a piece to edit it, or <b>＋ Add Ref here</b> to hang a new one off it.</div>`}
+    const lk=n.sealed==="locked"?"🔒 ":n.sealed==="open"?"🔓 ":"";
+    el.innerHTML=`<b>${lk}${n.sys?"⌂ SYSTEM":h(k)}</b><span>${n.ghost?"linked but never written":n.sealed==="locked"?"locked: its password is needed":h(first.slice(0,46))}</span>`;
+    nodeHands(el,k,n);
+    f.appendChild(el);NET.hh[k]=el.offsetHeight||58}
+  drawWires()}
+/* a note: press and move = drag it; press and let go = open it; right-click = its menu */
+function nodeHands(el,k,n){
+  el.onpointerdown=ev=>{
+    if(ev.button!==0)return;
+    const z=NET.zoom,sx=ev.clientX,sy=ev.clientY,p0={x:NET.pos[k].x,y:NET.pos[k].y};let moved=false;
+    try{el.setPointerCapture(ev.pointerId)}catch(_){}
+    el.onpointermove=e=>{
+      const dx=(e.clientX-sx)/z,dy=(e.clientY-sy)/z;
+      if(!moved&&Math.abs(dx)+Math.abs(dy)<4)return;
+      moved=true;el.classList.add("drag");
+      NET.pos[k]={x:Math.max(6,Math.round(p0.x+dx)),y:Math.max(6,Math.round(p0.y+dy))};
+      el.style.left=NET.pos[k].x+"px";el.style.top=NET.pos[k].y+"px";drawWires()};
+    el.onpointerup=el.onpointercancel=e=>{
+      el.onpointermove=el.onpointerup=el.onpointercancel=null;
+      try{el.releasePointerCapture(e.pointerId)}catch(_){}
+      el.classList.remove("drag");
+      if(moved){fitField();drawWires();saveLayoutSoon();return}
+      if(e.type==="pointerup"&&$("ctx").style.display!=="block"){NET.sel=n.sys?"SYSTEM":k;NET.hi=null;paintNet()}}};
+  el.oncontextmenu=ev=>nodeMenu(ev,k,n)}
+
+/* a reference in a note's text: where the caret sits inside [[ ]] */
+function refAt(text,pos){
+  const i=text.lastIndexOf("[[",pos);if(i<0)return null;
+  const j=text.indexOf("]]",i+2);if(j<0||pos>j+2)return null;
+  const name=text.slice(i+2,j).trim();
+  return name&&name.indexOf("\n")<0?name:null}
+function netHighlight(from,to){
+  const N=NET.N||{};
+  if(!N[to])return notice(`[[${to}]] is in the text but not on the map yet. Press Save and it appears.`,true);
+  NET.hi={from,to};paintMap();
+  const wrap=$("netwrap"),z=NET.zoom,p=NET.pos[to];
+  if(p)wrap.scrollTo({left:Math.max(0,(p.x+NODEW/2)*z-wrap.clientWidth/2),top:Math.max(0,(p.y+30)*z-wrap.clientHeight/2),behavior:"smooth"})}
+function paintRefChips(k){
+  const box=$("enrefs");if(!box)return;
+  const names=[...new Set(edges($("enbody").value))],N=NET.N||{};
+  box.innerHTML=names.map(r=>`<span class="refchip${N[r]&&!N[r].ghost?"":" ghost"}" title="show the path to ${h(r)} on the map"
+      onclick="netHighlight('${a(k)}','${a(r)}')">${h(r)}</span>`).join("")
+    ||`<span class="faint">none. Right-click in the text and pick Add ref.</span>`}
 
 function editNode(k,n){
   const sys=!!n.sys;
+  if(n.sealed==="locked"){$("netedit").innerHTML=`
+    <div class="sect">${sys?"The starter":"A piece of "+h(CURPRO)}</div>
+    <h2 style="font-size:17px;margin-top:10px">🔒 ${h(sys?"SYSTEM":k)} is locked</h2>
+    <p class="dim" style="margin-top:8px;line-height:1.6;font-size:13.5px">Nobody can read or change it until its password is given.
+      <b style="color:var(--red)">A model using this ProSys is told this note is locked instead of being given what it says.</b>
+      Renaming, replacing, moving or deleting any note here also waits, because those follow the links inside every note.</p>
+    <div class="row" style="margin-top:12px"><label for="notepw" style="position:absolute;width:1px;height:1px;overflow:hidden">Password</label>
+      <input id="notepw" type="password" placeholder="password" style="flex:1 1 auto;min-width:0" autocomplete="off" onkeydown="if(event.key==='Enter')noteUnlock('${a(k)}',this.value)">
+      <button class="sm primary" onclick="noteUnlock('${a(k)}',$('notepw').value)">Unlock</button>
+      ${fpHere()?`<button class="sm" onclick="noteFp('${a(k)}')" title="open it with a registered device's fingerprint instead of the password">Use fingerprint</button>`:""}</div>
+    ${FPS&&FPS.set_up&&!sys?`<div class="row" style="margin-top:10px"><span style="margin-left:auto"></span>
+      <button class="sm danger" onclick="noteMasterDelete('${a(k)}')" title="delete this note without its password: the master device's fingerprint is asked for">Delete as master</button></div>`:""}`;return}
   $("netedit").innerHTML=`
     <div class="sect">${sys?"The starter":"A piece of "+h(CURPRO)}</div>
     <label for="enname" style="display:block;margin:12px 0 5px;font-weight:600">Name</label>
-    <input id="enname" style="width:100%" value="${h(sys?"SYSTEM":k)}" ${sys?"disabled":""}>
+    <input id="enname" style="width:100%" value="${h(sys?"SYSTEM":k)}" disabled
+      title="${sys?"the starter keeps its name":"to rename it, right-click the note on the map"}">
     <label for="enbody" style="display:block;margin:12px 0 5px;font-weight:600">${sys?"System Prompt":"The detail"}</label>
     <textarea id="enbody" rows="14" style="width:100%">${h(n.content||"")}</textarea>
     <div class="row" style="margin-top:12px">
@@ -1108,9 +1972,21 @@ function editNode(k,n){
       <button onclick="netAddHere()">＋ Add Ref here</button>
       ${sys?"":`<button class="danger sm" onclick="delRef('${a(k)}')">Delete</button>`}
     </div>
-    <div class="faint" style="margin-top:10px;line-height:1.5">
-      A new piece hangs off <b style="color:var(--violetLt)">${h(sys?"SYSTEM":k)}</b> — whatever is selected —
-      not always the starter.</div>`}
+    ${DOC.sealed===undefined?"":`<div class="row" style="margin-top:9px">${n.sealed==="open"?`<span class="faint">🔓 has a password, open right now</span>
+        <button class="sm" onclick="noteLock('${a(k)}')">Lock now</button><button class="sm" onclick="noteUnprotect('${a(k)}')">Take the password off</button>`
+      :`<button class="sm" onclick="noteProtect('${a(k)}')" title="seal this note with a password">Put a password on it</button>`}</div>`}
+    <div class="sect" style="margin-top:18px">References in this note</div>
+    <div id="enrefs" style="margin-top:9px"></div>
+    <div class="faint" style="margin-top:6px;line-height:1.5">
+      Click a reference, here or in the text, and the map lights up the path to it.
+      Right-click in the text for the editing menu and Add ref.</div>`;
+  const ta=$("enbody");
+  ta.addEventListener("input",()=>paintRefChips(k));
+  ta.addEventListener("click",()=>{
+    if(ta.selectionStart!==ta.selectionEnd)return;
+    const r=refAt(ta.value,ta.selectionStart);if(r)netHighlight(k,r)});
+  ta.addEventListener("contextmenu",ev=>textMenu(ev,k));
+  paintRefChips(k)}
 
 async function saveNode(sys,k){
   const body=$("enbody").value;
@@ -1123,11 +1999,237 @@ async function saveNode(sys,k){
 async function delRef(k){
   if(!confirm(`Delete [[${k}]] from “${CURPRO}”?\n\nIt moves to .trash and is recoverable.`))return;
   try{await DEL("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs/"+encodeURIComponent(k));
-    if(NET.sel===k)NET.sel=null;delete NET.pos[k];
+    if(NET.sel===k)NET.sel=null;delete NET.pos[k];NET.hi=null;saveLayoutSoon();
     DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));await refreshProSys();paintNet();
     status(`[[${k}]] deleted (recoverable)`)}catch(e){status("✗ "+e.message)}}
 
-function netTidy(){NET.pos={};paintNet()}
+function netArrange(){
+  NET.prev=JSON.parse(JSON.stringify(NET.pos));NET.pos=arrange(nodes());NET.hi=null;
+  paintMap();$("netundo").style.display="";saveLayoutSoon()}
+function netUndoArrange(){
+  if(!NET.prev)return;NET.pos=NET.prev;NET.prev=null;NET.hi=null;
+  paintMap();$("netundo").style.display="none";saveLayoutSoon()}
+function netTidy(){netArrange()}
+/* Alt + scroll zooms around the pointer; Shift + scroll moves left and right. It was Ctrl + scroll
+   (his words 2026-12-21: «ctrl scroll. shift scroll for left to right movement»), then: «i forgot that
+   ctrl scroll is also vivaldis scaling hotkey, we need to change it». Ctrl + scroll is left to the browser. */
+$("netwrap").addEventListener("wheel",e=>{
+  const wrap=$("netwrap");
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey){
+    e.preventDefault();
+    const r=wrap.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,z0=NET.zoom;
+    const z1=Math.min(2.5,Math.max(0.25,Math.round(z0*((e.deltaY||e.deltaX)<0?1.1:1/1.1)*1000)/1000));
+    if(z1===z0)return;
+    const fx=(wrap.scrollLeft+mx)/z0,fy=(wrap.scrollTop+my)/z0;
+    NET.zoom=z1;fitField();
+    wrap.scrollLeft=fx*z1-mx;wrap.scrollTop=fy*z1-my;saveLayoutSoon()}
+  else if(e.shiftKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();wrap.scrollLeft+=(e.deltaY||e.deltaX)}
+},{passive:false});
+$("netwrap").addEventListener("click",e=>{
+  if(NET.hi&&!(e.target.closest&&e.target.closest(".node"))){NET.hi=null;paintMap()}});
+
+/* ---------- right-click menus (his order 2026-12-21) ---------- */
+let CTXK=null,CTXXY=[0,0],TASEL=null;
+function ctxClose(){const c=$("ctx");c.style.display="none";c.innerHTML=""}
+function ctxOpen(x,y,html){
+  const c=$("ctx");c.innerHTML=html;c.style.display="block";c.style.left="0px";c.style.top="0px";
+  const r=c.getBoundingClientRect();
+  c.style.left=Math.max(6,Math.min(x,innerWidth-r.width-8))+"px";
+  c.style.top=Math.max(6,Math.min(y,innerHeight-r.height-8))+"px"}
+document.addEventListener("mousedown",e=>{const c=$("ctx");if(c.style.display==="block"&&!c.contains(e.target))ctxClose()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")ctxClose()});
+const noteNames=()=>Object.keys((DOC&&DOC.refs)||{}).sort((x,y)=>x.toLowerCase()<y.toLowerCase()?-1:1);
+const noteOpts=skip=>noteNames().filter(x=>x!==skip).map(o=>`<option value="${h(o)}">${h(o)}</option>`).join("");
+async function reloadPro(){
+  DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));await refreshProSys();paintNet()}
+
+/* on a note: rename, delete, replace */
+function nodeMenu(ev,k,n){
+  ev.preventDefault();CTXK=k;CTXXY=[ev.clientX,ev.clientY];
+  const lockItems=(DOC.sealed===undefined||n.ghost)?"":n.sealed==="locked"?`<div class="it" onclick="ctxClose();noteUnlock(CTXK)">Unlock</div>`
+    :n.sealed==="open"?`<div class="it" onclick="ctxClose();noteLock(CTXK)">Lock now</div><div class="it" onclick="ctxClose();noteUnprotect(CTXK)">Take the password off</div>`
+    :`<div class="it" onclick="ctxClose();noteProtect(CTXK)">Put a password on it</div>`;
+  if(n.sys)return ctxOpen(...CTXXY,`<div class="hd" style="max-width:240px;line-height:1.5">SYSTEM is the starter. It cannot be renamed, deleted or replaced.</div>`+lockItems);
+  ctxOpen(...CTXXY,`<div class="hd">${h(k)}${n.ghost?" · linked but never written":""}</div>`+
+    (n.ghost?"":`<div class="it" onclick="ctxRename()">Rename</div>
+       <div class="it" onclick="ctxClose();delRef(CTXK)">Delete</div>`)+
+    `<div class="it" onclick="ctxReplace()">Replace</div>`+
+    (n.ghost?"":`<div class="it" onclick="ctxClose();noteDup(CTXK)">Duplicate</div>
+       <div class="it" onclick="noteSendForm('copy')">Copy to…</div>
+       <div class="it" onclick="noteSendForm('move')">Move to…</div>`)+lockItems)}
+/* ---------- delete / duplicate a whole ProSys; duplicate / copy / move one note (his order 2026-12-21:
+   «we need delete, we need duplicate (for entire webs), same for the notes individually by way of right
+   click menu item when you click on the note itself plus "copy to..." and "move to" to send it to another
+   project. If its password protected, user must unlock it if not already unlocked.») ---------- */
+const proUrl=()=>"/admin/projects/"+encodeURIComponent(CURPRO);
+const lockedNotes=()=>Object.keys((DOC&&DOC.sealed)||{}).filter(k=>DOC.sealed[k]==="locked");
+async function unlockFirst(names,master){
+  for(const k of names){
+    const pw=await ask({title:`Unlock ${k}`,text:`${k} has a password and is locked. It has to be unlocked before this can be done.`,
+      label:"Password",password:true,ok:"Unlock",fp:{kind:"note",name:k,project:CURPRO},master});
+    if(!pw)return false;
+    if(pw===FPMASTER)return "master";
+    if(pw!==FPDONE)try{await POST(proUrl()+"/notes/"+encodeURIComponent(k)+"/unlock",{password:pw});fpLoad()}
+    catch(e){notice("Not unlocked: "+e.message,true);return false}}
+  if(names.length){DOC=await J(proUrl());paintNet();paintLockWarn()}
+  return true}
+async function proDuplicate(){
+  if(!CURPRO)return notice("Open a ProSys first.",true);
+  if(!await unlockFirst(lockedNotes()))return;
+  const to=await ask({title:`Duplicate ${CURPRO}`,text:"Everything is copied: the starter, every note, its settings, its lazy-load choice and its map. A note with a password keeps that password in the copy.",
+    label:"Name of the copy",value:CURPRO+"-copy",ok:"Duplicate"});if(!to)return;
+  try{const r=await POST(proUrl()+"/duplicate",{to:to.trim()});await refreshProSys();await openProSys(r.as);
+    notice(`${r.duplicated} was duplicated as ${r.as}, with ${r.notes} note${r.notes===1?"":"s"}.`)}
+  catch(e){notice("Not duplicated: "+e.message,true)}}
+async function proDelete(){
+  if(!CURPRO)return notice("Open a ProSys first.",true);
+  const how=await unlockFirst(lockedNotes(),"Delete the ProSys as master");if(!how)return;
+  const n=Object.keys((DOC&&DOC.refs)||{}).length,name=CURPRO;
+  if(how!=="master"&&!confirm(`Delete the whole ProSys “${name}” with its ${n} note${n===1?"":"s"}?\n\nIt moves to projects/.trash and can be brought back from there.`))return;
+  clearTimeout(LAYT);LAYT=null;            // no late save of the map of a ProSys that is about to go
+  try{const r=how==="master"?await masterDelete(proUrl(),`the whole ProSys “${name}” with its ${n} note${n===1?"":"s"}`):await DEL(proUrl());
+    if(!r)return;CURPRO=null;DOC=null;NET.sel=null;await refreshProSys();renderProList();
+    if(PROS[0])await openProSys(PROS[0].name);
+    notice(`${name} was deleted. It is kept in ${r.to_trash}.`+((r.still_named_by||[]).length?` These names were set to use it and now have no ProSys: ${r.still_named_by.join(", ")}.`:""))}
+  catch(e){notice("Not deleted: "+e.message,true)}}
+async function noteDup(k){
+  if(DOC.sealed&&DOC.sealed[k]==="locked"&&!await unlockFirst([k]))return;
+  try{const r=await POST(proUrl()+"/refs/"+encodeURIComponent(k)+"/duplicate",{});
+    const at=NET.pos[k];if(at)NET.pos[r.as]={x:at.x+36,y:at.y+36};
+    DOC=await J(proUrl());await refreshProSys();NET.sel=r.as;NET.hi=null;paintNet();saveLayoutSoon();
+    notice(`${k} was duplicated as ${r.as}. Nothing links to the copy yet.`)}
+  catch(e){notice("Not duplicated: "+e.message,true)}}
+function noteSendForm(kind){
+  const others=PROS.map(p=>p.name).filter(n=>n!==CURPRO);
+  if(!others.length)return ctxOpen(...CTXXY,`<div class="hd">There is no other ProSys to send it to.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">${kind==="move"?"Move":"Copy"} ${h(CTXK)} to</div><div class="form">
+    <label for="ctxproj" style="position:absolute;width:1px;height:1px;overflow:hidden">The ProSys to send it to</label>
+    <select id="ctxproj">${others.map(n=>`<option value="${h(n)}">${h(n)}</option>`).join("")}</select>
+    <label for="ctxas" class="faint" style="display:block;margin:8px 0 4px">Its name there</label>
+    <input id="ctxas" value="${h(CTXK)}">
+    <div style="margin-top:9px"><button class="sm primary" onclick="noteSend('${kind}')">${kind==="move"?"Move":"Copy"}</button> <button class="sm" onclick="ctxClose()">Cancel</button></div>
+    <div class="faint" style="margin-top:8px;line-height:1.45;max-width:260px">${kind==="move"
+      ?`It leaves this ProSys (kept in its trash), and every link to it here is taken out. A note with a password keeps it.`
+      :`This ProSys keeps its own. A note with a password keeps it in the copy.`}</div></div>`)}
+async function noteSend(kind){
+  const k=CTXK,to=$("ctxproj").value,as=($("ctxas").value||"").trim();ctxClose();
+  const must=kind==="move"?lockedNotes():(DOC.sealed&&DOC.sealed[k]==="locked"?[k]:[]);   // a move follows the links in every note
+  if(!await unlockFirst(must))return;
+  try{const r=await POST(proUrl()+"/refs/"+encodeURIComponent(k)+(kind==="move"?"/move_to":"/copy_to"),{project:to,as});
+    if(kind==="move"){if(NET.sel===k)NET.sel=null;delete NET.pos[k];NET.hi=null;saveLayoutSoon()}
+    DOC=await J(proUrl());await refreshProSys();paintNet();
+    notice(`${k} was ${kind==="move"?"moved":"copied"} to ${r.to}${r.as!==k?" as "+r.as:""}.`+
+      ((r.links_not_there||[]).length?` It links to ${r.links_not_there.join(", ")}, which ${r.to} does not have.`:""))}
+  catch(e){notice(`Not ${kind==="move"?"moved":"copied"}: `+e.message,true)}}
+/* ---------- a password on a ProSys note (his order 2026-12-21: «i want prosys notes able to be locked and
+   encrypted as well») ---------- */
+async function noteDo(k,what,body,said){
+  try{await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/notes/"+encodeURIComponent(k)+"/"+what,body||{});
+    DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));paintNet();paintLockWarn();if(said)notice(said)}
+  catch(e){notice("Not done: "+e.message,true)}}
+async function noteProtect(k){
+  const pw=await ask({title:`Put a password on ${k}`,text:`What this note says is sealed with this password. While it is locked, a model using this ProSys is told the note is locked instead of being given it, and no note here can be renamed, replaced, moved or deleted. ${LOSTPW}`,
+    label:"Password",label2:"The same password again",password:true,ok:"Seal it"});if(!pw)return;
+  noteDo(k,"protect",{password:pw},`${k} now has a password. It stays open until you press Lock now or the server stops.`)}
+async function noteUnlock(k,pw){
+  if(!pw)pw=await ask({title:`Unlock ${k}`,text:"Type the password it was locked with.",label:"Password",password:true,ok:"Unlock",
+    fp:{kind:"note",name:k,project:CURPRO}});
+  if(pw===FPDONE){DOC=await J(proUrl());paintNet();paintLockWarn();return}
+  if(pw){await noteDo(k,"unlock",{password:pw});fpLoad()}}
+async function noteFp(k){
+  if(await fpOpenIt({kind:"note",name:k,project:CURPRO})){DOC=await J(proUrl());paintNet();paintLockWarn();notice(`${k} is open.`)}}
+async function noteMasterDelete(k){
+  const r=await masterDelete(proUrl()+"/refs/"+encodeURIComponent(k)+"/retire",`the locked note ${k}`,"POST");if(!r)return;
+  if(NET.sel===k)NET.sel=null;delete NET.pos[k];NET.hi=null;saveLayoutSoon();
+  DOC=await J(proUrl());await refreshProSys();paintNet();paintLockWarn();
+  notice(`${k} was deleted by the master. It is kept in this ProSys's trash, still sealed.`
+    +((r.unlinked_from||[]).length?` Links to it were taken out of ${r.unlinked_from.join(", ")}.`:"")
+    +((r.not_checked||[]).length?` These notes are locked, so a link to ${k} inside them could not be looked for and is still there if there is one: ${r.not_checked.join(", ")}.`:""))}
+function noteLock(k){noteDo(k,"lock",{},`${k} is locked.`)}
+async function noteUnprotect(k){
+  const pw=await ask({title:`Take the password off ${k}`,text:"It will be kept as plain text again.",label:"Its password",password:true,ok:"Take it off"});
+  if(pw)noteDo(k,"unprotect",{password:pw},`The password is off ${k}.`)}
+function ctxRename(){
+  ctxOpen(...CTXXY,`<div class="hd">Rename ${h(CTXK)}</div><div class="form">
+    <label for="ctxname" style="position:absolute;width:1px;height:1px;overflow:hidden">New name</label>
+    <input id="ctxname" value="${h(CTXK)}">
+    <button class="sm primary" onclick="doRename()">Rename</button> <button class="sm" onclick="ctxClose()">Cancel</button>
+    <div class="faint" style="margin-top:8px;line-height:1.45">Every note that links to it follows the new name.</div></div>`);
+  const i=$("ctxname");i.focus();i.select();i.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();doRename()}}}
+async function doRename(){
+  const old=CTXK,to=($("ctxname").value||"").trim();
+  if(!to||to===old)return ctxClose();
+  try{const r=await POST(`/admin/projects/${encodeURIComponent(CURPRO)}/refs/${encodeURIComponent(old)}/rename`,{to});
+    ctxClose();
+    if(NET.pos[old]){NET.pos[r.to]=NET.pos[old];delete NET.pos[old]}
+    if(NET.sel===old)NET.sel=r.to;NET.hi=null;
+    await reloadPro();
+    notice(`Renamed ${old} to ${r.to}.`+((r.pages||[]).length?` ${r.pages.length} note${r.pages.length===1?"":"s"} followed: ${r.pages.join(", ")}.`:""))}
+  catch(e){notice("Not renamed: "+e.message,true)}}
+function ctxReplace(){
+  const opts=noteOpts(CTXK);
+  if(!opts)return ctxOpen(...CTXXY,`<div class="hd">There is no other note in this ProSys to put in its place.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">Replace ${h(CTXK)} with</div><div class="form">
+    <label for="ctxwith" style="position:absolute;width:1px;height:1px;overflow:hidden">The note to put in its place</label>
+    <select id="ctxwith">${opts}</select>
+    <button class="sm primary" onclick="doReplace()">Replace</button> <button class="sm" onclick="ctxClose()">Cancel</button>
+    <div class="faint" style="margin-top:8px;line-height:1.45">Every link to ${h(CTXK)} will point to the note you pick.
+      ${h(CTXK)} itself is not deleted.</div></div>`)}
+async function doReplace(){
+  const old=CTXK,w=$("ctxwith").value;if(!w)return ctxClose();
+  try{const r=await POST(`/admin/projects/${encodeURIComponent(CURPRO)}/refs/${encodeURIComponent(old)}/replace`,{with:w});
+    ctxClose();NET.hi=null;if(NET.sel===old&&!r.kept)NET.sel=w;
+    await reloadPro();
+    notice(`${old} replaced with ${w} in ${r.pages.length} note${r.pages.length===1?"":"s"}: ${r.pages.join(", ")}.`+
+      (r.kept?` ${old} is still in the ProSys, with nothing pointing at it.`:""))}
+  catch(e){notice("Not replaced: "+e.message,true)}}
+
+/* in a note's text: the common editing items, plus Add ref */
+function textMenu(ev,k){
+  ev.preventDefault();const ta=$("enbody");
+  TASEL={s:ta.selectionStart,e:ta.selectionEnd,k};CTXXY=[ev.clientX,ev.clientY];
+  const has=TASEL.e>TASEL.s,it=(cmd,label,key,off)=>`<div class="it${off?" off":""}" onmousedown="event.preventDefault()"
+    ${off?"":`onclick="taCmd('${cmd}')"`}>${label}<kbd>${key}</kbd></div>`;
+  ctxOpen(...CTXXY,it("undo","Undo","Ctrl Z")+it("redo","Redo","Ctrl Y")+`<div class="sep"></div>`+
+    it("cut","Cut","Ctrl X",!has)+it("copy","Copy","Ctrl C",!has)+it("paste","Paste","Ctrl V")+
+    it("selectAll","Select all","Ctrl A")+`<div class="sep"></div>
+    <div class="it" onmousedown="event.preventDefault()" onclick="taRefMenu()">Add ref<kbd>▸</kbd></div>`)}
+function taBack(){const ta=$("enbody");if(!ta||!TASEL)return null;ta.focus();ta.setSelectionRange(TASEL.s,TASEL.e);return ta}
+function taInsert(text){
+  const ta=taBack();if(!ta)return;
+  let ok=false;try{ok=document.execCommand("insertText",false,text)}catch(e){}
+  if(!ok)ta.setRangeText(text,TASEL.s,TASEL.e,"end");
+  paintRefChips(TASEL.k)}
+function taCmd(cmd){
+  ctxClose();const ta=taBack();if(!ta)return;
+  if(cmd==="selectAll")return ta.select();
+  if(cmd==="paste"){
+    if(!(navigator.clipboard&&navigator.clipboard.readText))
+      return notice("Paste from this menu only works on this machine's own address. Press Ctrl V instead.",true);
+    return navigator.clipboard.readText().then(tx=>{if(tx)taInsert(tx)},
+      ()=>notice("The browser did not let the page read the clipboard. Press Ctrl V instead.",true))}
+  let ok=false;try{ok=document.execCommand(cmd)}catch(e){}
+  if(!ok)notice("The browser did not allow that from a menu. Use the keys shown beside it.",true);
+  paintRefChips(TASEL.k)}
+function taRefMenu(){
+  ctxOpen(...CTXXY,`<div class="hd">Add ref</div>
+    <div class="it" onmousedown="event.preventDefault()" onclick="taRefExisting()">Existing<kbd>▸</kbd></div>
+    <div class="it" onmousedown="event.preventDefault()" onclick="taRefNew()">New</div>`)}
+function taRefExisting(){
+  const opts=noteOpts(TASEL.k);
+  if(!opts)return ctxOpen(...CTXXY,`<div class="hd">There is no other note in this ProSys yet. Pick New.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">Add a ref to an existing note</div><div class="form">
+    <label for="ctxref" style="position:absolute;width:1px;height:1px;overflow:hidden">The note to link to</label>
+    <select id="ctxref">${opts}</select>
+    <button class="sm primary" onclick="doRefExisting()">Add</button> <button class="sm" onclick="ctxClose()">Cancel</button>
+    <div class="faint" style="margin-top:8px;line-height:1.45">Goes in where you right-clicked, and the note is saved so the line shows on the map.</div></div>`)}
+async function doRefExisting(){
+  const name=$("ctxref").value,k=TASEL.k;ctxClose();if(!name)return;
+  taInsert("[["+name+"]]");
+  await saveNode(k==="SYSTEM",k);
+  NET.hi={from:k,to:name};paintMap();
+  notice(`Linked to ${name} and saved.`)}
+function taRefNew(){ctxClose();netAddHere({k:TASEL.k,pos:TASEL.s})}
 function editProSysFromLoad(){const n=prosPicked().find(Boolean);if(!n)return;closeSheet("loadsheet");openProSys(n)}
 /* one ProSys per name in Model ID (his answer 2026-12-19: each name its own ProSys) */
 let PROSPICK=[];
@@ -1152,50 +2254,243 @@ async function reseedFor(id){
   if(!META)return;
   const declared=(META.model||{}).declared||{};
   (META.params||[]).forEach(p=>{SETVALS[p.key]=(p.key in declared)?declared[p.key]:p.default});
+  const m=MODELS.find(x=>x.id===id);
+  if(m){try{const s=await savedOver(m);for(const k in s.over)if(k in SETVALS)SETVALS[k]=s.over[k]}catch(e){}}
   renderKnobs()}
 
-async function openSettings(id){
-  SETMODEL=MODELS.find(m=>m.id===id)||PICK;if(!SETMODEL)return;
-  await loadMeta(SETMODEL.id);if(!META)return status("could not read the settings catalogue");
-  $("settitle").textContent=short(SETMODEL.id)+" — settings";
-  const mi=META.model||{};
-  SETVALS={};
-  (META.params||[]).forEach(p=>{SETVALS[p.key]=(mi.declared||{})[p.key]??p.default});
-  $("setprov").innerHTML=`
-    <div class="note good"><div>
-      <div style="font-weight:600;color:var(--fg)">These came from the model itself</div>
-      <div style="margin-top:3px">${h(mi.source||"no declared settings — using safe defaults")}.
-      Where the file said nothing, the closest known value for this model's family was used instead of a blank.</div>
-      ${(mi.repairs||[]).map(r=>`<div style="margin-top:5px;color:var(--gold)">${h(r)}</div>`).join("")}
-    </div></div>
-    ${mi.known_family===false?`<div class="note caution" style="margin-top:9px"><div>
-       <div style="font-weight:600;color:var(--fg)">We don't know this family</div>
-       <div style="margin-top:3px"><b>${h(SETMODEL.family)}</b> isn't one we have published settings for.
-       The values below are the safest general ones — they will work, but they are not tuned for this model.
-       If its page lists recommended settings, put them in and tick Remember.</div></div></div>`:""}
-    <div class="note caution" style="margin-top:9px"><div>
-      <div style="font-weight:600;color:var(--fg)">Change at your own risk</div>
-      <div style="margin-top:3px">The author tuned these. You can move anything, but a bad value shows up
-      as nonsense rather than an error.</div></div></div>`;
-  $("presets").innerHTML=Object.keys(META.presets||{}).map(f=>{
-    const mine=(mi.family||"").toLowerCase().indexOf(f)>=0;
-    return `<button class="sm${mine?" primary":""}" onclick="applyPreset('${a(f)}')">${h(f)}${mine?" ✓":""}</button>`}).join("");
-  paintSettings();openSheet("setsheet")}
+/* THE SETTINGS WINDOW (his order 2026-12-21: «this i want to look better. maybe radial dials? Plus the simple
+   explainers need to be better ... PLUS i want a learn more button that gives you more depth about the
+   setting. I also want it refacored to show things like context window, prosys project (so you can change
+   it) and separate items that you can change live and ones that require a reload. and i want auto save and
+   undo and reset.»)
+   SW holds the window's own state, apart from the chat's quick dials. `base` is what the model's maker gave;
+   `over` is only what was changed from that, and it is what gets saved: with the model's ProSys when it has
+   one (the server hands those values to every caller that sends none of its own), otherwise in this browser. */
+let SW=null,SWT=null,DRAG=null;
+const swKey=id=>"adonis.next.set."+id;
+function swEngine(m){return loadedEngines().find(e=>e.loaded_model===m.path)||null}
+function swProsysOf(e){if(!e)return "";const by=e.prosys_by_name||{};return ((CUR in by)?by[CUR]:e.prosys)||""}
+async function savedOver(m){
+  const pro=swProsysOf(swEngine(m));
+  if(pro)return {where:{kind:"prosys",name:pro},over:(await J("/admin/projects/"+encodeURIComponent(pro)+"/params")).params||{}};
+  let over={};try{over=JSON.parse(localStorage.getItem(swKey(m.id))||"{}")||{}}catch(e){}
+  return {where:{kind:"browser"},over}}
+const swVal=k=>(k in SW.over)?SW.over[k]:SW.base[k];
+const swP=k=>[...(META.params||[]),...(META.startup||[])].find(x=>x.key===k);
+function swState(msg,bad){const el=$("setstate");el.textContent=msg;el.style.color=bad?"var(--red)":""}
 
-function paintSettings(){
+async function openSettings(id){
+  const m=MODELS.find(x=>x.id===id)||PICK;if(!m)return;
+  await loadMeta(m.id);if(!META)return notice("The settings catalogue could not be read.",true);
+  let s;try{s=await savedOver(m)}catch(e){return notice("This model's saved settings could not be read: "+e.message,true)}
+  const declared=(META.model||{}).declared||{},base={};
+  (META.params||[]).forEach(p=>{const v=declared[p.key]??p.default;      // a file stores 0.95 as 0.949999988…
+    base[p.key]=(v===null||v===undefined)?v:(p.integer?Math.round(v):Number(Number(v).toFixed(4)))});
+  let ctxWant=null;try{ctxWant=JSON.parse(localStorage.getItem(swKey(m.id)+".ctx")||"null")}catch(e){}
+  SW={m,base,over:{...s.over},where:s.where,hist:[],ctxWant,more:{}};
+  paintSW();swState("");openSheet("setsheet")}
+function setClose(){if(SWT){clearTimeout(SWT);SWT=null;swSave()}closeSheet("setsheet")}
+
+/* ---- the dial: three quarters of a circle, dragged round, or moved with the arrow keys, or typed ---- */
+const hasDial=p=>p.lo!==null&&p.lo!==undefined&&p.hi!==null&&p.hi!==undefined;
+const dialWide=p=>(p.hi-p.lo)/(p.step||1)>2000;      // a very long range is laid out so its low end has room
+function dialFrac(p,v){
+  v=Math.max(p.lo,Math.min(p.hi,Number(v)));
+  return dialWide(p)?Math.log(v-p.lo+1)/Math.log(p.hi-p.lo+1):(v-p.lo)/((p.hi-p.lo)||1)}
+function dialValue(p,f){
+  if(f<=0.004)return p.lo;if(f>=0.996)return p.hi;
+  let v=dialWide(p)?p.lo+Math.exp(f*Math.log(p.hi-p.lo+1))-1:p.lo+f*(p.hi-p.lo);
+  const st=p.step||1;v=Math.round(v/st)*st;return Math.max(p.lo,Math.min(p.hi,v))}
+const dialPt=f=>{const r=(135+270*f)*Math.PI/180;return [40+30*Math.cos(r),40+30*Math.sin(r)]};
+function dialArc(f){
+  if(f<=0.001)return "";const [x0,y0]=dialPt(0),[x1,y1]=dialPt(f);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A30 30 0 ${270*f>180?1:0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`}
+const isOff=(p,v)=>p.off_value!==null&&p.off_value!==undefined&&Number(v)===Number(p.off_value);
+function moreHTML(p){
+  const facts=[`Can be ${p.lo===null||p.lo===undefined?"anything":fmt(p.lo)} to ${p.hi===null||p.hi===undefined?"no limit":fmt(p.hi)}`];
+  if(p.off_value!==null&&p.off_value!==undefined)facts.push(`off at ${fmt(p.off_value)}`);
+  if(p.zero_breaks)facts.push("0 breaks it");
+  if(SW&&SW.base[p.key]!==null&&SW.base[p.key]!==undefined)facts.push(`the maker's value for this model is ${fmt(SW.base[p.key])}`);
+  facts.push(`programs call it ${p.key}`);
+  return (p.more?`<p>${h(p.more)}</p>`:"")+(p.analogy?`<p><b style="color:var(--fg)">Think of it like this.</b> ${h(p.analogy)}</p>`:"")+
+    (p.try_this?`<p>${h(p.try_this)}</p>`:"")+`<p class="faint" style="margin:0">${facts.map(h).join(" · ")}</p>`}
+function dialHTML(p){
+  const v=swVal(p.key),has=hasDial(p),f=has?dialFrac(p,v):0,[dx,dy]=dialPt(f),open=!!SW.more[p.key];
+  return `<div class="dial${isOff(p,v)?" off":""}${p.key in SW.over?" chg":""}" id="dl-${p.key}">
+    ${has?`<svg class="dialsvg" viewBox="0 0 80 80" role="slider" tabindex="0" aria-label="${h(p.label)}"
+        aria-valuemin="${p.lo}" aria-valuemax="${p.hi}" aria-valuenow="${v}"
+        onpointerdown="dialDown(event,'${p.key}')" onpointermove="dialMove(event,'${p.key}')"
+        onpointerup="DRAG=null" onpointercancel="DRAG=null" onkeydown="dialKey(event,'${p.key}')">
+      <path class="trk" d="${dialArc(1)}"/><path class="arc" d="${dialArc(f)}"/>
+      <circle class="dot" cx="${dx.toFixed(2)}" cy="${dy.toFixed(2)}" r="5"/>
+      <text class="dv" x="40" y="45" text-anchor="middle">${h(fmt(v))}</text>
+      <text class="doff" x="40" y="60" text-anchor="middle">${isOff(p,v)?"off":""}</text></svg>`
+     :`<div class="dialsvg nodial" title="this one has no upper end, so it is typed">#</div>`}
+    <div class="dbody">
+      <div class="dtop"><label for="dn-${p.key}" class="nm">${h(p.label)}</label>
+        <input class="dnum" id="dn-${p.key}" type="number" step="${p.step}" value="${v}" onchange="swSet('${p.key}',this.value,':type')"></div>
+      <div class="why" id="dw-${p.key}">${h(p.what)}</div>
+      <button class="lm" id="db-${p.key}" aria-expanded="${open}" onclick="swMore('${p.key}')">${open?"Show less":"Learn more"}</button>
+      <div class="more" id="dm-${p.key}" style="display:${open?"block":"none"}">${moreHTML(p)}</div>
+    </div></div>`}
+function dialPaint(key,note){
+  const p=swP(key),box=$("dl-"+key);if(!p||!box)return;const v=swVal(key);
+  box.classList.toggle("off",isOff(p,v));box.classList.toggle("chg",key in SW.over);
+  const svg=box.querySelector("svg");
+  if(svg){const f=dialFrac(p,v),[dx,dy]=dialPt(f);
+    svg.setAttribute("aria-valuenow",v);svg.querySelector(".arc").setAttribute("d",dialArc(f));
+    const dot=svg.querySelector(".dot");dot.setAttribute("cx",dx.toFixed(2));dot.setAttribute("cy",dy.toFixed(2));
+    svg.querySelector(".dv").textContent=fmt(v);svg.querySelector(".doff").textContent=isOff(p,v)?"off":""}
+  $("dn-"+key).value=v;
+  const w=$("dw-"+key);w.textContent=note||p.what;w.classList.toggle("fix",!!note)}
+function dialAt(ev){
+  const r=ev.currentTarget.getBoundingClientRect();
+  let a=(Math.atan2(ev.clientY-(r.top+r.height/2),ev.clientX-(r.left+r.width/2))*180/Math.PI-135+720)%360;
+  if(a>270)a=a>315?0:270;return a/270}
+function dialDown(ev,key){ev.currentTarget.setPointerCapture(ev.pointerId);ev.currentTarget.focus();DRAG={key,f:null,n:Date.now()};dialMove(ev,key)}
+function dialMove(ev,key){
+  if(!DRAG||DRAG.key!==key)return;let f=dialAt(ev);
+  if(DRAG.f!==null&&Math.abs(f-DRAG.f)>0.6)f=DRAG.f<0.5?0:1;      // never jump across the gap at the bottom
+  DRAG.f=f;swSet(key,dialValue(swP(key),f),":drag"+DRAG.n)}
+function dialKey(ev,key){
+  const p=swP(key),st=p.step||1,v=Number(swVal(key));
+  const n={ArrowUp:v+st,ArrowRight:v+st,ArrowDown:v-st,ArrowLeft:v-st,PageUp:v+10*st,PageDown:v-10*st,Home:p.lo,End:p.hi}[ev.key];
+  if(n===undefined)return;ev.preventDefault();swSet(key,n,":key")}
+function swMore(key){
+  SW.more[key]=!SW.more[key];const open=SW.more[key];
+  $("dm-"+key).style.display=open?"block":"none";$("db-"+key).textContent=open?"Show less":"Learn more";$("db-"+key).setAttribute("aria-expanded",open)}
+
+/* ---- changing, saving by itself, undo, reset ---- */
+function swHist(tag){
+  const now=Date.now(),last=SW.hist[SW.hist.length-1];
+  if(last&&last.tag===tag&&(DRAG||now-last.t<900)){last.t=now;return}   // one drag is one step back, not hundreds
+  SW.hist.push({tag,t:now,over:{...SW.over},ctxWant:SW.ctxWant});if(SW.hist.length>200)SW.hist.shift();
+  $("setundo").disabled=false}
+function swSet(key,raw,tag){
+  const p=(META.params||[]).find(x=>x.key===key);if(!p)return;
+  let v=Number(raw),note="";if(!isFinite(v))return dialPaint(key);
+  if(p.lo!==null&&p.lo!==undefined&&v<p.lo){v=p.lo;note=`${p.label} cannot go below ${fmt(p.lo)}.`}
+  if(p.hi!==null&&p.hi!==undefined&&v>p.hi){v=p.hi;note=`${p.label} stops at ${fmt(p.hi)}.`}
+  if(p.zero_breaks&&v===0){v=p.step||1;note=`${p.label} cannot be 0: that breaks the pick. ${fmt(p.off_value??1)} is what switches it off.`}
+  v=p.integer?Math.round(v):Number(v.toFixed(4));
+  if(v===swVal(key))return dialPaint(key,note);
+  swHist("k:"+key+(tag||""));
+  if(v===SW.base[key])delete SW.over[key];else SW.over[key]=v;
+  dialPaint(key,note);swCount();swSaveSoon()}
+function swCount(){
+  const n=Object.keys(SW.over).filter(k=>k in SW.base).length,el=$("swcount");
+  if(el)el.textContent=n?`${n} changed from the maker's values`:"all at the maker's values"}
+function swSaveSoon(ms){swState("saving…");clearTimeout(SWT);SWT=setTimeout(()=>{SWT=null;swSave()},ms===undefined?500:ms)}
+async function swSave(){
+  if(!SW)return;const w=SW.where,sent={...SW.over};
+  try{
+    if(w.kind==="prosys"){
+      const r=await POST("/admin/projects/"+encodeURIComponent(w.name)+"/params",{params:sent});
+      const lost=Object.keys(sent).filter(k=>!(k in (r.params||{})));
+      if(lost.length)throw new Error("the ProSys could not hold "+lost.join(", "))}
+    else if(Object.keys(sent).length)localStorage.setItem(swKey(SW.m.id),JSON.stringify(sent));
+    else localStorage.removeItem(swKey(SW.m.id));
+    if(SW.ctxWant)localStorage.setItem(swKey(SW.m.id)+".ctx",JSON.stringify(SW.ctxWant));
+    else localStorage.removeItem(swKey(SW.m.id)+".ctx");
+    swState("saved "+new Date().toLocaleTimeString());
+    if(SW.m.id===currentModelId()){(META.params||[]).forEach(p=>{SETVALS[p.key]=swVal(p.key)});renderKnobs()}}
+  catch(e){swState("NOT saved: "+e.message,true);notice("These settings were NOT saved: "+e.message,true)}}
+async function setUndo(){
+  const x=SW.hist.pop();if(!x)return;
+  if(x.role)await swRole(x.role.what,x.role.val,true);
+  else{SW.over=x.over;SW.ctxWant=x.ctxWant;paintSW();swSaveSoon(0)}
+  $("setundo").disabled=!SW.hist.length}
+function setReset(){
+  const n=Object.keys(SW.over).length,w=SW.where;
+  if(!n&&!SW.ctxWant)return swState("already at the maker's values");
+  if(!confirm(`Reset puts every dial back to the values the model's maker gave`+
+    (w.kind==="prosys"?`, and takes the ${n} saved value${n===1?"":"s"} out of the ProSys ${w.name}`:"")+
+    `.\n\nUndo brings them back for as long as this page stays open.`))return;
+  swHist("reset"+Date.now());SW.over={};SW.ctxWant=null;paintSW();swSaveSoon(0)}
+function swPreset(fam){
+  const pre=(META.presets||{})[fam];if(!pre)return;
+  swHist("preset"+Date.now());
+  for(const k in pre.params)if(k in SW.base){if(pre.params[k]===SW.base[k])delete SW.over[k];else SW.over[k]=pre.params[k]}
+  paintSW();swSaveSoon(0)}
+/* its ProSys and its memory bank, changed while it runs (the same door the bar at the top uses) */
+async function swRole(what,val,fromUndo){
+  const e=swEngine(SW.m);if(!e)return;
+  const old=what==="prosys"?swProsysOf(e):(e.memory_store||"");
+  const body={};body[what]=val||"none";if(what==="prosys"&&namesOf(e).length>1&&hasName(e,CUR))body.as=CUR;
+  try{
+    if(SWT){clearTimeout(SWT);SWT=null;await swSave()}
+    await POST(`/admin/engines/${encodeURIComponent(e.name)}/role`,body);await refreshEngines();BARLOCK=false;renderInForce();
+    if(!fromUndo){SW.hist.push({tag:"role"+Date.now(),t:Date.now(),role:{what,val:old}});$("setundo").disabled=false}
+    if(what==="prosys"){const s=await savedOver(SW.m);SW.over={...s.over};SW.where=s.where}
+    paintSW();swState("changed, no restart");
+    notice(`${what==="prosys"?"ProSys":"Memory bank"} is now ${val||"none"}. No restart: it applies from the next message.`)}
+  catch(ex){notice("Not changed: "+ex.message,true);paintSW()}}
+function swCtx(raw){
+  const p=swP("ctx")||{lo:512,hi:1048576},e=swEngine(SW.m);let v=Math.round(Number(raw));
+  if(!isFinite(v)||!v)return paintSW();
+  v=Math.max(p.lo,Math.min(p.hi,v));
+  swHist("ctx"+Date.now());SW.ctxWant=(e&&v===e.loaded_ctx)?null:v;paintSW();swSaveSoon(0)}
+function swRestart(){
+  const want=SW.ctxWant,id=SW.m.id;setClose();openLoad(id);if(want)$("lctx").value=want}
+
+function paintSW(){
+  const m=SW.m,e=swEngine(m),mi=META.model||{},w=SW.where,startup=k=>(META.startup||[]).find(x=>x.key===k)||{};
+  $("settitle").textContent=short(m.id)+" · settings";$("setundo").disabled=!SW.hist.length;
   const groups=["everyday","repetition","rare"];
-  $("setbody").innerHTML=groups.map(g=>{
-    const ps=(META.params||[]).filter(p=>p.group===g);
-    return `<div><div class="sect" style="margin-bottom:10px">${h(META.groups[g])}</div>
-      ${ps.map(p=>knobHTML(p)).join("")}</div>`}).join("")
-    +`<div style="grid-column:span 3">
-        <div class="note caution"><div>
-          <div style="font-weight:600;color:var(--fg)">These need the model to restart</div>
-          <div style="margin-top:3px">${(META.startup||[]).map(p=>h(p.label)).join(" · ")} —
-          change them on the Start dialog.</div></div></div>
-        <div class="faint" style="margin-top:10px">
-          <b style="color:var(--greenLt)">0 means off, safely:</b> ${(META.zero_is_off||[]).map(h).join(", ")}<br>
-          <b style="color:#E98A9C">0 breaks these — off is 1.0:</b> ${(META.zero_breaks||[]).map(h).join(", ")}</div></div>`}
+  const sel=(id,label,names,cur,what)=>`<div style="flex:1 1 260px;min-width:0"><label for="${id}" style="font-weight:600">${label}</label>
+    <select id="${id}" style="width:100%;margin-top:6px" onchange="swRole('${what}',this.value)"><option value="">None</option>
+      ${names.map(n=>`<option value="${h(n)}"${n===cur?" selected":""}>${h(n)}</option>`).join("")}</select></div>`;
+  const pro=swProsysOf(e),ctx=startup("ctx"),nowCtx=e?e.loaded_ctx:null,wantCtx=SW.ctxWant||nowCtx||m.context_length||"";
+  const fact=(k,v)=>v===null||v===undefined||v===""?"":`<div><span class="faint">${h(k)}</span><br><b>${h(String(v))}</b></div>`;
+  $("setbody").innerHTML=`
+    <div class="dim" style="font-size:13px;line-height:1.55">${w.kind==="prosys"
+      ?`Every change is saved as you make it, with the ProSys <b style="color:var(--fg)">${h(w.name)}</b>: any program talking to a model that uses ${h(w.name)} gets these values unless it sends its own.`
+      :`Every change is saved as you make it, in this browser, for this model, and the chat here uses it. ${e?"This model has no ProSys":"This model is not running, so it has no ProSys"}, and a ProSys is where settings are kept for other programs: they get the maker's values unless they send their own.`}</div>
+
+    <div class="swpart"><h2>Change these while it runs</h2>
+      <div class="faint" style="margin-top:3px">They apply from the next message. Nothing restarts.</div>
+      ${e?`<div class="row" style="margin-top:13px;gap:14px;align-items:flex-end;flex-wrap:wrap">
+          ${sel("swpros",namesOf(e).length>1&&hasName(e,CUR)?`ProSys project, for the name ${h(CUR)}`:"ProSys project",PROS.map(x=>x.name),pro,"prosys")}
+          ${pro?`<button class="sm" onclick="setClose();openProSys('${a(pro)}')" title="open this ProSys's map">Map</button>`:""}
+          ${sel("swmem","Memory bank",STORES.map(x=>x.name),e.memory_store||"","memory")}</div>`
+        :`<div class="faint" style="margin-top:11px">Its ProSys project and memory bank are chosen when it starts: it is not running.</div>`}
+      <div class="row" style="margin-top:16px;gap:8px;flex-wrap:wrap"><span class="sect">Maker's sets</span>
+        ${Object.keys(META.presets||{}).map(f=>{const mine=(mi.family||"").toLowerCase().indexOf(f)>=0;
+          return `<button class="sm${mine?" primary":""}" onclick="swPreset('${a(f)}')" title="${h(((META.presets||{})[f]||{}).source||"")}">${h(f)}${mine?" ✓":""}</button>`}).join("")}
+        <span class="faint" id="swcount" style="margin-left:auto"></span></div>
+      <div class="faint" style="margin-top:7px;line-height:1.5">The maker's values for this model: ${h(mi.source||"none declared, so safe general ones are used")}.
+        ${(mi.repairs||[]).map(r=>`<span style="color:var(--gold)">${h(r)}</span>`).join(" ")}
+        ${mi.known_family===false?`<span style="color:var(--amber)">This family (${h(m.family)}) is not one with published settings, so these are the safest general ones, not tuned for it.</span>`:""}
+        A bad value shows up as nonsense in the answers rather than as an error; Reset brings the maker's values back.</div>
+      ${groups.map(g=>`<div class="sect" style="margin:16px 0 9px">${h((META.groups||{})[g]||g)}</div>
+        <div class="dials">${(META.params||[]).filter(p=>p.group===g).map(dialHTML).join("")}</div>`).join("")}
+    </div>
+
+    <div class="swpart"><h2>These need the model started again</h2>
+      <div class="faint" style="margin-top:3px">They are fixed at the moment a model starts. Nothing restarts by itself: set them here, then press the button.</div>
+      <div class="dials" style="margin-top:13px">
+        <div class="dial${SW.ctxWant?" chg":""}"><div class="dbody">
+          <div class="dtop"><label for="swctx" class="nm">${h(ctx.label||"Context window")}</label>
+            <input class="dnum" id="swctx" type="number" step="1024" style="width:120px" value="${wantCtx}" onchange="swCtx(this.value)"></div>
+          <div class="why">${h(ctx.what||"How much text it can hold in view at once, counted in tokens.")}</div>
+          <div class="why">${nowCtx?`Running with <b style="color:var(--fg)">${nowCtx.toLocaleString()}</b> tokens. `:""}${m.context_length?`The file was trained for ${m.context_length.toLocaleString()}.`:""}
+            ${SW.ctxWant&&m.context_length&&SW.ctxWant>m.context_length?`<span style="color:var(--amber)"> ${SW.ctxWant.toLocaleString()} is past what the file was trained for.</span>`:""}</div>
+          ${SW.ctxWant?`<div class="why" style="color:var(--amber)">Waiting for a restart: ${SW.ctxWant.toLocaleString()} tokens is kept here${nowCtx?`, and it is still running with ${nowCtx.toLocaleString()}`:""}.</div>`:""}
+          <button class="lm" id="db-ctx" aria-expanded="${!!SW.more.ctx}" onclick="swMore('ctx')">${SW.more.ctx?"Show less":"Learn more"}</button>
+          <div class="more" id="dm-ctx" style="display:${SW.more.ctx?"block":"none"}">${moreHTML({...ctx,key:"ctx"})}</div></div></div>
+        <div class="dial"><div class="dbody"><div class="nm" style="font-size:13.5px;font-weight:600">${e?"How it was started":"Not running"}</div>
+          ${e?`<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 16px;margin-top:8px;font-size:12.5px">
+            ${fact("Runs on",e.name)}${fact("Thinks first",e.loaded_reasoning)}
+            ${fact("Thinking budget",e.loaded_reasoning_budget===null||e.loaded_reasoning_budget===undefined?"":e.loaded_reasoning_budget<0?"no limit":e.loaded_reasoning_budget.toLocaleString()+" tokens")}
+            ${fact("Conversations at once",e.slots)}${fact("Looks after its own context",e.manage_context?"yes":"no")}
+            ${fact("Answers to",namesOf(e).join(", "))}</div>`
+           :`<div class="why">These are chosen in the Start dialog.</div>`}
+          <div class="why" style="margin-top:8px">${h(startup("reasoning_budget").what||"")}</div></div></div>
+      </div>
+      <div class="row" style="margin-top:13px"><button class="sm primary" onclick="swRestart()">${e?"Start it again with these…":"Open the Start dialog…"}</button>
+        <span class="faint">Opens the Start dialog${SW.ctxWant?" with the context window filled in":""}. Nothing happens until you press Start there.</span></div>
+    </div>`;
+  swCount()}
 
 function knobHTML(p){
   const v=SETVALS[p.key];
@@ -1229,20 +2524,6 @@ function setKnob(key,raw,el){
            el.value=SETVALS[key]}
   else box.classList.remove("fix")}
 
-function applyPreset(fam){
-  const pre=(META.presets||{})[fam];if(!pre)return;
-  for(const k in pre.params)if(k in SETVALS)SETVALS[k]=pre.params[k];
-  paintSettings();status(`loaded the ${fam} preset — ${h(pre.source||"")}`)}
-
-async function saveSettings(){
-  if(!SETMODEL)return;
-  if(!$("setremember").checked){closeSheet("setsheet");
-    return status("kept for this conversation only")}
-  try{await POST("/admin/projects/"+encodeURIComponent(currentProsys()||"")+"/params",{params:SETVALS})}
-  catch(e){/* no prosys bound: settings still apply per request */}
-  closeSheet("setsheet");status("settings saved")}
-function currentProsys(){const e=loadedEngines()[0];return e&&e.prosys}
-
 /* tooltips ------------------------------------------------------------ */
 document.addEventListener("mouseover",e=>{
   const el=e.target.closest("[data-tip]");const tip=$("tip");
@@ -1264,13 +2545,13 @@ document.addEventListener("mouseover",e=>{
 
 /* ---------- chat ---------- */
 function chatWith(id){CUR=id;go("chat");renderInForce();reseedFor(currentModelId());$("prompt").focus()}
-function newChat(){MSGS=[];ATT=[];attPaint();$("chatscroll").innerHTML="";status("new conversation")}
+function newChat(){MSGS=[];ATT=[];attPaint();$("chatscroll").innerHTML="";THREAD=null;if(THREADS)paintThreads();status("new conversation")}
 
 /* file intake --------------------------------------------------------- */
 /* Every file goes through the server's one door (/admin/intake): it sorts the file by its bytes, blocks a
    picture or audio when the running model does not take it, and reads a document into text. */
 let ATT=[],ATTBUSY=0;
-function curEngine(){return loadedEngines().find(x=>servingId(x)===CUR)||loadedEngines()[0]}
+function curEngine(){return loadedEngines().find(x=>hasName(x,CUR))||loadedEngines()[0]}
 const kb=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
 function attLabel(f){
   if(!f.ok)return f.why;
@@ -1326,25 +2607,61 @@ function attContent(text,files){
     const fs=[...((e.clipboardData||{}).files||[])];
     if(fs.length){e.preventDefault();attTake(fs)}})})();
 
+/* The bar at the top of every page: the running model, its ProSys and its memory bank, each
+   changed right there with no restart (his words 2026-12-21: «some stuff that should be easily
+   accessible... isnt. like changing prosys projects»). */
+const namesOf=x=>(x.serving_ids&&x.serving_ids.length?x.serving_ids:[servingId(x)]);
+const hasName=(x,n)=>namesOf(x).indexOf(n)>=0;
+function prosysNow(e){const by=e.prosys_by_name||{};return (CUR in by?by[CUR]:e.prosys)||""}
+async function setRole(what,val){
+  const e=curEngine();if(!e)return notice("Nothing is running.",true);
+  const body={};body[what]=val||"none";
+  if(what==="prosys"&&namesOf(e).length>1)body.as=CUR;
+  try{await POST(`/admin/engines/${encodeURIComponent(e.name)}/role`,body);
+    await refreshEngines();BARLOCK=false;renderInForce();
+    if(TAB==="prosys"){renderProList();paintNet()}
+    if(TAB==="memory"){renderBanks();paintBank()}
+    if(TAB==="models")renderModels();
+    notice(what==="prosys"?`ProSys for ${CUR} is now ${val||"none"}. No restart: it applies from the next message.`
+                          :`Memory bank for ${servingNames(e)} is now ${val||"none"}. No restart: it applies from the next message.`)}
+  catch(err){BARLOCK=false;renderInForce();notice("Not changed: "+err.message,true)}}
+let BARLOCK=false;
 function renderInForce(){
-  const up=loadedEngines();
+  const up=loadedEngines(),bar=$("runbar");
   if(!up.length){
-    $("inforce").innerHTML=`<span style="color:var(--gold)">Nothing is running —
-      <b style="cursor:pointer;text-decoration:underline" onclick="go('models')">start a model</b> to begin.</span>`;
-    $("send").disabled=true;return}
-  if(!CUR||!up.some(e=>servingId(e)===CUR))CUR=servingId(up[0]);
-  const e=up.find(x=>servingId(x)===CUR)||up[0];
+    bar.innerHTML=`<span style="color:var(--gold);font-size:13px">Nothing is running —
+      <b style="cursor:pointer;text-decoration:underline" onclick="go('models')">start a model</b></span>`;
+    $("send").disabled=true;$("chatwho").textContent="start a model to begin";$("ctxuse").textContent="";return}
+  if(!CUR||!up.some(e=>hasName(e,CUR)))CUR=servingId(up[0]);
+  const e=up.find(x=>hasName(x,CUR))||up[0];
   $("send").disabled=false;
-  const opts=up.map(x=>`<option value="${h(servingId(x))}"${servingId(x)===CUR?" selected":""}>${h(servingId(x))}</option>`).join("");
-  $("inforce").innerHTML=`
-    <select onchange="CUR=this.value;renderInForce()" style="padding:6px 9px">${opts}</select>
-    <span class="faint">${h(short(e.loaded_model))} · ${h(e.name)}</span>
-    <span class="faint">ProSys <b style="color:${e.prosys?"var(--violetLt)":"var(--faint)"}">${h(e.prosys||"none")}</b></span>
-    <span class="faint">Memory <b style="color:${e.memory_store?"var(--greenLt)":"var(--faint)"}">${h(e.memory_store||"none")}</b></span>
-    <span style="margin-left:auto"></span>
-    <button class="sm" onclick="openSettings('${a((MODELS.find(m=>m.path===e.loaded_model)||{}).id||"")}')">Settings</button>`;
+  const pro=prosysNow(e),mem=e.memory_store||"";
+  $("chatwho").textContent=`talking to ${CUR}`+(pro?` · ProSys ${pro}`:" · no ProSys")+(mem?` · memory ${mem}`:"");
   const used=MSGS.reduce((n,m)=>n+msgChars(m),0)/4;
-  $("ctxuse").textContent=e.loaded_ctx?`about ${Math.round(used).toLocaleString()} of ${e.loaded_ctx.toLocaleString()} used`:""}
+  $("ctxuse").textContent=e.loaded_ctx?`about ${Math.round(used).toLocaleString()} of ${e.loaded_ctx.toLocaleString()} used`:"";
+  /* a redraw would close a list he has open */
+  if(BARLOCK||(bar.contains(document.activeElement)&&document.activeElement.tagName==="SELECT"))return;
+  const all=up.flatMap(namesOf);
+  const who=all.length>1
+    ?`<select title="which running model this bar and the chat talk to" onchange="CUR=this.value;this.blur();renderInForce();if(TAB==='chat')reseedFor(currentModelId())">${
+        all.map(n=>`<option value="${h(n)}"${n===CUR?" selected":""}>${h(n)}</option>`).join("")}</select>`
+    :`<b>${h(CUR)}</b>`;
+  const opt=(v,cur)=>`<option value="${h(v)}"${v===cur?" selected":""}>${h(v)}</option>`;
+  const mid=(MODELS.find(m=>m.path===e.loaded_model)||{}).id||"";
+  bar.innerHTML=`
+    <span class="chip" title="${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()}"><span class="dot up"></span>${who}
+      <span class="faint" style="max-width:22ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(e.name)}</span></span>
+    <span class="chip" title="its standing instructions. Change it here: no restart.">ProSys
+      <select onfocus="BARLOCK=true" onblur="BARLOCK=false" onchange="this.blur();setRole('prosys',this.value)" style="color:${pro?"var(--violetLt)":"var(--faint)"}">
+        <option value="">none</option>${PROS.map(p=>opt(p.name,pro)).join("")}</select>
+      ${pro?`<button class="sm" title="open this ProSys's map" onclick="openProSys('${a(pro)}')">Map</button>`:""}</span>
+    <span class="chip" title="the notebook it reads from and writes to. Change it here: no restart.">Memory
+      <select onfocus="BARLOCK=true" onblur="BARLOCK=false" onchange="this.blur();setRole('memory',this.value)" style="color:${mem?"var(--greenLt)":"var(--faint)"}">
+        <option value="">none</option>${STORES.map(s=>opt(s.name,mem)).join("")}</select>
+      ${mem?`<button class="sm" title="open this memory bank" onclick="openBank('${a(mem)}')">Open</button>`:""}</span>
+    <button class="sm" onclick="openSettings('${a(mid)}')" title="every setting of this model">Settings</button>
+    <button class="sm" onclick="clearContext('${a(e.name)}')" title="forget the conversation without reloading the model">Clear context</button>
+    <button class="sm danger" onclick="if(confirm('Stop ${a(h(servingNames(e)))}?\\n\\nIt unloads. Starting it again takes as long as it did the first time.'))unload('${a(e.name)}')">Stop</button>`}
 
 function bubble(cls,txt){const d=document.createElement("div");d.className="msg "+cls;
   d.textContent=txt;$("chatscroll").appendChild(d);d.scrollIntoView({block:"end"});return d}
@@ -1408,6 +2725,7 @@ async function send(){
     if(e.name==="AbortError")status("stopped");
     else (out||bubble("","")).textContent="⚠ "+e.message}
   SENDING=false;ABORT=null;$("send").style.display="";$("stop").style.display="none";
+  threadSave();
   renderInForce();$("prompt").focus()}
 
 function receipt(secs){
@@ -1429,27 +2747,53 @@ function renderKnobs(){
   $("knobs").innerHTML=ps.map(p=>knobHTML(p)).join("")
     +`<button class="sm" style="width:100%;margin-top:6px"
         onclick="openSettings(currentModelId())">All ${(META.params||[]).length} settings</button>`}
-function currentModelId(){const e=loadedEngines().find(x=>servingId(x)===CUR)||loadedEngines()[0];
+function currentModelId(){const e=loadedEngines().find(x=>hasName(x,CUR))||loadedEngines()[0];
   return e?((MODELS.find(m=>m.path===e.loaded_model)||{}).id||""):""}
 function knobVals(){const o={};for(const k in SETVALS)if(SETVALS[k]!==null&&SETVALS[k]!==undefined)o[k]=SETVALS[k];return o}
 
 /* ---------- activity: the log, live ---------- */
 let LSRC="model",LSEQ=0,LPAUSE=false,LROWS=[],LTIMER=null;
+/* One block per reply (the log holds a line for every few words as they are written), a search box
+   and a filter by kind. */
+let LKIND="all";
+const LKINDS=[["all","All"],["in","Asked"],["think","Thinking"],["say","Said"],["call","Tool calls"],["err","Errors"]];
+function logKind(m){return m.startsWith("▶ IN")?"in":m.startsWith("… THINK")?"think":m.startsWith("◀ SAY")?"say":
+  m.startsWith("⚙ CALL")?"call":m.startsWith("·")?"note":"other"}
+function logBlocks(){
+  const out=[];
+  for(const r of LROWS){
+    const m=r.msg||"",k=LSRC==="model"?logKind(m):"other";
+    if(k==="say"||k==="think"){
+      const nl=m.indexOf("\n"),head=nl<0?m:m.slice(0,nl),body=nl<0?"":m.slice(nl+1),last=out[out.length-1];
+      if(last&&last.k===k&&last.head===head){last.body+=body;last.t2=r.t;last.n++;continue}
+      out.push({k,head,body,t:r.t,t2:r.t,n:1,level:r.level});continue}
+    out.push({k,head:"",body:m,t:r.t,t2:r.t,n:1,level:r.level})}
+  return out}
+function logKindPick(k){LKIND=k;logRender()}
+function logSave(){window.open("/admin/logs/export?source="+encodeURIComponent(LSRC)+"&limit=5000","_blank")}
 function logRender(){
   const b=$("logbody");if(!b)return;
+  $("logkinds").innerHTML=(LSRC==="model"?LKINDS:[LKINDS[0],LKINDS[5]]).map(([k,l])=>
+    `<button class="${LKIND===k?"on":""}" onclick="logKindPick('${k}')">${l}</button>`).join("");
   const stuck=b.scrollTop+b.clientHeight>=b.scrollHeight-30;
-  b.innerHTML=LROWS.slice(-900).map(r=>{
-    const m=r.msg||"";let col="inherit";
-    if(m.startsWith("▶ IN"))col="var(--blue)";
-    else if(m.startsWith("… THINK"))col="var(--dim)";
-    else if(m.startsWith("◀ SAY"))col="var(--greenLt)";
-    else if(m.startsWith("⚙ CALL"))col="var(--gold)";
-    else if(m.startsWith("· speed"))col="var(--amber)";
-    else if(r.level==="ERROR")col="#E98A9C";
-    const t=r.t?new Date(r.t*1000).toLocaleTimeString():"";
-    return `<div style="color:${col};white-space:pre-wrap;word-break:break-word">`
-      +`<span style="opacity:.5">${h(t)}</span> ${h(m)}</div>`}).join("")
-    ||`<div class="faint">nothing yet — send a message and watch it arrive</div>`;
+  const q=(($("logq")||{}).value||"").trim().toLowerCase();
+  const col={in:"var(--blue)",think:"var(--dim)",say:"var(--greenLt)",call:"var(--gold)"};
+  const tm=t=>t?new Date(t*1000).toLocaleTimeString():"";
+  paintLogSources();
+  const who=LSRC==="model"?(($("logwho")||{}).value||""):"";
+  const blocks=logBlocks().filter(x=>
+    (!who||(x.head+"\n"+x.body.split("\n")[0]).indexOf(who)>=0)&&
+    (LKIND==="all"||(LKIND==="err"?x.level==="ERROR":x.k===LKIND))&&
+    (!q||(x.head+"\n"+x.body).toLowerCase().indexOf(q)>=0)).slice(-400);
+  b.innerHTML=blocks.map(x=>{
+    if(x.k==="say"||x.k==="think"){
+      const secs=Math.round((x.t2||0)-(x.t||0));
+      return `<div class="logblk"><div class="hd">${h(tm(x.t))} · ${h(x.head)}${secs>0?" · written over "+secs+" s":""}</div>`
+        +`<div class="bd" style="color:${col[x.k]}">${h(ltrimNl(x.body))}</div></div>`}
+    const c=x.level==="ERROR"?"#E98A9C":x.body.startsWith("· speed")?"var(--amber)":(col[x.k]||"inherit");
+    return `<div style="color:${c};white-space:pre-wrap;word-break:break-word;margin:0 0 6px">`
+      +`<span style="opacity:.5">${h(tm(x.t))}</span> ${h(x.body)}</div>`}).join("")
+    ||`<div class="faint">${LROWS.length?"nothing matches":"nothing yet — send a message and watch it arrive"}</div>`;
   if(stuck)b.scrollTop=b.scrollHeight;
   const sp=[...LROWS].reverse().find(r=>(r.msg||"").startsWith("· speed"));
   $("livespeed").textContent=sp?sp.msg.split("· speed ").pop():"";
@@ -1464,7 +2808,7 @@ async function logPoll(){
       const d=await J(inc?`/admin/logs?source=${want}&after=${LSEQ}&limit=400`
                         :`/admin/logs?source=${encodeURIComponent(want)}&limit=400`);
       if(want===LSRC){
-        if(inc){if(d.lines&&d.lines.length){LROWS=LROWS.concat(d.lines).slice(-900);
+        if(inc){if(d.lines&&d.lines.length){LROWS=LROWS.concat(d.lines).slice(-4000);
           LSEQ=d.last_seq||LSEQ;logRender()}}
         else{LROWS=d.lines||[];logRender()}}
     }catch(e){}}
@@ -1649,6 +2993,11 @@ function commands(){
     {t:"Go to Models",f:()=>go("models")},
     {t:"Go to ProSys",f:()=>go("prosys")},
     {t:"Go to Activity — see what it's doing",f:()=>go("activity")},
+    {t:"Go to Memory — banks a model reads and writes",f:()=>go("memory")},
+    {t:"Go to Tests — model test and speed test",f:()=>go("tests")},
+    {t:"Go to Server and network",f:()=>go("server")},
+    {t:"Find other AdonisLLM installs on the network",f:()=>{go("server");netFind()}},
+    {t:"Find a model to download",f:()=>openGet()},
     {t:"New conversation",f:newChat},
     {t:"Clear context (keep the model loaded)",f:()=>clearContext()},
     {t:"New ProSys",f:()=>newProSys()},
@@ -1697,9 +3046,286 @@ async function shutdownServer(){
     +'color:#8B9BB4;font:15px system-ui">AdonisLLM has shut down. Start it again with <code '
     +'style="background:#1c2233;padding:2px 8px;border-radius:5px;margin-left:6px">adonisllm</code></div>'}
 
+/* =====================================================================
+   THE PROPOSED LAYOUT (2026-12-21). Everything above is the console as it
+   was; what follows is what the new frame adds.
+   ===================================================================== */
+function ltrimNl(s){let i=0;while(s[i]==="\n")i++;return s.slice(i)}
+function copyText(t){
+  const done=()=>notice("Copied: "+t);
+  if(navigator.clipboard&&window.isSecureContext)return navigator.clipboard.writeText(t).then(done,()=>notice("Could not copy. The address is: "+t,true));
+  const x=document.createElement("textarea");x.value=t;x.style.position="fixed";x.style.opacity="0";
+  document.body.appendChild(x);x.select();let ok=false;try{ok=document.execCommand("copy")}catch(e){}
+  x.remove();ok?done():notice("Could not copy. The address is: "+t,true)}
+
+/* ---------- chat: sampling opens as a drawer ---------- */
+let KNOBS=false;try{KNOBS=localStorage.getItem("adonis.next.knobs")==="1"}catch(e){}
+function paintKnobCol(){$("knobcol").style.display=KNOBS?"":"none";$("knobbtn").classList.toggle("on",KNOBS)}
+function toggleKnobs(){KNOBS=!KNOBS;try{localStorage.setItem("adonis.next.knobs",KNOBS?"1":"0")}catch(e){};paintKnobCol()}
+
+/* ---------- tests: a page of its own, so a run goes on while he works elsewhere ---------- */
+let TTAB="model",MTWATCH=true,MTWAS=false;
+function paintTestTab(){
+  $("tests-model").style.display=TTAB==="model"?"flex":"none";
+  $("tests-speed").style.display=TTAB==="speed"?"flex":"none";
+  $("tt-model").classList.toggle("on",TTAB==="model");$("tt-speed").classList.toggle("on",TTAB==="speed");
+  $("mtctl").style.display=TTAB==="model"?"":"none";$("mttitle").style.display=TTAB==="model"?"":"none"}
+function testTab(k){TTAB=k;paintTestTab();k==="speed"?boxLoad():enterTests()}
+function showTests(){go("tests",true);TTAB="model";paintTestTab();$("mtback").innerHTML="";mtPast()}
+async function enterTests(){
+  mtPast();
+  let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
+  paintTestChip(st);
+  if(st.running&&MTWATCH){MT=st.job;MTVIEW="run";mtRender();mtPoll();return}
+  if(st.running&&!MTPOLL)mtPoll();
+  if(MT&&MTVIEW!=="pick"){mtRender();return}
+  if(st.job){MT=st.job;MTVIEW="run";mtRender();return}
+  mtNew()}
+function mtNew(){
+  const e=curEngine();MTWATCH=true;$("mtback").innerHTML="";
+  if(!e){$("mttitle").textContent="";$("mtstop").style.display="none";
+    $("mtbody").innerHTML=`<div class="note caution">Nothing is running. <b style="cursor:pointer;text-decoration:underline"
+      onclick="go('models')">Start a model</b> first: a test runs on a running model. Past runs are on the left.</div>`;return}
+  testModel(e.name)}
+async function mtPast(){
+  let runs=[];try{runs=(await J("/admin/modeltest/history")).runs||[]}catch(e){}
+  $("mtpast").innerHTML=runs.map(r=>`<div class="fav" style="align-items:flex-start;padding:8px 9px;${MT&&MT.saved===r.file?"background:#17202E":""}"
+      onclick="mtOpenRun('${a(r.file)}')" title="open this run">
+      <b style="color:${mtColor(r.overall_pct)};min-width:42px">${r.overall_pct==null?"–":Math.round(r.overall_pct)+"%"}</b>
+      <span style="min-width:0;flex:1 1 auto">
+        <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(short(r.model||""))}</span>
+        <span class="faint" style="display:block;line-height:1.45">${h(r.suite||"")} · ${r.items_done??"?"} of ${r.items_total??"?"}${r.stopped?" · stopped":""}</span>
+        <span class="faint">${r.started?h(new Date(r.started*1000).toLocaleString()):""}</span></span></div>`).join("")
+    ||`<div class="faint">No saved runs yet.</div>`}
+async function mtOpenRun(file){
+  let job;try{job=(await J("/admin/modeltest/run?file="+encodeURIComponent(file))).result}
+  catch(e){return notice("That run could not be opened: "+e.message,true)}
+  MTWATCH=false;MT=job;MTVIEW="run";mtRender();mtPast();
+  $("mtback").innerHTML=MTWAS?`<div class="note good" style="margin-bottom:12px">A test is running while you look at this saved run.
+    <b style="cursor:pointer;text-decoration:underline;margin-left:6px" onclick="MTWATCH=true;$('mtback').innerHTML='';mtPoll()">Back to the running test</b></div>`:""}
+function paintTestChip(st){
+  const j=(st&&st.running&&st.job)||null,s=j?(j.summary||{}):{};
+  $("testchip").innerHTML=j?`<button class="sm" title="a model test is running: open it"
+    onclick="MTWATCH=true;$('mtback').innerHTML='';TTAB='model';go('tests')"><span class="dot up" style="display:inline-block;margin-right:6px"></span>Test running · ${s.items_done||0} of ${s.items_total||"?"}</button>`:""}
+async function mtBoot(){let st;try{st=await J("/admin/modeltest/status")}catch(e){return}
+  paintTestChip(st);MTWAS=!!st.running;if(st.running)mtPoll()}
+
+/* ---------- memory banks (the console lost this screen on 2026-09-24; his words 2026-12-04:
+   «you left me with no way for my to store data in adoniss llm like i used to be able to») ---------- */
+let BANK="",BANKDOC=null;
+const bankUsers=n=>loadedEngines().filter(e=>e.memory_store===n);
+async function loadBanks(){try{STORES=(await J("/admin/stores")).stores||[]}catch(e){}}
+async function enterMemory(){
+  await loadBanks();
+  if(!BANK||!STORES.some(s=>s.name===BANK))BANK=(STORES[0]||{}).name||"";
+  renderBanks();paintBank()}
+function openBank(name){BANK=name||"";go("memory")}
+function renderBanks(){
+  $("banklist").innerHTML=STORES.map(s=>{const used=bankUsers(s.name).length>0;
+    return `<div class="fav" style="padding:8px 9px;${BANK===s.name?"background:#17202E":""}" onclick="BANK='${a(s.name)}';renderBanks();paintBank()">
+      <span class="dot ${used?"up":""}" title="${used?"on a running model right now":"not on a running model"}"></span>
+      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${BANK===s.name?"font-weight:600":""}">${s.locked?"🔒 ":s.protected?"🔓 ":""}${h(s.name)}</span>
+      <span class="faint" style="white-space:nowrap">${(s.count||0).toLocaleString()}</span></div>`}).join("")
+    ||`<div class="faint" style="padding:4px 6px;line-height:1.5">No memory bank yet. Type a name at the top right and press <b>＋ New bank</b>.</div>`}
+async function paintBank(){
+  const m=$("bankmain");
+  if(!BANK){m.innerHTML=`<div class="card"><h2 style="font-size:16px">Make your first memory bank</h2>
+    <p class="dim" style="margin-top:8px;font-size:13.5px">Type a name at the top right and press <b>＋ New bank</b>. Then put it on a
+    running model, and everything said to that model is kept and brought back when it matters.</p></div>`;return}
+  let d;try{d=await J("/admin/stores/"+encodeURIComponent(BANK)+"?limit=300")}
+  catch(e){m.innerHTML=`<div class="warn">✗ ${h(BANK)} could not be opened: ${h(e.message)}</div>`;return}
+  BANKDOC=d;const s=d.settings||{},users=bankUsers(BANK);
+  if(d.locked){m.innerHTML=`
+    <div class="row"><h2 style="font-size:18px">🔒 ${h(BANK)}</h2><span class="faint">${(d.count||0).toLocaleString()} remembered, sealed</span>
+      ${users.length?`<span class="pill on">on ${h(users.map(servingNames).join(", "))}</span>`:""}</div>
+    <div class="card" style="margin-top:14px;padding:16px 18px"><div class="sect">This bank is locked</div>
+      <p class="dim" style="margin-top:8px;font-size:13.5px;line-height:1.6">Nothing can be read from it or written into it until it is unlocked.
+        ${users.length?`<b style="color:var(--red)">${h(users.map(servingNames).join(", "))} is running without these memories.</b>`:""}
+        ${d.missed?`<b style="color:var(--red)">${d.missed} exchange${d.missed===1?"":"s"} could not be recorded while it was locked.</b>`:""}</p>
+      <div class="row" style="margin-top:12px"><label for="bankpw" style="position:absolute;width:1px;height:1px;overflow:hidden">Password</label>
+        <input id="bankpw" type="password" placeholder="password" style="width:240px" autocomplete="off" onkeydown="if(event.key==='Enter')bankUnlock()">
+        <button class="sm primary" onclick="bankUnlock()">Unlock</button>
+        ${fpHere()?`<button class="sm" onclick="bankFp()" title="open it with a registered device's fingerprint instead of the password">Use fingerprint</button>`:""}
+        ${FPS&&FPS.set_up?`<span style="margin-left:auto"></span><button class="sm danger" onclick="bankMasterDelete()" title="delete this bank without its password: the master device's fingerprint is asked for">Delete as master</button>`:""}</div></div>`;return}
+  m.innerHTML=`
+    <div class="row"><h2 style="font-size:18px">${h(BANK)}</h2>
+      <span class="faint">${(d.count||0).toLocaleString()} remembered</span>
+      ${users.length?`<span class="pill on">on ${h(users.map(servingNames).join(", "))}</span>`:`<span class="pill off">not on a running model</span>`}
+      <span style="margin-left:auto"></span>
+      <button class="sm" onclick="useBank()" title="put this bank on the running model now, without restarting it">Use on running model</button>
+      ${d.protected===undefined?"":d.protected?`<button class="sm" onclick="bankLock()" title="close it; its password is needed to open it again">Lock now</button>
+        <button class="sm" onclick="bankUnprotect()">Take the password off</button>`
+        :`<button class="sm" onclick="bankProtect()" title="seal every memory in this bank with a password">Put a password on it</button>`}
+      <button class="sm danger" onclick="bankDelete()" title="delete the whole bank. Nothing is destroyed: it is kept, marked as deleted">Delete bank</button></div>
+    ${(d.models||[]).length?`<div class="faint" style="margin-top:7px">Written here by ${d.models.length} model${d.models.length===1?"":"s"}: ${d.models.map(x=>h(short(x.model))+" ("+x.memories.toLocaleString()+")").join(" · ")}${d.protected?" · 🔓 has a password, open right now":""}</div>`:""}
+    ${d.missed?`<div style="color:var(--red);margin-top:7px">${d.missed} exchange${d.missed===1?"":"s"} could not be recorded while this bank was locked.</div>`:""}
+    <div class="card" style="margin-top:14px;padding:13px 16px">
+      <label for="bankadd" class="sect">Remember this</label>
+      <textarea id="bankadd" rows="3" style="width:100%;margin-top:8px" placeholder="A fact, a preference, a decision to keep…"></textarea>
+      <div class="row" style="margin-top:9px"><span class="faint">Kept as a note. It is brought back on every message while this bank is on a model.</span>
+        <span style="margin-left:auto"></span><button class="sm primary" onclick="bankAdd()">Remember</button></div></div>
+    <div class="card" style="margin-top:14px;padding:13px 16px">
+      <div class="sect">How this bank behaves</div>
+      <div class="row" style="margin-top:10px"><label for="bkrecall">Bring back the newest</label>
+        <input id="bkrecall" type="number" min="0" style="width:84px;padding:5px 8px" value="${h(s.recall??12)}">
+        <span>entries on every message</span></div>
+      <div class="row" style="margin-top:8px"><label for="bkchars">Never more than</label>
+        <input id="bkchars" type="number" min="0" step="500" style="width:104px;padding:5px 8px" value="${h(s.recall_chars??4000)}">
+        <span>characters in all (the oldest are left out first)</span></div>
+      <label class="row" style="margin-top:10px;cursor:pointer"><input type="checkbox" id="bkrecord" ${s.record===false?"":"checked"}
+        style="width:15px;height:15px;accent-color:var(--blue)"> Write every exchange into this bank on its own</label>
+      <div class="row" style="margin-top:11px"><button class="sm" onclick="bankSave()">Save</button></div></div>
+    <div class="row" style="margin:18px 0 8px"><div class="sect">What it holds</div>
+      <span class="faint" id="bankshown"></span><span style="margin-left:auto"></span>
+      <label for="bankq" style="position:absolute;width:1px;height:1px;overflow:hidden">Search this bank</label>
+      <input id="bankq" placeholder="search this bank" style="width:220px;padding:6px 10px" oninput="paintBankRows()"></div>
+    <div id="bankrows" class="list"></div>`;
+  paintBankRows()}
+function paintBankRows(){
+  const d=BANKDOC;if(!d||!$("bankrows"))return;
+  const q=(($("bankq")||{}).value||"").trim().toLowerCase();
+  const when=ts=>ts?new Date(typeof ts==="number"?ts*1000:ts).toLocaleString():"";
+  const all=[...(d.memories||[])].sort((x,y)=>(y.ts||0)>(x.ts||0)?1:-1);
+  const rows=all.filter(e=>!q||String(e.text||"").toLowerCase().indexOf(q)>=0);
+  $("bankshown").textContent=`showing ${rows.length.toLocaleString()} of the newest ${all.length.toLocaleString()}`+
+    ((d.count||0)>all.length?` (the bank holds ${(d.count||0).toLocaleString()})`:"");
+  $("bankrows").innerHTML=rows.map(e=>`<div class="lrow" style="align-items:flex-start">
+      <span class="pill ${e.kind==="note"?"on":"off"}" style="flex:0 0 auto;margin-top:2px">${e.kind==="note"?"note":"exchange"}</span>
+      <div style="flex:1 1 auto;min-width:0">
+        <div style="white-space:pre-wrap;word-break:break-word;font-size:13px;max-height:9.6em;overflow:auto">${h(e.text||"")}</div>
+        <div class="faint" style="margin-top:3px">${h(when(e.ts))}${e.model?" · answered by "+h(short(e.model)):""}${e.name?" · as "+h(e.name):""}</div></div>
+      <button class="sm" title="move this entry to the bank's trash. Nothing is destroyed." onclick="bankForget('${a(e.id)}')">Forget</button></div>`).join("")
+    ||`<div class="faint" style="padding:12px 14px">${all.length?"nothing matches":"Nothing in this bank yet. Write a note above, or put the bank on a model and talk to it."}</div>`}
+async function bankCreate(){
+  const n=$("bankname").value.trim();if(!n)return notice("Type a name for the new bank first.",true);
+  try{const r=await POST("/admin/stores",{name:n});$("bankname").value="";BANK=(r&&r.name)||n;
+    await loadBanks();renderBanks();paintBank();BARLOCK=false;renderInForce();notice(`Memory bank ${BANK} made. It is empty until you write a note or put it on a model.`)}
+  catch(e){notice("Not made: "+e.message,true)}}
+async function bankAdd(){
+  const tx=$("bankadd").value.trim();if(!tx)return notice("Write what to remember first.",true);
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/memories",{text:tx});await loadBanks();renderBanks();paintBank();notice("Remembered in "+BANK+".")}
+  catch(e){notice("Not kept: "+e.message,true)}}
+async function bankForget(id){
+  if(!confirm("Forget this entry?\n\nIt is marked as forgotten and is no longer given to a model. Nothing is destroyed."))return;
+  try{await DEL("/admin/stores/"+encodeURIComponent(BANK)+"/memories/"+encodeURIComponent(id));await loadBanks();renderBanks();paintBank();
+    notice("Forgotten: moved to the trash of "+BANK+".")}
+  catch(e){notice("Not forgotten: "+e.message,true)}}
+async function bankSave(){
+  const num=id=>{const v=parseInt($(id).value,10);return isNaN(v)?null:v};
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/settings",{recall:num("bkrecall"),recall_chars:num("bkchars"),record:$("bkrecord").checked});
+    await loadBanks();notice("Saved for "+BANK+". It applies from the next message.")}
+  catch(e){notice("Not saved: "+e.message,true)}}
+function useBank(){
+  if(!curEngine())return notice("Nothing is running. Start a model, then put this bank on it.",true);
+  setRole("memory",BANK)}
+
+/* ---------- server and network ---------- */
+let FOUND=null;try{FOUND=JSON.parse(localStorage.getItem("adonis.next.found")||"null")}catch(e){}
+function enterServer(){
+  refreshServer();paintFound();paintKeys();
+  J("/admin/network/here").then(d=>{
+    $("herebox").innerHTML=(d.local_only?`<div class="warn" style="margin-bottom:10px">This install listens only to this machine itself, so no other device can reach it.
+        It has to be started listening on the network (ADONIS_HOST=0.0.0.0) before the addresses below work.</div>`:"")+
+      `<div class="list">`+(d.addresses||[]).map(x=>`<div class="lrow"><span style="min-width:120px">${h(x.kind)}</span>
+        <div style="flex:1 1 auto;min-width:0"><div>Console <code class="mono" style="color:var(--fg)">${h(x.console)}</code></div>
+          <div class="faint">For apps <code class="mono">${h(x.api)}</code></div></div>
+        <button class="sm" onclick="copyText('${a(x.console)}')">Copy console address</button>
+        <button class="sm" onclick="copyText('${a(x.api)}')">Copy address for apps</button></div>`).join("")+`</div>`+
+      ((d.problems||[]).map(p=>`<div class="warn" style="margin-top:8px">${h(p)}</div>`).join(""))+
+      `<div class="faint" style="margin-top:8px">A device has to be on the same network as the address it uses. The Tailscale address works from anywhere, for a device on your Tailscale.</div>`})
+    .catch(e=>{$("herebox").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`});
+  J("/admin/hardware").then(d=>{
+    const g=(d.gpus||[]).map(x=>`${x.name} ${Math.round((x.vram_mb||0)/1024)} GB`).join(", ");
+    $("hwbox").textContent=[d.cpu,d.total_ram_mb?Math.round(d.total_ram_mb/1024)+" GB memory":"",g].filter(Boolean).join(" · ")}).catch(()=>{});
+  J("/admin/alerts").then(d=>{const al=d.alerts||[];
+    $("alertbox").innerHTML=al.length?al.map(x=>`<div class="warn" style="margin-bottom:6px">${h(typeof x==="string"?x:(x.message||x.text||x.msg||JSON.stringify(x)))}</div>`).join(""):"Nothing to report."})
+    .catch(()=>{$("alertbox").textContent=""})}
+async function netFind(){
+  const b=$("findgo");b.disabled=true;b.textContent="Looking…";
+  $("findbox").innerHTML=`<div class="faint">asking every address on your networks…</div>`;
+  try{FOUND=await J("/admin/network/find");FOUND.when=Date.now();
+    try{localStorage.setItem("adonis.next.found",JSON.stringify(FOUND))}catch(e){}}
+  catch(e){b.disabled=false;b.textContent="Find installs";
+    $("findbox").innerHTML=`<div class="warn">✗ The search did not run: ${h(e.message)}</div>`;return}
+  b.disabled=false;b.textContent="Find installs";paintFound()}
+function paintFound(){
+  const d=FOUND,box=$("findbox");
+  if(!d){box.innerHTML=`<div class="faint">Not looked yet. Press <b>Find installs</b>.</div>`;return}
+  const nets=(d.networks||[]).map(n=>`${h(n.kind)} (${n.asked}${n.narrowed?", the nearest 254 only":""})`).join(", ");
+  const found=(d.found||[]).map(f=>`<div class="lrow"><span class="dot up"></span>
+      <div style="flex:1 1 auto;min-width:0">
+        <div><b>${h(f.name||f.address)}</b> <span class="faint">${h(f.address)} · ${h(f.kind)} · version ${h(f.version||"?")}</span></div>
+        <div class="faint">${h(f.gpu||"no graphics card reported")}${f.vram_mb?" · "+Math.round(f.vram_mb/1024)+" GB":""} · ${
+          (f.running||[]).length?"running "+f.running.map(r=>h((r.names||[]).join(", "))+(r.prosys?" (ProSys "+h(r.prosys)+")":"")).join("; "):"nothing running"}${
+          f.key_needed?" · apps need its access key":""}${f.note?" · "+h(f.note):""}</div></div>
+      <button class="sm primary" onclick="window.open('${a(f.console)}','_blank','noopener')">Open its console</button>
+      <button class="sm" onclick="copyText('${a(f.api)}')">Copy address for apps</button></div>`).join("");
+  box.innerHTML=(found?`<div class="list">${found}</div>`
+      :`<div class="note caution">No other install answered. One shows up here when it is switched on, on one of the networks below,
+        and listening on the network and not only on itself, on port ${h(d.port)}.</div>`)+
+    (d.problems||[]).map(p=>`<div class="warn" style="margin-top:8px">${h(p)}</div>`).join("")+
+    `<div class="faint" style="margin-top:8px">Asked ${(d.asked||0).toLocaleString()} addresses${nets?": "+nets:""}.${d.when?" Looked "+h(new Date(d.when).toLocaleString())+".":""}</div>`}
+async function paintKeys(){
+  let d;try{d=await J("/admin/api_keys")}catch(e){$("keybox").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`;return}
+  const k=(d.keys||[])[0]||"";
+  $("keybox").innerHTML=(d.enabled
+    ?`<div class="row"><span class="pill on">key needed</span><code class="mono" style="word-break:break-all">${h(k)}</code>
+        <button class="sm" onclick="copyText('${a(k)}')">Copy</button><span style="margin-left:auto"></span>
+        <button class="sm" onclick="keySet(false)">Turn the key off…</button></div>`
+    :`<div class="row"><span class="pill off">no key</span><span class="dim">Any app that can reach an address above can use the models.</span>
+        <span style="margin-left:auto"></span><button class="sm" onclick="keySet(true)">Make a key…</button></div>`)+
+    `<div class="faint" style="margin-top:8px">A key guards the doors apps use to talk to a model. This console stays open to anyone who can reach its address.</div>`}
+async function keySet(on){
+  if(!confirm(on?"Make an access key?\n\nFrom then on every app must send it or it is refused. Apps you already use stop working until you give them the key."
+                :"Turn the access key off?\n\nAny app that can reach this install can then use the models."))return;
+  try{await POST("/admin/api_keys",on?{generate:true}:{key:""});paintKeys();refreshServer();
+    notice(on?"Access key made. Copy it into each app.":"Access key turned off.")}
+  catch(e){notice("Not changed: "+e.message,true)}}
+
+/* ---------- find a model to download ---------- */
+let GETPOLL=null,GETDONE=-1;
+function openGet(){openSheet("getsheet");$("getq").focus();getJobs()}
+$("getq").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();getSearch()}});
+async function getSearch(){
+  const q=$("getq").value.trim();if(!q)return;
+  $("getres").innerHTML=`<div class="faint">searching…</div>`;
+  try{const r=await POST("/admin/models/search",{query:q,limit:20,gguf_only:$("getgguf").checked});
+    $("getres").innerHTML=`<div class="list">`+((r.results||[]).map(m=>`<div class="lrow" style="cursor:pointer" onclick="getFiles('${a(m.id)}')">
+        <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(m.id)}</span>
+        <span class="faint">${(m.downloads||0).toLocaleString()} downloads</span></div>`).join("")
+      ||`<div class="faint" style="padding:12px 14px">nothing matches</div>`)+`</div>`}
+  catch(e){$("getres").innerHTML=`<div class="warn">✗ The search did not work: ${h(e.message)}</div>`}}
+async function getFiles(repo){
+  $("getres").innerHTML=`<div class="faint">reading ${h(repo)}…</div>`;
+  try{const r=await POST("/admin/models/files",{repo_id:repo});
+    const fs=(r.files||[]).filter(f=>String(f.filename||"").toLowerCase().endsWith(".gguf"));
+    $("getres").innerHTML=`<div class="row" style="margin-bottom:9px"><button class="sm" onclick="getSearch()">← back to results</button><b>${h(repo)}</b></div>
+      <div class="list">`+(fs.map(f=>`<div class="lrow">
+        <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(f.filename)}</span>
+        <span class="faint">${f.size?(f.size/1e9).toFixed(1)+" GB":"size not given"}</span>
+        <button class="sm" onclick="getStart('${a(repo)}','${a(f.filename)}')">Download</button></div>`).join("")
+      ||`<div class="faint" style="padding:12px 14px">This one has no model file of the kind AdonisLLM runs (.gguf).</div>`)+`</div>`}
+  catch(e){$("getres").innerHTML=`<div class="warn">✗ ${h(repo)} could not be read: ${h(e.message)}</div>`}}
+async function getStart(repo,file){
+  try{await POST("/admin/models/download",{repo_id:repo,filename:file});notice("Download started: "+file);getJobs()}
+  catch(e){notice("Download not started: "+e.message,true)}}
+async function getJobs(){
+  clearTimeout(GETPOLL);let jobs=[];try{jobs=(await J("/admin/models/downloads")).jobs||[]}catch(e){}
+  $("getjobs").innerHTML=jobs.length?`<div class="list">`+jobs.map(j=>{
+      const pct=j.total_bytes?Math.round(100*(j.done_bytes||0)/j.total_bytes):null;
+      return `<div class="lrow"><span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(j.filename||j.repo_id)}</span>
+        <span class="${j.status==="error"?"":"faint"}" style="${j.status==="error"?"color:#E98A9C":""}">${h(j.status)}${pct!=null&&j.status!=="done"?" · "+pct+"%":""}${
+          j.total_bytes?" · "+(j.total_bytes/1e9).toFixed(1)+" GB":""}${j.error?" · "+h(j.error):""}</span></div>`}).join("")+`</div>`
+    :`<div class="faint">No downloads since the server started.</div>`;
+  const done=jobs.filter(j=>j.status==="done").length;
+  if(GETDONE>=0&&done>GETDONE)refreshModels(true);
+  GETDONE=done;
+  if($("getsheet").classList.contains("on"))GETPOLL=setTimeout(getJobs,2500)}
+
 /* ---------- boot ---------- */
 async function refreshAll(){
   await refreshServer();await refreshEngines();await refreshModels();await refreshProSys();
+  loadThreads();paintLockWarn();
   // per-model saved preferences ride along on the model rows
   try{const p=await J("/admin/models/prefs");MODELS.forEach(m=>m.prefs=(p.prefs||{})[m.id]||{})}catch(e){}
   renderFavs();renderInForce();if(TAB==="models")renderModels()}
@@ -1712,11 +3338,13 @@ async function refreshAll(){
     const declared=(META.model||{}).declared||{};
     (META.params||[]).forEach(p=>{
       SETVALS[p.key]=(p.key in declared)?declared[p.key]:p.default});
+    const m0=MODELS.find(x=>x.id===currentModelId());
+    if(m0){try{const s=await savedOver(m0);for(const k in s.over)if(k in SETVALS)SETVALS[k]=s.over[k]}catch(e){}}
   }
   renderKnobs();
-  go(TAB);logPoll();
-  setInterval(async()=>{await refreshServer();await refreshEngines();
-    if(TAB==="chat")renderInForce();if(TAB==="models")renderModels()},8000)})();
+  paintKnobCol();mtBoot();go(TAB);logPoll();
+  setInterval(async()=>{await refreshServer();await refreshEngines();paintLockWarn();paintLogSources();
+    renderInForce();if(TAB==="models")renderModels();if(TAB==="prosys")renderProList();if(TAB==="memory")renderBanks()},8000)})();
 </script>
 </body>
 </html>

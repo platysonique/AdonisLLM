@@ -98,17 +98,29 @@ _SCHEMA = (
 )
 
 
+_GONE_OK: set[str] = set()
+
+
+def _add_gone(c) -> None:
+    """A database made before a bank could be deleted has no place to say one is gone: add it once."""
+    if "gone" not in [r["name"] for r in c.execute("PRAGMA table_info(banks)").fetchall()]:
+        c.execute("ALTER TABLE banks ADD COLUMN gone REAL")
+
+
 def _db() -> Path:
     """The database file, set up on first use: tables made, and every bank still in plain files copied in."""
     p = _root() / "memory.sqlite3"
-    if str(p) in _READY:
+    if str(p) in _READY and str(p) in _GONE_OK:
         return p
     with _LOCK:
-        if str(p) in _READY:
-            return p
-        sqlbox.write(p, lambda c: [c.execute(s) for s in _SCHEMA])
-        _copy_in_files(p)
-        _READY.add(str(p))
+        if str(p) not in _READY:
+            sqlbox.write(p, lambda c: [c.execute(s) for s in _SCHEMA])
+        if str(p) not in _GONE_OK:          # its own mark: a server that was already running has _READY set
+            sqlbox.write(p, _add_gone)
+            _GONE_OK.add(str(p))
+        if str(p) not in _READY:
+            _copy_in_files(p)
+            _READY.add(str(p))
     return p
 
 
@@ -170,7 +182,7 @@ def _bank(store: str):
         name = _safe(store)
     except ValueError:
         return None
-    rows = sqlbox.read(_db(), "SELECT * FROM banks WHERE name=?", (name,))
+    rows = sqlbox.read(_db(), "SELECT * FROM banks WHERE name=? AND gone IS NULL", (name,))
     return rows[0] if rows else None
 
 
@@ -243,7 +255,7 @@ def _state(store: str) -> dict:
 def list_stores() -> list[dict]:
     bindings = get_bindings()
     out = []
-    for b in sqlbox.read(_db(), "SELECT name FROM banks ORDER BY name COLLATE NOCASE"):
+    for b in sqlbox.read(_db(), "SELECT name FROM banks WHERE gone IS NULL ORDER BY name COLLATE NOCASE"):
         name = b["name"]
         out.append({
             "name": name,
@@ -398,6 +410,55 @@ def unlock(store: str, password: str) -> dict:
     return {"name": b["name"], **_state(b["name"])}
 
 
+def unlock_key(store: str, key: bytes) -> dict:
+    """Open with the key itself (it came out of the fingerprint keyhole, brain/devices.py)."""
+    b = _bank(store)
+    if b is None:
+        raise FileNotFoundError(f"store {store!r} does not exist")
+    if b["salt"] is not None:
+        if not vault.right_key(key, bytes(b["chk"])):
+            raise vault.WrongPassword("that key does not open this bank")
+        vault.hold(_scope(b["name"]), key)
+    return {"name": b["name"], **_state(b["name"])}
+
+
+def scope_of(store: str) -> str:
+    b = _bank(store)
+    if b is None:
+        raise FileNotFoundError(f"store {store!r} does not exist")
+    return _scope(b["name"])
+
+
+def delete_store(store: str) -> dict:
+    """Delete a whole bank («master can delete anything», 2026-12-21; until then a bank could not be
+    deleted at all). Nothing is destroyed: the bank and its memories are kept under a name that says when
+    it was deleted, sealed if they were sealed, and the name is free to use again. Refused while a NAME is
+    still bound to it, so no model is left writing into a bank that is gone."""
+    b = _bank(store)
+    if b is None:
+        raise FileNotFoundError(f"store {store!r} does not exist")
+    name = b["name"]
+    bound = sorted(n for n, s in get_bindings().items() if s == name)
+    if bound:
+        raise ValueError(f"{name} is the memory of {', '.join(bound)}: give that name another memory bank first")
+    kept = f"{name} (deleted {time.strftime('%Y%m%d-%H%M%S')})"
+
+    def work(c):
+        n = 0
+        new = kept
+        while c.execute("SELECT 1 FROM banks WHERE name=?", (new,)).fetchone():
+            n += 1
+            new = f"{kept[:-1]}.{n})"
+        c.execute("UPDATE banks SET name=?, gone=? WHERE name=?", (new, time.time(), name))
+        c.execute("UPDATE memories SET bank=? WHERE bank=?", (new, name))
+        return new
+    new = sqlbox.write(_db(), work)
+    vault.retire(_scope(name))
+    _MISSED.pop(_safe(name), None)
+    _log.info("memory bank %r was deleted; it is kept as %r", name, new)
+    return {"deleted": name, "kept_as": new}
+
+
 def lock(store: str) -> dict:
     b = _bank(store)
     if b is None:
@@ -425,7 +486,7 @@ def unprotect(store: str, password: str) -> dict:
                       (e["text"], e["name"], e["model"], json.dumps(e["tags"]), r["id"]))
         c.execute("UPDATE banks SET salt=NULL, chk=NULL WHERE name=?", (name,))
     sqlbox.write(_db(), work)
-    vault.drop(_scope(name))
+    vault.retire(_scope(name))
     return {"name": name, **_state(name)}
 
 

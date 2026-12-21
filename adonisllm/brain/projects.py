@@ -202,6 +202,26 @@ def note_unlock(project: str, note: str, password: str) -> dict:
     return note_locks(project)
 
 
+def note_unlock_key(project: str, note: str, key: bytes) -> dict:
+    """Open with the key itself (it came out of the fingerprint keyhole, brain/devices.py)."""
+    page = _note_page(project, note)
+    parts = _sealed(page.read_text())
+    if parts is not None:
+        if not vault.right_key(key, parts[1]):
+            raise vault.WrongPassword("that key does not open this note")
+        vault.hold(_note_scope(project, _note_name(page)), key)
+    return note_locks(project)
+
+
+def note_scope_of(project: str, note: str) -> str:
+    return _note_scope(project, _note_name(_note_page(project, note)))
+
+
+def note_is_locked(project: str, note: str) -> bool:
+    """Has a password and is not open. FileNotFoundError when there is no such note."""
+    return _page_state(project, _note_page(project, note)) == "locked"
+
+
 def note_lock(project: str, note: str) -> dict:
     page = _note_page(project, note)
     vault.drop(_note_scope(project, _note_name(page)))
@@ -212,7 +232,7 @@ def note_unprotect(project: str, note: str, password: str) -> dict:
     page = _note_page(project, note)
     key, parts = _note_key(project, page, password)
     page.write_text(vault.unseal(key, parts[2], _AAD).decode("utf-8"))
-    vault.drop(_note_scope(project, _note_name(page)))
+    vault.retire(_note_scope(project, _note_name(page)))
     return note_locks(project)
 
 
@@ -356,9 +376,13 @@ def _pages(project: str) -> list[Path]:
     return [d / "system.md"] + refs
 
 
-def _unlink_everywhere(project: str, name: str) -> list[str]:
-    """Take every [[name]] out of whatever points at it, separator and all. Returns the pages changed."""
-    _need_open(project)
+def _unlink_everywhere(project: str, name: str, master: bool = False) -> list[str]:
+    """Take every [[name]] out of whatever points at it, separator and all. Returns the pages changed.
+    master=True: the master deletes without passwords («master can delete anything even if its password
+    protected», 2026-12-21). Notes that are locked cannot be read, so they are left as they are and the
+    caller says which ones."""
+    if not master:
+        _need_open(project)
     token = f"{_OPEN}{name}{_CLOSE}"
     changed: list[str] = []
     for page in _pages(project):
@@ -423,12 +447,20 @@ def move_ref(project: str, ref: str, to_parent: str) -> dict:
     return {"moved": name, "from": was, "to": _link_into(project, target, name, definition)}
 
 
-def retire_ref(project: str, ref: str) -> dict:
+def retire_ref(project: str, ref: str, master: bool = False) -> dict:
     """Retire a note: the file to the trash (never destroyed), and every link to it taken out of whatever
-    pointed at it, so nothing is left pointing at nothing. Deleting a ref file alone leaves dead wires."""
+    pointed at it, so nothing is left pointing at nothing. Deleting a ref file alone leaves dead wires.
+    master=True (the master's fingerprint was checked): locked notes do not stop it. A link to this note
+    inside ANOTHER locked note cannot be seen or taken out, so those notes are named in `not_checked`."""
     name = _safe(ref)
-    unlinked = _unlink_everywhere(project, name)
-    return {"retired": name, "to_trash": delete_ref(project, name), "unlinked_from": unlinked}
+    unlinked = _unlink_everywhere(project, name, master)
+    not_checked = [n for n in note_locks(project)["locked"] if n != name] if master else []
+    out = {"retired": name, "to_trash": delete_ref(project, name), "unlinked_from": unlinked}
+    if out["to_trash"]:
+        vault.retire(_note_scope(project, name))
+    if not_checked:
+        out["not_checked"] = not_checked
+    return out
 
 
 def _repoint(project: str, old: str, new: str) -> list[str]:
@@ -474,7 +506,7 @@ def rename_ref(project: str, ref: str, to: str) -> dict:
     carried = vault.held(_note_scope(project, old))          # a sealed note keeps its key under its new name
     if carried is not None:
         vault.hold(_note_scope(project, new), carried)
-        vault.drop(_note_scope(project, old))
+        vault.retire(_note_scope(project, old))
     pages = _repoint(project, old, new)
     lay = get_layout(project)
     if old in lay["pos"]:
@@ -567,11 +599,14 @@ def _project_dir(name: str) -> Path:
     return d
 
 
-def delete_project(name: str) -> dict:
-    """Delete a whole ProSys: the folder goes to projects/.trash (never destroyed), with its map."""
+def delete_project(name: str, master: bool = False) -> dict:
+    """Delete a whole ProSys: the folder goes to projects/.trash (never destroyed), with its map.
+    master=True (the master's fingerprint was checked): locked notes do not stop it; they go to the trash
+    still sealed."""
     import shutil
     d = _project_dir(name)
-    _need_open(name)
+    if not master:
+        _need_open(name)
     trash = _root() / ".trash"
     trash.mkdir(exist_ok=True)
     dst = trash / f"{d.name}.{time.strftime('%Y%m%d-%H%M%S')}"
@@ -580,7 +615,7 @@ def delete_project(name: str) -> dict:
         n += 1
         dst = trash / f"{d.name}.{time.strftime('%Y%m%d-%H%M%S')}.{n}"
     for page in _pages(name):
-        vault.drop(_note_scope(name, _note_name(page)))
+        vault.retire(_note_scope(name, _note_name(page)))
     shutil.move(str(d), str(dst))
     lay = _layout_path(name)
     if lay.exists():
@@ -654,7 +689,7 @@ def move_ref_out(project: str, ref: str, to_project: str, as_name: str = "") -> 
     _need_open(project)                       # retiring follows the links in every note: check BEFORE copying
     out = copy_ref(project, ref, to_project, as_name)
     gone = retire_ref(project, ref)
-    vault.drop(_note_scope(project, _safe(ref)))
+    vault.retire(_note_scope(project, _safe(ref)))
     return {"moved": out["copied"], "to": out["to"], "as": out["as"],
             "links_not_there": out["links_not_there"], "unlinked_from": gone.get("unlinked_from") or []}
 
@@ -672,6 +707,7 @@ def delete_ref(project: str, ref: str) -> bool:
         n += 1
         dst = trash / f"{src.stem}.{n}.md"
     src.rename(dst)
+    vault.retire(_note_scope(project, _safe(ref)))     # its key and its fingerprint keyhole go with it
     return True
 
 

@@ -36,6 +36,7 @@ from . import logbuf
 from . import hot
 from ..brain import prompt_tools
 from ..brain import stores as memory_stores
+from ..brain import devices as fp_devices
 from ..brain import context_policy
 from ..models import aliases, downloader, last_load, prefs, registry
 from ..brain import params_meta
@@ -312,9 +313,12 @@ def create_app() -> FastAPI:
     # --- UI -------------------------------------------------------------
     _ui_index = Path(__file__).resolve().parent.parent / "ui" / "static" / "index.html"
 
-    # The console as proposed 2026-12-21, beside the one in use, so he can try it before anything is
-    # replaced («i need to see it close to working order...»). Same server, same data, its own file.
-    _ui_next = _ui_index.parent / "next.html"
+    # THE NEW INTERFACE IS IN PLACE (his order 2026-12-21: «and i want the new interface in place now»).
+    # index.html IS the new layout (it was next.html while it was a preview). The console that was at /ui
+    # until then is not removed: its file is old.html, at /ui/old. /ui/next keeps working, so a link
+    # saved while the new layout was a preview still opens.
+    _ui_next = _ui_index
+    _ui_old = _ui_index.parent / "old.html"
 
     @app.get("/ui/next")
     async def ui_next():
@@ -368,8 +372,13 @@ def create_app() -> FastAPI:
         # no-store: the console is edited in place and a cached copy silently
         # shows OLD controls after a change — the edit lands on disk, the
         # browser keeps serving yesterday's markup, and it reads as "the fix
-        # did not work". The file is tiny; never cache it.
+        # did not work". Never cache it.
         return FileResponse(_ui_index, media_type="text/html",
+                            headers={"Cache-Control": "no-store, must-revalidate"})
+
+    @app.get("/ui/old")
+    async def ui_old():
+        return FileResponse(_ui_old, media_type="text/html",
                             headers={"Cache-Control": "no-store, must-revalidate"})
 
     # --- liveness / server info ----------------------------------------
@@ -2639,11 +2648,41 @@ def create_app() -> FastAPI:
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex)) from ex
 
+    # --- THE MASTER'S WORD (his order 2026-12-21: «master can delete anything even if its password
+    # protected.»). A locked thing is deleted either after it is unlocked, or by the master: the page
+    # sends a pass in X-Master-Pass that brain/devices.py gave out after checking the master device's
+    # fingerprint just now. The pass works once. Nothing unlocked asks for one, so nothing that worked
+    # without a password before is changed.
+    def _master(token: str | None) -> bool:
+        try:
+            return fp_devices.pass_ok(token)
+        except fp_devices.Refused as ex:
+            raise HTTPException(status_code=403, detail=str(ex)) from ex
+
+    def _master_or_423(token: str | None, what: str) -> None:
+        if not _master(token):
+            raise HTTPException(status_code=423, detail=f"{what} is locked: unlock it first, or delete it as "
+                                "the master (the master device's fingerprint)")
+
     @app.delete("/admin/stores/{name}/memories/{memory_id}")
-    async def stores_forget(name: str, memory_id: str):
+    async def stores_forget(name: str, memory_id: str, x_master_pass: str | None = Header(default=None)):
+        if memory_stores.is_locked(name):
+            _master_or_423(x_master_pass, f"the memory bank {name}")
         if not memory_stores.forget(name, memory_id):
             raise HTTPException(status_code=404, detail=f"memory {memory_id!r} not in store {name!r}")
         return {"forgotten": memory_id, "store": name}
+
+    @app.delete("/admin/stores/{name}")
+    async def stores_delete(name: str, x_master_pass: str | None = Header(default=None)):
+        """Delete a whole memory bank. Kept, never destroyed (see brain/stores.py delete_store)."""
+        if not memory_stores.store_exists(name):
+            raise HTTPException(status_code=404, detail=f"there is no memory bank named {name!r}")
+        if memory_stores.is_locked(name):
+            _master_or_423(x_master_pass, f"the memory bank {name}")
+        try:
+            return await run_in_threadpool(memory_stores.delete_store, name)
+        except ValueError as ex:
+            raise HTTPException(status_code=409, detail=str(ex)) from ex
 
     @app.post("/admin/stores/{name}/settings")
     async def stores_settings(name: str, body: StoreSettingsPatch):
@@ -2723,7 +2762,13 @@ def create_app() -> FastAPI:
         return await run_in_threadpool(_locks, chat_threads.save, tid, body.get("title"), msgs, body.get("model"))
 
     @app.delete("/admin/threads/{tid}")
-    async def threads_remove(tid: str):
+    async def threads_remove(tid: str, x_master_pass: str | None = Header(default=None)):
+        try:
+            locked = await run_in_threadpool(chat_threads.is_locked, tid)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="there is no such thread") from None
+        if locked:
+            _master_or_423(x_master_pass, "this thread")
         if not await run_in_threadpool(chat_threads.remove, tid):
             raise HTTPException(status_code=404, detail="there is no such thread")
         return {"removed": tid}
@@ -2754,14 +2799,16 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail=str(ex)) from ex
 
     @app.delete("/admin/projects/{name}")
-    async def projects_delete(name: str):
-        """To the trash, never destroyed. Refused while a running model is using it."""
+    async def projects_delete(name: str, x_master_pass: str | None = Header(default=None)):
+        """To the trash, never destroyed. Refused while a running model is using it. With a note locked it
+        needs the notes unlocked, or the master's pass."""
         users = [e["name"] for e in available_engines() if e.get("loaded_model") and (
             e.get("prosys") == name or name in (e.get("prosys_by_name") or {}).values())]
         if users:
             raise HTTPException(status_code=409, detail=f"{name} is in use by the model running on "
                                 + ", ".join(users) + ": give that model another ProSys first")
-        return await run_in_threadpool(_prosys_do, prompt_projects.delete_project, name)
+        as_master = bool(x_master_pass) and bool(prompt_projects.note_locks(name)["locked"]) and _master(x_master_pass)
+        return await run_in_threadpool(_prosys_do, prompt_projects.delete_project, name, as_master)
 
     @app.post("/admin/projects/{name}/duplicate")
     async def projects_duplicate(name: str, body: dict = Body(default={})):
@@ -2805,6 +2852,98 @@ def create_app() -> FastAPI:
     async def projects_note_unprotect(name: str, ref: str, body: dict = Body(...)):
         return await run_in_threadpool(_locks, prompt_projects.note_unprotect, name, ref, _pw(body))
 
+    # --- REGISTERED DEVICES and the fingerprint keyhole (his order 2026-12-21, «BUILD AWAY»). The rules
+    # are in brain/devices.py. Refused = 403 with the reason in words.
+    def _dev(fn, *args):
+        try:
+            return fn(*args)
+        except fp_devices.Refused as ex:
+            raise HTTPException(status_code=403, detail=str(ex)) from ex
+        except KeyError:
+            raise HTTPException(status_code=404, detail="there is no such device") from None
+
+    @app.get("/admin/devices")
+    async def devices_state():
+        return await run_in_threadpool(fp_devices.state)
+
+    @app.post("/admin/devices/challenge")
+    async def devices_challenge(body: dict = Body(default={})):
+        """A fresh challenge for one fingerprint, and the passkeys registered at the name the page was
+        opened at (`site`)."""
+        site = str((body or {}).get("site") or "")[:253]
+        return {"challenge": fp_devices.challenge(), "credentials": fp_devices.credentials(site)}
+
+    @app.post("/admin/devices/setup")
+    async def devices_setup(body: dict = Body(...)):
+        return await run_in_threadpool(_dev, fp_devices.setup, body or {})
+
+    @app.post("/admin/devices/prove")
+    async def devices_prove(body: dict = Body(...)):
+        return await run_in_threadpool(_dev, fp_devices.prove, body or {})
+
+    @app.post("/admin/devices/add")
+    async def devices_add(body: dict = Body(...)):
+        return await run_in_threadpool(_dev, fp_devices.add, body or {})
+
+    @app.post("/admin/devices/recover")
+    async def devices_recover(body: dict = Body(...)):
+        return await run_in_threadpool(_dev, fp_devices.recover, (body or {}).get("auth"))
+
+    @app.delete("/admin/devices/{device_id}")
+    async def devices_remove(device_id: str, x_master_pass: str | None = Header(default=None)):
+        return await run_in_threadpool(_dev, fp_devices.remove, device_id, x_master_pass)
+
+    @app.post("/admin/devices/{device_id}/master")
+    async def devices_hand_on(device_id: str, x_master_pass: str | None = Header(default=None)):
+        return await run_in_threadpool(_dev, fp_devices.hand_on, device_id, x_master_pass)
+
+    def _scope_for(body: dict) -> str:
+        kind, name = str(body.get("kind") or ""), str(body.get("name") or "")
+        if kind == "bank":
+            return memory_stores.scope_of(name)
+        if kind == "thread":
+            return chat_threads.scope_of(name)
+        if kind == "note":
+            return prompt_projects.note_scope_of(str(body.get("project") or ""), name)
+        raise ValueError("kind is bank, thread or note")
+
+    def _key_of(body: dict) -> bytes:
+        import base64
+        try:
+            key = base64.b64decode(str(body.get("key") or ""), validate=True)
+        except ValueError:
+            key = b""
+        if len(key) != 32:
+            raise HTTPException(status_code=400, detail="that is not a key")
+        return key
+
+    @app.post("/admin/devices/keyhole")
+    async def devices_keyhole(body: dict = Body(...)):
+        """The fingerprint keyhole of one locked thing, for a device whose fingerprint was just checked.
+        What comes back opens only with the owner's private key, which this server does not have."""
+        body = body or {}
+        await run_in_threadpool(_dev, fp_devices.ticket_ok, body.get("ticket"))
+        hole = fp_devices.keyhole(_locks(_scope_for, body))
+        if hole is None:
+            raise HTTPException(status_code=404, detail="this has no fingerprint keyhole yet: open it once "
+                                "with its password, and the fingerprint works from then on")
+        return hole
+
+    @app.post("/admin/devices/unlock")
+    async def devices_unlock(body: dict = Body(...)):
+        """Open a locked thing with its own key, which the browser took out of the fingerprint keyhole."""
+        body = body or {}
+        await run_in_threadpool(_dev, fp_devices.ticket_ok, body.get("ticket"))
+        key, kind, name = _key_of(body), str(body.get("kind") or ""), str(body.get("name") or "")
+        if kind == "bank":
+            return await run_in_threadpool(_locks, memory_stores.unlock_key, name, key)
+        if kind == "thread":
+            return await run_in_threadpool(_locks, chat_threads.unlock_key, name, key)
+        if kind == "note":
+            return await run_in_threadpool(_locks, prompt_projects.note_unlock_key,
+                                           str(body.get("project") or ""), name, key)
+        raise HTTPException(status_code=400, detail="kind is bank, thread or note")
+
     @app.post("/admin/locks/lock_all")
     async def locks_lock_all():
         """Close every memory bank and thread that has a password and is open."""
@@ -2830,7 +2969,7 @@ def create_app() -> FastAPI:
         st = await run_in_threadpool(_secure_state)
         found, _problems = await lan.my_addresses()
         st["addresses"] = [{"network": a.get("network") or a.get("kind") or "",
-                            "console": f"https://{a['address']}:{st['port']}/ui/next"} for a in found]
+                            "console": f"https://{a['address']}:{st['port']}/ui"} for a in found]
         return st
 
     @app.get("/admin/network/secure")
@@ -2912,7 +3051,13 @@ def create_app() -> FastAPI:
         return out
 
     @app.delete("/admin/projects/{name}/refs/{ref}")
-    async def projects_ref_delete(name: str, ref: str):
+    async def projects_ref_delete(name: str, ref: str, x_master_pass: str | None = Header(default=None)):
+        try:
+            locked = prompt_projects.note_is_locked(name, ref)
+        except (FileNotFoundError, ValueError):
+            locked = False
+        if locked:
+            _master_or_423(x_master_pass, f"the note {ref}")
         if not prompt_projects.delete_ref(name, ref):
             raise HTTPException(status_code=404, detail=f"ref {ref!r} not found")
         return {"trashed": ref}   # data-preservation law: moved to .trash/
@@ -3008,11 +3153,14 @@ def create_app() -> FastAPI:
         return prompt_projects.save_layout(name, body or {})
 
     @app.post("/admin/projects/{name}/refs/{ref}/retire")
-    async def projects_ref_retire(name: str, ref: str):
+    async def projects_ref_retire(name: str, ref: str, x_master_pass: str | None = Header(default=None)):
         """Retire a ref: file to .trash (never destroyed) AND every link to it removed, so nothing is left
-        pointing at nothing. Plain delete leaves dead wires behind; this is the door that does both."""
+        pointing at nothing. Plain delete leaves dead wires behind; this is the door that does both.
+        With a note locked it needs the notes unlocked, or the master's pass (then `not_checked` names the
+        locked notes whose links could not be looked at)."""
+        as_master = bool(x_master_pass) and bool(prompt_projects.note_locks(name)["locked"]) and _master(x_master_pass)
         try:
-            out = prompt_projects.retire_ref(name, ref)
+            out = prompt_projects.retire_ref(name, ref, as_master)
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex)) from ex
         if not out.get("to_trash") and not out.get("unlinked_from"):
