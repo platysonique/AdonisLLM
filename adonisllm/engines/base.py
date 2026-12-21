@@ -148,6 +148,14 @@ class GenerationRequest:
     extra: dict[str, Any] = field(default_factory=dict)  # x_adonis_* passthrough
 
     @property
+    def has_audio(self) -> bool:
+        for m in self.messages:
+            if isinstance(m.content, list):
+                if any(p.get("type") == "input_audio" for p in m.content if isinstance(p, dict)):
+                    return True
+        return False
+
+    @property
     def has_images(self) -> bool:
         for m in self.messages:
             if isinstance(m.content, list):

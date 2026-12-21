@@ -110,6 +110,15 @@
   .think{align-self:flex-start;max-width:min(74ch,86%);background:var(--panel2);border:1px dashed var(--edge2);
          border-radius:11px;padding:8px 13px;color:var(--dim);font-size:12.5px}
   .think .body{white-space:pre-wrap;margin-top:6px;line-height:1.55}
+  .att{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--edge);border-radius:9px;
+       padding:4px 9px;font-size:12.5px;max-width:100%}
+  .att img{width:34px;height:34px;object-fit:cover;border-radius:5px}
+  .att.no{border-color:#7A3443;color:#E98A9C}
+  .att b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28ch}
+  .att .x{cursor:pointer;opacity:.6;padding:0 2px}
+  #attrow{display:flex;flex-wrap:wrap;gap:7px}
+  #attrow:not(:empty){margin-bottom:10px}
+  #chatcard.drop{outline:2px dashed var(--blue);outline-offset:3px}
   .receipt{align-self:flex-start;max-width:min(74ch,86%);margin-top:-8px;font-size:12.5px;
            display:flex;gap:10px;align-items:center;padding:10px 13px;border-radius:10px;
            background:var(--greenBg);border:1px solid var(--greenEdge);color:#C8E6D6}
@@ -203,7 +212,8 @@
         <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding:0 26px">
           <div id="chatscroll"></div>
           <div style="flex:0 0 auto;padding-bottom:18px">
-            <div class="card" style="padding:12px 15px">
+            <div class="card" style="padding:12px 15px" id="chatcard">
+              <div id="attrow"></div>
               <label for="prompt" style="position:absolute;width:1px;height:1px;overflow:hidden">Message</label>
               <textarea id="prompt" rows="2" placeholder="Write a message…"
                         style="width:100%;border:none;background:transparent;padding:0"></textarea>
@@ -211,6 +221,8 @@
                 <span id="ctxuse" class="faint"></span>
                 <button class="sm" onclick="newChat()">New conversation</button>
                 <button class="sm" onclick="clearContext()" title="forget the conversation without reloading the model">Clear context</button>
+                <button class="sm" onclick="$('attpick').click()" title="any document; a picture or audio only when this model takes it. You can also drop files here or paste them.">Attach files</button>
+                <input type="file" id="attpick" multiple style="display:none" onchange="attTake(this.files);this.value=''">
                 <span style="margin-left:auto"></span>
                 <button id="send" class="primary" onclick="send()">Send</button>
                 <button id="stop" class="danger" onclick="stopGen()" style="display:none">Stop</button>
@@ -1201,7 +1213,67 @@ document.addEventListener("mouseover",e=>{
 
 /* ---------- chat ---------- */
 function chatWith(id){CUR=id;go("chat");renderInForce();reseedFor(currentModelId());$("prompt").focus()}
-function newChat(){MSGS=[];$("chatscroll").innerHTML="";status("new conversation")}
+function newChat(){MSGS=[];ATT=[];attPaint();$("chatscroll").innerHTML="";status("new conversation")}
+
+/* file intake --------------------------------------------------------- */
+/* Every file goes through the server's one door (/admin/intake): it sorts the file by its bytes, blocks a
+   picture or audio when the running model does not take it, and reads a document into text. */
+let ATT=[],ATTBUSY=0;
+function curEngine(){return loadedEngines().find(x=>servingId(x)===CUR)||loadedEngines()[0]}
+const kb=n=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
+function attLabel(f){
+  if(!f.ok)return f.why;
+  if(f.kind==="document")return `${f.chars.toLocaleString()} characters`;
+  if(f.kind==="audio")return `audio, ${f.seconds} s`;
+  return `picture, ${kb(f.bytes)}`}
+function attChip(f,i){
+  const pic=f.ok&&f.kind==="image"?`<img alt="" src="data:${a(f.mime)};base64,${f.b64}">`:"";
+  return `<span class="att${f.ok?"":" no"}" title="${h(f.name)}">${pic}<b>${h(f.name)}</b>
+    <span class="faint" style="${f.ok?"":"color:inherit"}">${h(attLabel(f))}</span>
+    ${i===undefined?"":`<span class="x" onclick="ATT.splice(${i},1);attPaint()" title="remove">✕</span>`}</span>`}
+function attPaint(){
+  $("attrow").innerHTML=ATT.map(attChip).join("")
+    +(ATTBUSY?`<span class="att"><span class="faint">reading ${ATTBUSY} file${ATTBUSY>1?"s":""}…</span></span>`:"")}
+async function attTake(files){
+  const e=curEngine();if(!e)return status("start a model first");
+  ATT=ATT.filter(f=>f.ok);                       // refused ones from last time are cleared
+  for(const file of [...files]){
+    ATTBUSY++;attPaint();
+    let got;
+    try{
+      const fd=new FormData();fd.append("engine",e.name);fd.append("file",file,file.name||"pasted");
+      const r=await fetch("/admin/intake",{method:"POST",body:fd});
+      got=await r.json();
+      if(!r.ok)got={ok:false,name:file.name,why:detail(got)};
+    }catch(err){got={ok:false,name:file.name,why:String(err.message||err)}}
+    ATTBUSY--;ATT.push(got);attPaint()}
+  const no=ATT.filter(f=>!f.ok);
+  status(no.length?`${no.length} file${no.length>1?"s":""} not taken: ${no[0].name}: ${no[0].why}`:"")}
+function msgChars(m){
+  if(typeof m.content==="string")return m.content.length;
+  return (m.content||[]).reduce((n,p)=>n+(p.type==="text"?(p.text||"").length:0),0)}
+function hasMedia(msgs,type){return msgs.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.type===type))}
+function attContent(text,files){
+  /* documents become text in front of his words; a picture or audio rides as its own part */
+  const docs=files.filter(f=>f.kind==="document")
+    .map(f=>`[File: ${f.name}]\n${f.text}\n[End of file: ${f.name}]`).join("\n\n");
+  const words=[docs,text].filter(Boolean).join("\n\n");
+  const media=files.filter(f=>f.kind!=="document").map(f=>f.kind==="image"
+    ?{type:"image_url",image_url:{url:`data:${f.mime};base64,${f.b64}`}}
+    :{type:"input_audio",input_audio:{data:f.b64,format:f.format}});
+  if(!media.length)return words;
+  return words?[...media,{type:"text",text:words}]:media}
+(function(){
+  const card=$("chatcard");let depth=0;
+  const has=e=>e.dataTransfer&&[...e.dataTransfer.types].includes("Files");
+  card.addEventListener("dragenter",e=>{if(!has(e))return;e.preventDefault();depth++;card.classList.add("drop")});
+  card.addEventListener("dragover",e=>{if(has(e))e.preventDefault()});
+  card.addEventListener("dragleave",e=>{if(!has(e))return;if(--depth<=0){depth=0;card.classList.remove("drop")}});
+  card.addEventListener("drop",e=>{if(!has(e))return;e.preventDefault();depth=0;card.classList.remove("drop");
+    attTake(e.dataTransfer.files)});
+  $("prompt").addEventListener("paste",e=>{
+    const fs=[...((e.clipboardData||{}).files||[])];
+    if(fs.length){e.preventDefault();attTake(fs)}})})();
 
 function renderInForce(){
   const up=loadedEngines();
@@ -1220,7 +1292,7 @@ function renderInForce(){
     <span class="faint">Memory <b style="color:${e.memory_store?"var(--greenLt)":"var(--faint)"}">${h(e.memory_store||"none")}</b></span>
     <span style="margin-left:auto"></span>
     <button class="sm" onclick="openSettings('${a((MODELS.find(m=>m.path===e.loaded_model)||{}).id||"")}')">Settings</button>`;
-  const used=MSGS.reduce((n,m)=>n+(m.content||"").length,0)/4;
+  const used=MSGS.reduce((n,m)=>n+msgChars(m),0)/4;
   $("ctxuse").textContent=e.loaded_ctx?`about ${Math.round(used).toLocaleString()} of ${e.loaded_ctx.toLocaleString()} used`:""}
 
 function bubble(cls,txt){const d=document.createElement("div");d.className="msg "+cls;
@@ -1228,10 +1300,28 @@ function bubble(cls,txt){const d=document.createElement("div");d.className="msg 
 
 async function send(){
   if(SENDING)return;
-  const text=$("prompt").value.trim();if(!text||!CUR)return;
+  const text=$("prompt").value.trim();
+  if(ATTBUSY)return status("still reading a file…");
+  const files=ATT.filter(f=>f.ok);
+  if((!text&&!files.length)||!CUR)return;
+  const content=attContent(text,files);
+  /* the gate again at send: the model may have been changed since a picture or audio was attached,
+     or this conversation may already hold one */
+  const pics=hasMedia(MSGS,"image_url")||files.some(f=>f.kind==="image"),
+        sound=hasMedia(MSGS,"input_audio")||files.some(f=>f.kind==="audio");
+  if(pics||sound){
+    let takes;const e=curEngine();
+    try{takes=await J("/admin/intake/takes?engine="+encodeURIComponent(e.name))}catch(err){return status(err.message)}
+    if(pics&&!takes.vision)return status(`blocked: ${servingId(e)} cannot see pictures, and this conversation has one. Remove it or start a new conversation.`);
+    if(sound&&!takes.audio)return status(`blocked: ${servingId(e)} cannot take audio, and this conversation has some. Remove it or start a new conversation.`)}
   SENDING=true;ABORT=new AbortController();
   $("prompt").value="";$("send").style.display="none";$("stop").style.display="";
-  MSGS.push({role:"user",content:text});bubble("me",text);
+  MSGS.push({role:"user",content});
+  const mine=bubble("me",text);
+  if(files.length){const row=document.createElement("div");
+    row.style.cssText="display:flex;flex-wrap:wrap;gap:6px"+(text?";margin-top:9px":"");
+    row.innerHTML=files.map(f=>attChip(f)).join("");mine.appendChild(row)}
+  ATT=[];attPaint();
   let think=null,out=null,full="",n=0;const t0=performance.now();
   try{
     const r=await fetch("/v1/chat/completions",{method:"POST",signal:ABORT.signal,

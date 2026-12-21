@@ -1159,10 +1159,12 @@ class KaimeraEngine(Engine):
     # do); the next chat reads its prompt again. Requests without a picture are untouched.
 
     def _picture_child(self, req: GenerationRequest):
-        if not req.has_images:
+        # audio goes the same way: the audio file is the same kind of side file, held by the same child
+        if not (req.has_images or req.has_audio):
             return None
         if not getattr(self._prefill, "_is_vision", False):
-            raise EngineError("kaimera: this model was started without a vision file, so it cannot take a picture")
+            raise EngineError("kaimera: this model was started without a vision or audio file, so it cannot "
+                              "take a picture or audio")
         return self._prefill
 
     async def _picture_generate(self, child, req: GenerationRequest) -> GenerationResult:
