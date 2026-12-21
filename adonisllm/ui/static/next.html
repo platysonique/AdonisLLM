@@ -328,7 +328,7 @@
           </div>
           <div class="faint" style="flex:0 0 auto;padding:7px 18px">
             drag a note anywhere · click it to edit · right-click it for rename, delete, replace ·
-            Ctrl + scroll zooms (<span id="netzoom">100%</span>) · Shift + scroll moves left and right ·
+            Alt + scroll zooms (<span id="netzoom">100%</span>) · Shift + scroll moves left and right ·
             <span style="color:#E98A9C">red dashed = linked but never written</span></div>
           <div id="netwrap" style="flex:1 1 auto;min-height:0;overflow:auto;background:
                radial-gradient(circle at 1px 1px,#1B2230 1px,transparent 0) 0 0/26px 26px">
@@ -1392,11 +1392,12 @@ function netUndoArrange(){
   if(!NET.prev)return;NET.pos=NET.prev;NET.prev=null;NET.hi=null;
   paintMap();$("netundo").style.display="none";saveLayoutSoon()}
 function netTidy(){netArrange()}
-/* Ctrl + scroll zooms around the pointer; Shift + scroll moves left and right (his words 2026-12-21:
-   «ctrl scroll. shift scroll for left to right movement») */
+/* Alt + scroll zooms around the pointer; Shift + scroll moves left and right. It was Ctrl + scroll
+   (his words 2026-12-21: «ctrl scroll. shift scroll for left to right movement»), then: «i forgot that
+   ctrl scroll is also vivaldis scaling hotkey, we need to change it». Ctrl + scroll is left to the browser. */
 $("netwrap").addEventListener("wheel",e=>{
   const wrap=$("netwrap");
-  if(e.ctrlKey||e.metaKey){
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey){
     e.preventDefault();
     const r=wrap.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,z0=NET.zoom;
     const z1=Math.min(2.5,Math.max(0.25,Math.round(z0*((e.deltaY||e.deltaX)<0?1.1:1/1.1)*1000)/1000));
@@ -1404,7 +1405,7 @@ $("netwrap").addEventListener("wheel",e=>{
     const fx=(wrap.scrollLeft+mx)/z0,fy=(wrap.scrollTop+my)/z0;
     NET.zoom=z1;fitField();
     wrap.scrollLeft=fx*z1-mx;wrap.scrollTop=fy*z1-my;saveLayoutSoon()}
-  else if(e.shiftKey){e.preventDefault();wrap.scrollLeft+=(e.deltaY||e.deltaX)}
+  else if(e.shiftKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();wrap.scrollLeft+=(e.deltaY||e.deltaX)}
 },{passive:false});
 $("netwrap").addEventListener("click",e=>{
   if(NET.hi&&!(e.target.closest&&e.target.closest(".node"))){NET.hi=null;paintMap()}});
