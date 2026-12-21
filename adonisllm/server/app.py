@@ -1136,6 +1136,24 @@ def create_app() -> FastAPI:
         from ..brain import modeltest as _mt
         return {"runs": _mt.history()}
 
+    @app.get("/admin/modeltest/pdf")
+    async def modeltest_pdf(file: str | None = None, model_file: str | None = None, model: str | None = None,
+                            thinking: int = 0):
+        """A PDF of test results (his order 2026-12-21: «I need you to build an exporter that creates a pdf of
+        the test results.»). `file` = one saved run; `model_file` or `model` = every saved run of that model
+        together; none = the run in memory, else the newest saved one. LibreOffice writes it, in a thread."""
+        from fastapi.responses import Response as _Resp
+        from ..brain import modeltest as _mt, modeltest_pdf as _pdf
+        job, why = _pdf.job_for(_mt, file, model_file, model)
+        if job is None:
+            raise HTTPException(404, why)
+        try:
+            data = await run_in_threadpool(_pdf.make, job, bool(thinking))
+        except _pdf.PdfError as exc:
+            raise HTTPException(500, str(exc))
+        return _Resp(content=data, media_type="application/pdf",
+                     headers={"Content-Disposition": f'attachment; filename="{_pdf.file_name(job)}"'})
+
     @app.get("/admin/loadavg")
     async def loadavg():
         """How busy this box is. One run on a loaded machine tells you nothing,
