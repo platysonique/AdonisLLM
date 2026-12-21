@@ -106,7 +106,24 @@ def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) 
         items.append({"id": aid, "kind": "action", "part": "tools", "question": req,
                       "expected": [{"tool": t, "args": a} for t, a in expected],
                       "skills": skills, "prompt": req + BANK.ACTION_TAIL})
-    return items + X.build_items(parts, vision)
+    return [_with_limit(it) for it in items + X.build_items(parts, vision)]
+
+
+# His words 2026-12-20: «SO HOW THE FUCK IS IT SUPPOSED TO KNOW THAT IT NEEDS URGENC?» — the model was never
+# told its reply is cut off at MAX_TOKENS. Every item's first message now says so, with the number.
+LIMIT_LINE = (f"\n\nLength limit: each reply you write, your thinking included, is cut off at {MAX_TOKENS:,} "
+              f"tokens (about {MAX_TOKENS * 4:,} characters). Whatever comes after the cut is lost and scores "
+              f"nothing. Keep your thinking short and give your answer or tool call well before the limit.")
+
+
+def _with_limit(it: dict) -> dict:
+    if isinstance(it.get("prompt"), str):
+        it["prompt"] += LIMIT_LINE
+    if isinstance(it.get("content"), str):
+        it["content"] += LIMIT_LINE
+    elif isinstance(it.get("content"), list):
+        it["content"] = list(it["content"]) + [{"type": "text", "text": LIMIT_LINE.strip()}]
+    return it
 
 
 # ------------------------------------------------------------------ grading
