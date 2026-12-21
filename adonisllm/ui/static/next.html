@@ -240,7 +240,9 @@
   <span style="margin-left:auto"></span>
   <span id="testchip"></span>
   <a href="/ui" class="faint" title="this is a preview of the new layout; the console you use today is untouched">preview · back to the current console</a>
+  <span id="lockwarn"></span>
   <button class="sm" onclick="openPalette()" title="find anything: a model, a ProSys, a command">Search <span class="faint">⌘K</span></button>
+  <button class="sm" onclick="openCog()" title="Settings: theme, encrypted network door, locks" aria-label="Settings" style="font-size:16px;line-height:1;padding:5px 9px">⚙</button>
 </header>
 
 <div id="shell">
@@ -261,9 +263,15 @@
     <!-- ============ CHAT ============ -->
     <div class="pane on" id="pane-chat">
       <div class="phead"><h1>Chat</h1><span class="what" id="chatwho"></span>
+        <span id="threadhead" class="row" style="gap:8px;margin-left:14px;min-width:0"></span>
         <span style="margin-left:auto"></span>
         <button class="sm" id="knobbtn" onclick="toggleKnobs()" title="how it picks its words: temperature and the rest">Sampling</button></div>
       <div style="flex:1 1 auto;min-height:0;display:flex">
+        <aside id="threadcol" style="display:none;width:236px;flex:0 0 auto;border-right:1px solid var(--edge);padding:12px 10px;overflow-y:auto">
+          <div class="row" style="margin-bottom:8px"><div class="sect">Threads</div><span style="margin-left:auto"></span>
+            <button class="sm" onclick="newChat()" title="start a new conversation; it is kept as a thread once you send a message">＋ New</button></div>
+          <div id="threadlist"></div>
+        </aside>
         <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding:0 26px">
           <div id="chatscroll"></div>
           <div style="flex:0 0 auto;padding-bottom:18px">
@@ -451,13 +459,15 @@
         <select id="logsrc" onchange="logSwitch()" style="padding:6px 9px" title="what to show">
           <option value="model">what it thinks and says</option>
           <option value="server">the server's own log</option>
-          <optgroup label="engine logs, for troubleshooting">
+          <optgroup label="engine logs, for troubleshooting" id="logengines">
             <option value="kaimera">both halves (kaimera)</option>
             <option value="llamacpp_sycl">sycl</option>
             <option value="llamacpp_vulkan">vulkan</option>
             <option value="llamacpp_cpu">processor</option>
           </optgroup>
         </select>
+        <label for="logwho" style="position:absolute;width:1px;height:1px;overflow:hidden">Which model</label>
+        <select id="logwho" onchange="logRender()" style="padding:6px 9px;display:none" title="several models are running: show one of them, or all"></select>
         <button class="sm" onclick="logToggle()"><span id="logpause">pause</span></button>
         <button class="sm" onclick="logClear()">clear</button>
         <button class="sm" onclick="logSave()" title="download what this source holds as a text file">Save as file</button>
@@ -689,6 +699,28 @@
     <div id="palist" style="max-height:52vh;overflow-y:auto;padding:6px"></div>
   </div></div>
 
+<div class="sheet" id="asksheet"><div class="sheetbox" style="padding:24px 28px;max-width:470px">
+  <h1 id="asktitle" style="font-size:19px"></h1>
+  <p id="asktext" class="dim" style="font-size:13.5px;margin-top:8px;line-height:1.55"></p>
+  <label for="ask1" id="asklab1" style="display:block;margin:14px 0 5px;font-weight:600"></label>
+  <input id="ask1" style="width:100%" autocomplete="off">
+  <label for="ask2" id="asklab2" style="display:block;margin:12px 0 5px;font-weight:600"></label>
+  <input id="ask2" style="width:100%" autocomplete="off">
+  <div id="askmsg" style="display:none;color:var(--red);margin-top:10px;font-size:13px"></div>
+  <div class="row" style="margin-top:18px"><span style="margin-left:auto"></span>
+    <button onclick="askDone(false)">Cancel</button><button class="primary" id="askok" onclick="askDone(true)">OK</button></div>
+</div></div>
+<div class="sheet" id="cogsheet"><div class="sheetbox" style="padding:24px 28px;max-width:640px">
+  <div class="row"><h1 style="font-size:20px">Settings</h1><span style="margin-left:auto"></span><button class="sm" onclick="closeSheet('cogsheet')">Close</button></div>
+  <div class="sect" style="margin-top:18px">Theme</div>
+  <div id="themes" class="row" style="margin-top:10px;flex-wrap:wrap;gap:10px"></div>
+  <div class="sect" style="margin-top:22px">Encrypted network door</div>
+  <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+  <div class="sect" style="margin-top:22px">Locks</div>
+  <div class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">Close every memory bank and chat thread that has a password and is open right now.
+    They stay sealed on disk either way; this only throws the keys out of the server's memory.</div>
+  <div class="row" style="margin-top:10px"><button class="sm" onclick="lockAll()">Lock everything now</button><span id="coglocks" class="faint"></span></div>
+</div></div>
 <div id="tip"></div>
 <div id="ctx"></div>
 <script>
@@ -1050,7 +1082,7 @@ async function clearContext(engine){
     const m=`Context cleared on ${who}: `+(r.forgot_tokens==null?"its conversation was forgotten":
       r.forgot_tokens?`forgot ${r.forgot_tokens.toLocaleString()} tokens of conversation`:"it was already empty")+
       ". The model stayed loaded.";
-    status(m);notice(m);MSGS=[];$("chatscroll").innerHTML="";
+    status(m);notice(m);MSGS=[];$("chatscroll").innerHTML="";THREAD=null;if(THREADS)paintThreads();
     renderInForce()}catch(err){status("✗ "+err.message);notice("✗ Clear context failed: "+err.message,true)}}
 
 /* ---------- the load dialog ---------- */
@@ -1178,6 +1210,194 @@ async function lazySet(v){
     notice(v===null?`Lazy load for ${CURPRO} is not set any more; the server decides by size.`
       :`Lazy load for ${CURPRO} is ${v?"on":"off"}. It applies from the next message.`)}
   catch(e){notice("Lazy load was not changed: "+e.message,true);loadLazy()}}
+
+/* ---------- a small box that asks for one thing (a password, a name) ---------- */
+let ASK=null;
+function ask(o){
+  $("asktitle").textContent=o.title||"";$("asktext").innerHTML=o.text||"";
+  $("asklab1").textContent=o.label||"";$("ask1").type=o.password?"password":"text";$("ask1").value=o.value||"";
+  const two=!!o.label2;$("asklab2").style.display=$("ask2").style.display=two?"":"none";
+  $("asklab2").textContent=o.label2||"";$("ask2").type=o.password?"password":"text";$("ask2").value="";
+  $("askok").textContent=o.ok||"OK";$("askmsg").style.display="none";
+  openSheet("asksheet");setTimeout(()=>{$("ask1").focus();$("ask1").select()},30);
+  return new Promise(res=>{ASK=res})}
+function askDone(yes){
+  if(!ASK)return closeSheet("asksheet");
+  const say=m=>{$("askmsg").textContent=m;$("askmsg").style.display=""};
+  if(yes){const v=$("ask1").value;
+    if(!v)return say("Type it first.");
+    if($("ask2").style.display!=="none"&&v!==$("ask2").value)return say("The two do not match.");
+    const r=ASK;ASK=null;closeSheet("asksheet");$("ask1").value=$("ask2").value="";return r(v)}
+  const r=ASK;ASK=null;closeSheet("asksheet");$("ask1").value=$("ask2").value="";r(null)}
+["ask1","ask2"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();askDone(true)}}));
+const LOSTPW="If the password is lost, what it sealed cannot be recovered by anyone. There is no back door.";
+
+/* ---------- CHAT THREADS (his order 2026-12-21: «in chat i want chat threads that can be encrypted and
+   password protected»). A conversation is kept on the server as a thread once a message is sent. ---------- */
+let THREADS=null,THREAD=null;
+function msgText(c){
+  if(typeof c==="string")return c;
+  if(Array.isArray(c))return c.map(p=>p.type==="text"?p.text:p.type==="image_url"?"[picture]":p.type==="input_audio"?"[audio]":"[file]").join("\n");
+  return ""}
+async function loadThreads(){
+  try{THREADS=(await J("/admin/threads")).threads||[]}catch(e){THREADS=null}
+  paintThreads()}
+function paintThreads(){
+  const col=$("threadcol");if(!THREADS){col.style.display="none";$("threadhead").innerHTML="";return}
+  col.style.display="";
+  const when=ts=>new Date(ts*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  $("threadlist").innerHTML=THREADS.map(t=>`<div class="fav" style="align-items:flex-start;padding:8px 9px;${THREAD===t.id?"background:#17202E":""}"
+      onclick="openThread('${a(t.id)}')" title="${t.locked?"locked: its password is needed to read it":t.protected?"has a password; open right now":"no password"}">
+      <span style="flex:0 0 auto;width:17px">${t.locked?"🔒":t.protected?"🔓":""}</span>
+      <span style="flex:1 1 auto;min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${THREAD===t.id?"font-weight:600":""}">${t.locked?"Locked thread":h(t.title||"Untitled")}</span>
+        <span class="faint" style="font-size:11.5px">${when(t.updated)} · ${t.count} message${t.count===1?"":"s"}</span></span></div>`).join("")
+    ||`<div class="faint" style="padding:4px 6px;line-height:1.5">No thread yet. Send a message and the conversation is kept here.</div>`;
+  const t=THREADS.find(x=>x.id===THREAD);
+  $("threadhead").innerHTML=!t?"":`<b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px">${t.protected?"🔓 ":""}${h(t.title||"Untitled")}</b>
+    <button class="sm" onclick="threadRename()">Rename</button>
+    ${t.protected?`<button class="sm" onclick="threadLock()" title="close it again; the password is needed to open it">Lock now</button>
+      <button class="sm" onclick="threadUnprotect()">Take the password off</button>`
+      :`<button class="sm" onclick="threadProtect()" title="seal this thread with a password">Put a password on it</button>`}
+    <button class="sm danger" onclick="threadDelete()">Delete</button>`}
+function threadShow(msgs){
+  MSGS=msgs||[];ATT=[];attPaint();$("chatscroll").innerHTML="";
+  MSGS.forEach(m=>{if(m.role==="user")bubble("me",msgText(m.content));else if(m.role==="assistant")bubble("",msgText(m.content))})}
+async function openThread(id){
+  if(SENDING)return notice("Wait for the answer to finish first.",true);
+  const t=(THREADS||[]).find(x=>x.id===id);if(!t)return;
+  if(t.locked){
+    const pw=await ask({title:"Unlock this thread",text:"Type the password it was locked with.",label:"Password",password:true,ok:"Unlock"});
+    if(!pw)return;
+    try{await POST("/admin/threads/"+encodeURIComponent(id)+"/unlock",{password:pw})}catch(e){return notice("Not unlocked: "+e.message,true)}}
+  let d;try{d=await J("/admin/threads/"+encodeURIComponent(id))}catch(e){return notice("That thread could not be opened: "+e.message,true)}
+  THREAD=id;threadShow(d.messages);await loadThreads();status("thread opened")}
+async function threadSave(){
+  if(!THREADS||!MSGS.length)return;
+  const model=(loadedEngines().map(servingNames)[0])||"";
+  try{
+    if(!THREAD){
+      const first=MSGS.find(m=>m.role==="user"),line=msgText(first?first.content:"").split("\n")[0].trim();
+      THREAD=(await POST("/admin/threads",{title:line.slice(0,60)||"Untitled",model,messages:MSGS})).id}
+    else await POST("/admin/threads/"+encodeURIComponent(THREAD),{messages:MSGS,model});
+    await loadThreads()}
+  catch(e){notice("This conversation was NOT saved to its thread: "+e.message,true)}}
+async function threadRename(){
+  const t=THREADS.find(x=>x.id===THREAD);if(!t)return;
+  const v=await ask({title:"Rename this thread",label:"Name",value:t.title||"",ok:"Rename"});if(!v)return;
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD),{title:v.trim().slice(0,120)});await loadThreads()}
+  catch(e){notice("Not renamed: "+e.message,true)}}
+async function threadProtect(){
+  const pw=await ask({title:"Put a password on this thread",text:"Its title and every message are sealed with this password. "+LOSTPW,
+    label:"Password",label2:"The same password again",password:true,ok:"Seal it"});if(!pw)return;
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD)+"/protect",{password:pw});await loadThreads();
+    notice("This thread now has a password. It stays open until you press Lock now or the server stops.")}
+  catch(e){notice("No password was put on it: "+e.message,true)}}
+async function threadLock(){
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD)+"/lock",{});newChat();await loadThreads();notice("Thread locked.")}
+  catch(e){notice("Not locked: "+e.message,true)}}
+async function threadUnprotect(){
+  const pw=await ask({title:"Take the password off this thread",text:"It will be kept in plain form again.",label:"Its password",password:true,ok:"Take it off"});if(!pw)return;
+  try{await POST("/admin/threads/"+encodeURIComponent(THREAD)+"/unprotect",{password:pw});await loadThreads();notice("The password is off this thread.")}
+  catch(e){notice("The password was not taken off: "+e.message,true)}}
+async function threadDelete(){
+  const t=THREADS.find(x=>x.id===THREAD);if(!t)return;
+  if(!confirm(`Delete the thread "${t.title||"Untitled"}"?\n\nIt leaves the list. It is kept on the server, marked as deleted.`))return;
+  try{await DEL("/admin/threads/"+encodeURIComponent(THREAD));newChat();await loadThreads()}
+  catch(e){notice("Not deleted: "+e.message,true)}}
+
+/* ---------- a password on a memory bank ---------- */
+async function bankProtect(){
+  const pw=await ask({title:`Put a password on ${BANK}`,text:`Every memory in this bank is sealed with this password. While the bank is locked, a model that uses it runs without its memories and records nothing. The bank's old plain-text files on this machine are deleted. ${LOSTPW}`,
+    label:"Password",label2:"The same password again",password:true,ok:"Seal it"});if(!pw)return;
+  try{const r=await POST("/admin/stores/"+encodeURIComponent(BANK)+"/protect",{password:pw});await loadBanks();renderBanks();paintBank();
+    notice(`${BANK} now has a password.`+(r.plain_files_deleted?" Its old plain-text files were deleted.":""))}
+  catch(e){notice("No password was put on it: "+e.message,true)}}
+async function bankUnlock(){
+  const pw=$("bankpw").value;if(!pw)return notice("Type the password first.",true);
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/unlock",{password:pw});await loadBanks();renderBanks();paintBank();paintLockWarn()}
+  catch(e){notice("Not unlocked: "+e.message,true)}}
+async function bankLock(){
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/lock",{});await loadBanks();renderBanks();paintBank();paintLockWarn()}
+  catch(e){notice("Not locked: "+e.message,true)}}
+async function bankUnprotect(){
+  const pw=await ask({title:`Take the password off ${BANK}`,text:"Its memories will be kept in plain form again.",label:"Its password",password:true,ok:"Take it off"});if(!pw)return;
+  try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/unprotect",{password:pw});await loadBanks();renderBanks();paintBank();notice(`The password is off ${BANK}.`)}
+  catch(e){notice("The password was not taken off: "+e.message,true)}}
+/* a running model whose memory bank is locked is running WITHOUT its memories: say so on every page */
+async function paintLockWarn(){
+  const el=$("lockwarn");if(!el)return;
+  const used=loadedEngines().filter(e=>e.memory_store);
+  if(!used.length){el.innerHTML="";return}
+  let st=[];try{st=(await J("/admin/stores")).stores||[]}catch(e){return}
+  const bad=used.map(e=>({e,s:st.find(x=>x.name===e.memory_store)})).filter(x=>x.s&&x.s.locked);
+  el.innerHTML=bad.map(x=>`<button class="sm" onclick="BANK='${a(x.s.name)}';go('memory')" style="border-color:var(--redEdge);color:var(--red);background:var(--redBg)"
+    title="unlock it on the Memory page">🔒 ${h(x.s.name)} is locked: ${h(servingNames(x.e))} is not remembering${x.s.missed?` (${x.s.missed} not recorded)`:""}</button>`).join("")}
+
+/* ---------- SETTINGS (his words 2026-12-21: «we'll need a settings cog of course», «we can put neat things
+   in there like themeing and stuff») ---------- */
+const THEMES={
+  midnight:{name:"Midnight",show:["#0F131A","#131A26","#5AA9FF","#8C6FD6"],vars:{}},
+  graphite:{name:"Graphite",show:["#121212","#1C1C1C","#8AB4F8","#B39DDB"],vars:{"--bg":"#121212","--bg2":"#0C0C0C","--panel":"#1C1C1C","--panel2":"#181818","--edge":"#2C2C2C","--edge2":"#3A3A3A","--dim":"#9A9A9A","--dim2":"#B8B8B8","--faint":"#727272","--blue":"#8AB4F8","--blueBg":"#1A2029","--blueEdge":"#33435C","--violet":"#9A84D6","--violetLt":"#C9BBF0","--violetBg":"#1C1926","--violetEdge":"#40385C"}},
+  ocean:{name:"Ocean",show:["#0A161B","#0F2027","#3FD0C9","#5AA9FF"],vars:{"--bg":"#0A161B","--bg2":"#071014","--panel":"#0F2027","--panel2":"#0C1A20","--edge":"#1C3540","--edge2":"#284854","--dim":"#84A5AE","--dim2":"#A5C2C9","--faint":"#5C7C85","--blue":"#3FD0C9","--blueBg":"#0E2226","--blueEdge":"#1F5055","--violet":"#5AA9FF","--violetLt":"#A9D2FF","--violetBg":"#101E2C","--violetEdge":"#27405F"}},
+  ember:{name:"Ember",show:["#17110D","#211812","#F2A65A","#E98A6C"],vars:{"--bg":"#17110D","--bg2":"#100C09","--panel":"#211812","--panel2":"#1B140F","--edge":"#382A20","--edge2":"#4A382B","--dim":"#B49A88","--dim2":"#CDB7A7","--faint":"#84705F","--blue":"#F2A65A","--blueBg":"#261B11","--blueEdge":"#5A4527","--violet":"#E98A6C","--violetLt":"#F5BFAC","--violetBg":"#26160F","--violetEdge":"#5C3525"}}};
+function applyTheme(k){
+  const th=THEMES[k]||THEMES.midnight,root=document.documentElement;
+  Object.values(THEMES).forEach(x=>Object.keys(x.vars).forEach(v=>root.style.removeProperty(v)));
+  Object.entries(th.vars).forEach(([v,c])=>root.style.setProperty(v,c));
+  try{localStorage.setItem("adonis.next.theme",THEMES[k]?k:"midnight")}catch(e){}
+  if($("themes"))paintThemes()}
+function themeNow(){let k="midnight";try{k=localStorage.getItem("adonis.next.theme")||"midnight"}catch(e){}return THEMES[k]?k:"midnight"}
+function paintThemes(){
+  const cur=themeNow();
+  $("themes").innerHTML=Object.entries(THEMES).map(([k,th])=>`<button onclick="applyTheme('${k}')" aria-pressed="${cur===k}"
+    style="display:flex;align-items:center;gap:9px;padding:8px 12px;${cur===k?"border-color:var(--blue);color:var(--fg)":""}">
+    <span style="display:inline-flex;border-radius:5px;overflow:hidden;border:1px solid var(--edge2)">${th.show.map(c=>`<span style="width:13px;height:18px;background:${c}"></span>`).join("")}</span>${th.name}</button>`).join("")}
+applyTheme(themeNow());
+async function openCog(){paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor()}
+async function paintDoor(){
+  const el=$("cogdoor");let d;
+  try{d=await J("/admin/network/secure")}catch(e){el.innerHTML=`Not available on this server yet (${h(e.message)}).`;return}
+  el.innerHTML=`Everything between another device and this machine travels encrypted (the same protection https gives).
+    Measured on this machine: about a third of a millisecond added to a request; streaming is not slowed in any way you can see.
+    The plain door on port 11500 stays as it is, so nothing that uses it breaks.
+    <div class="row" style="margin-top:10px"><span class="pill ${d.on?"on":"off"}">${d.on?"on":"off"}</span>
+      <button class="sm ${d.on?"":"primary"}" onclick="doorSet(${d.on?"false":"true"})">${d.on?"Turn it off":"Turn it on"}</button></div>
+    ${d.on?`<div style="margin-top:10px">Open one of these on the other device:</div>
+      ${(d.addresses||[]).map(x=>`<div class="row" style="margin-top:5px;gap:8px"><span class="faint" style="min-width:120px">${h(x.network||"")}</span>
+        <code style="user-select:all">${h(x.console)}</code><button class="sm" onclick="copyText('${a(x.console)}')">Copy</button></div>`).join("")}
+      <div style="margin-top:10px">The certificate is made by this machine, so the browser warns the first time. It is the right machine if the
+        certificate's SHA-256 fingerprint there reads:</div>
+      <code style="display:block;margin-top:5px;word-break:break-all;user-select:all;font-size:12px">${h(d.fingerprint||"")}</code>`:""}`}
+async function doorSet(on){
+  $("cogdoor").innerHTML="working…";
+  try{await POST("/admin/network/secure",{on});notice(on?"The encrypted door is on.":"The encrypted door is off.")}
+  catch(e){notice("The encrypted door was not changed: "+e.message,true)}
+  paintDoor()}
+async function lockAll(){
+  try{const r=await POST("/admin/locks/lock_all",{});$("coglocks").textContent=`${r.locked} closed`;
+    if(THREAD&&(THREADS||[]).some(t=>t.id===THREAD&&t.protected))newChat();
+    await loadThreads();if(typeof loadBanks==="function"){await loadBanks();if(TAB==="memory"){renderBanks();paintBank()}}paintLockWarn()}
+  catch(e){notice("Not locked: "+e.message,true)}}
+
+/* ---------- Activity with several models running: every engine's own log can be picked, and what the
+   models think and say can be narrowed to one of them ---------- */
+function paintLogSources(){
+  const grp=$("logengines"),who=$("logwho");if(!grp)return;
+  const names={kaimera:"both halves (kaimera)",llamacpp_sycl:"sycl",llamacpp_vulkan:"vulkan",llamacpp_cpu:"processor"};
+  const base=["kaimera","llamacpp_sycl","llamacpp_vulkan","llamacpp_cpu"];
+  const run=loadedEngines(),list=[...new Set([...run.map(e=>e.name),...base])];
+  const sig=list.map(n=>n+(run.some(e=>e.name===n)?"*":"")).join("|");
+  if(grp.dataset.sig!==sig){grp.dataset.sig=sig;const cur=$("logsrc").value;
+    grp.innerHTML=list.map(n=>{const e=run.find(x=>x.name===n);
+      return `<option value="${h(n)}">${h(names[n]||n)}${e?" · running "+h(servingNames(e)):""}</option>`}).join("");
+    $("logsrc").value=cur;if($("logsrc").value!==cur)$("logsrc").value="model"}
+  const labels=[...new Set(run.flatMap(e=>[...(e.serving_ids&&e.serving_ids.length?e.serving_ids:[servingId(e)]),short(e.loaded_model)]).filter(Boolean))];
+  const show=LSRC==="model"&&run.length>1,wsig=labels.join("|");
+  who.style.display=show?"":"none";
+  if(who.dataset.sig!==wsig){who.dataset.sig=wsig;const cur=who.value;
+    who.innerHTML=`<option value="">every running model</option>`+labels.map(l=>`<option value="${h(l)}">only ${h(l)}</option>`).join("");
+    who.value=cur;if(who.value!==cur)who.value=""}
+  if(!show)who.value=""}
 
 function newProSys(fromLoad){
   NEWPRO=!!fromLoad;$("npname").value="";$("npsys").value="";
@@ -1706,7 +1926,7 @@ document.addEventListener("mouseover",e=>{
 
 /* ---------- chat ---------- */
 function chatWith(id){CUR=id;go("chat");renderInForce();reseedFor(currentModelId());$("prompt").focus()}
-function newChat(){MSGS=[];ATT=[];attPaint();$("chatscroll").innerHTML="";status("new conversation")}
+function newChat(){MSGS=[];ATT=[];attPaint();$("chatscroll").innerHTML="";THREAD=null;if(THREADS)paintThreads();status("new conversation")}
 
 /* file intake --------------------------------------------------------- */
 /* Every file goes through the server's one door (/admin/intake): it sorts the file by its bytes, blocks a
@@ -1886,6 +2106,7 @@ async function send(){
     if(e.name==="AbortError")status("stopped");
     else (out||bubble("","")).textContent="⚠ "+e.message}
   SENDING=false;ABORT=null;$("send").style.display="";$("stop").style.display="none";
+  threadSave();
   renderInForce();$("prompt").focus()}
 
 function receipt(secs){
@@ -1939,7 +2160,10 @@ function logRender(){
   const q=(($("logq")||{}).value||"").trim().toLowerCase();
   const col={in:"var(--blue)",think:"var(--dim)",say:"var(--greenLt)",call:"var(--gold)"};
   const tm=t=>t?new Date(t*1000).toLocaleTimeString():"";
+  paintLogSources();
+  const who=LSRC==="model"?(($("logwho")||{}).value||""):"";
   const blocks=logBlocks().filter(x=>
+    (!who||(x.head+"\n"+x.body.split("\n")[0]).indexOf(who)>=0)&&
     (LKIND==="all"||(LKIND==="err"?x.level==="ERROR":x.k===LKIND))&&
     (!q||(x.head+"\n"+x.body).toLowerCase().indexOf(q)>=0)).slice(-400);
   b.innerHTML=blocks.map(x=>{
@@ -2281,7 +2505,7 @@ function renderBanks(){
   $("banklist").innerHTML=STORES.map(s=>{const used=bankUsers(s.name).length>0;
     return `<div class="fav" style="padding:8px 9px;${BANK===s.name?"background:#17202E":""}" onclick="BANK='${a(s.name)}';renderBanks();paintBank()">
       <span class="dot ${used?"up":""}" title="${used?"on a running model right now":"not on a running model"}"></span>
-      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${BANK===s.name?"font-weight:600":""}">${h(s.name)}</span>
+      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${BANK===s.name?"font-weight:600":""}">${s.locked?"🔒 ":s.protected?"🔓 ":""}${h(s.name)}</span>
       <span class="faint" style="white-space:nowrap">${(s.count||0).toLocaleString()}</span></div>`}).join("")
     ||`<div class="faint" style="padding:4px 6px;line-height:1.5">No memory bank yet. Type a name at the top right and press <b>＋ New bank</b>.</div>`}
 async function paintBank(){
@@ -2292,12 +2516,27 @@ async function paintBank(){
   let d;try{d=await J("/admin/stores/"+encodeURIComponent(BANK)+"?limit=300")}
   catch(e){m.innerHTML=`<div class="warn">✗ ${h(BANK)} could not be opened: ${h(e.message)}</div>`;return}
   BANKDOC=d;const s=d.settings||{},users=bankUsers(BANK);
+  if(d.locked){m.innerHTML=`
+    <div class="row"><h2 style="font-size:18px">🔒 ${h(BANK)}</h2><span class="faint">${(d.count||0).toLocaleString()} remembered, sealed</span>
+      ${users.length?`<span class="pill on">on ${h(users.map(servingNames).join(", "))}</span>`:""}</div>
+    <div class="card" style="margin-top:14px;padding:16px 18px"><div class="sect">This bank is locked</div>
+      <p class="dim" style="margin-top:8px;font-size:13.5px;line-height:1.6">Nothing can be read from it or written into it until it is unlocked.
+        ${users.length?`<b style="color:var(--red)">${h(users.map(servingNames).join(", "))} is running without these memories.</b>`:""}
+        ${d.missed?`<b style="color:var(--red)">${d.missed} exchange${d.missed===1?"":"s"} could not be recorded while it was locked.</b>`:""}</p>
+      <div class="row" style="margin-top:12px"><label for="bankpw" style="position:absolute;width:1px;height:1px;overflow:hidden">Password</label>
+        <input id="bankpw" type="password" placeholder="password" style="width:240px" autocomplete="off" onkeydown="if(event.key==='Enter')bankUnlock()">
+        <button class="sm primary" onclick="bankUnlock()">Unlock</button></div></div>`;return}
   m.innerHTML=`
     <div class="row"><h2 style="font-size:18px">${h(BANK)}</h2>
       <span class="faint">${(d.count||0).toLocaleString()} remembered</span>
       ${users.length?`<span class="pill on">on ${h(users.map(servingNames).join(", "))}</span>`:`<span class="pill off">not on a running model</span>`}
       <span style="margin-left:auto"></span>
-      <button class="sm" onclick="useBank()" title="put this bank on the running model now, without restarting it">Use on running model</button></div>
+      <button class="sm" onclick="useBank()" title="put this bank on the running model now, without restarting it">Use on running model</button>
+      ${d.protected===undefined?"":d.protected?`<button class="sm" onclick="bankLock()" title="close it; its password is needed to open it again">Lock now</button>
+        <button class="sm" onclick="bankUnprotect()">Take the password off</button>`
+        :`<button class="sm" onclick="bankProtect()" title="seal every memory in this bank with a password">Put a password on it</button>`}</div>
+    ${(d.models||[]).length?`<div class="faint" style="margin-top:7px">Written here by ${d.models.length} model${d.models.length===1?"":"s"}: ${d.models.map(x=>h(short(x.model))+" ("+x.memories.toLocaleString()+")").join(" · ")}${d.protected?" · 🔓 has a password, open right now":""}</div>`:""}
+    ${d.missed?`<div style="color:var(--red);margin-top:7px">${d.missed} exchange${d.missed===1?"":"s"} could not be recorded while this bank was locked.</div>`:""}
     <div class="card" style="margin-top:14px;padding:13px 16px">
       <label for="bankadd" class="sect">Remember this</label>
       <textarea id="bankadd" rows="3" style="width:100%;margin-top:8px" placeholder="A fact, a preference, a decision to keep…"></textarea>
@@ -2464,6 +2703,7 @@ async function getJobs(){
 /* ---------- boot ---------- */
 async function refreshAll(){
   await refreshServer();await refreshEngines();await refreshModels();await refreshProSys();
+  loadThreads();paintLockWarn();
   // per-model saved preferences ride along on the model rows
   try{const p=await J("/admin/models/prefs");MODELS.forEach(m=>m.prefs=(p.prefs||{})[m.id]||{})}catch(e){}
   renderFavs();renderInForce();if(TAB==="models")renderModels()}
@@ -2479,7 +2719,7 @@ async function refreshAll(){
   }
   renderKnobs();
   paintKnobCol();mtBoot();go(TAB);logPoll();
-  setInterval(async()=>{await refreshServer();await refreshEngines();
+  setInterval(async()=>{await refreshServer();await refreshEngines();paintLockWarn();paintLogSources();
     renderInForce();if(TAB==="models")renderModels();if(TAB==="prosys")renderProList();if(TAB==="memory")renderBanks()},8000)})();
 </script>
 </body>

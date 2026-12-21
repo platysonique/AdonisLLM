@@ -2539,6 +2539,8 @@ def create_app() -> FastAPI:
     async def stores_remember(name: str, body: MemoryAdd):
         try:
             return memory_stores.add_memory(name, body.text, kind="note", tags=body.tags)
+        except _vault.Locked as ex:
+            raise HTTPException(status_code=423, detail=str(ex)) from ex
         except FileNotFoundError as ex:
             raise HTTPException(status_code=404, detail=str(ex)) from ex
         except ValueError as ex:
@@ -2556,6 +2558,160 @@ def create_app() -> FastAPI:
             return memory_stores.save_settings(name, body.model_dump())
         except FileNotFoundError as ex:
             raise HTTPException(status_code=404, detail=str(ex)) from ex
+
+    # --- LOCKS (his order 2026-12-21: chat threads and the memory «encrypted and password protected») ---
+    # One shape for everything that can carry a password: protect (put one on), unlock, lock (close it
+    # again), unprotect (take it off). The password is in the request body, never in the address, and is
+    # not written to any log here. Wrong password = 403. Locked = 423.
+    from ..brain import vault as _vault
+    from ..brain import threads as chat_threads
+
+    def _locks(fn, *args):
+        try:
+            return fn(*args)
+        except _vault.WrongPassword as ex:
+            raise HTTPException(status_code=403, detail=str(ex)) from ex
+        except _vault.Locked as ex:
+            raise HTTPException(status_code=423, detail=str(ex)) from ex
+        except _vault.VaultError as ex:
+            raise HTTPException(status_code=500, detail=str(ex)) from ex
+        except (KeyError, FileNotFoundError):
+            raise HTTPException(status_code=404, detail="there is no such thing here") from None
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex)) from ex
+
+    def _pw(body: dict) -> str:
+        pw = (body or {}).get("password")
+        if not isinstance(pw, str) or not pw:
+            raise HTTPException(status_code=400, detail="type a password")
+        return pw
+
+    @app.post("/admin/stores/{name}/protect")
+    async def stores_protect(name: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, memory_stores.protect, name, _pw(body))
+
+    @app.post("/admin/stores/{name}/unlock")
+    async def stores_unlock(name: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, memory_stores.unlock, name, _pw(body))
+
+    @app.post("/admin/stores/{name}/lock")
+    async def stores_lock(name: str):
+        return _locks(memory_stores.lock, name)
+
+    @app.post("/admin/stores/{name}/unprotect")
+    async def stores_unprotect(name: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, memory_stores.unprotect, name, _pw(body))
+
+    @app.get("/admin/threads")
+    async def threads_list():
+        return {"threads": await run_in_threadpool(chat_threads.list_threads)}
+
+    @app.post("/admin/threads")
+    async def threads_create(body: dict = Body(default={})):
+        body = body or {}
+        return await run_in_threadpool(_locks, chat_threads.create, str(body.get("title") or ""),
+                                       str(body.get("model") or ""), body.get("messages") or [])
+
+    @app.get("/admin/threads/{tid}")
+    async def threads_get(tid: str):
+        return await run_in_threadpool(_locks, chat_threads.get, tid)
+
+    @app.post("/admin/threads/{tid}")
+    async def threads_save(tid: str, body: dict = Body(...)):
+        body = body or {}
+        msgs = body.get("messages")
+        if msgs is not None and not isinstance(msgs, list):
+            raise HTTPException(status_code=400, detail="messages is a list")
+        return await run_in_threadpool(_locks, chat_threads.save, tid, body.get("title"), msgs, body.get("model"))
+
+    @app.delete("/admin/threads/{tid}")
+    async def threads_remove(tid: str):
+        if not await run_in_threadpool(chat_threads.remove, tid):
+            raise HTTPException(status_code=404, detail="there is no such thread")
+        return {"removed": tid}
+
+    @app.post("/admin/threads/{tid}/protect")
+    async def threads_protect(tid: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, chat_threads.protect, tid, _pw(body))
+
+    @app.post("/admin/threads/{tid}/unlock")
+    async def threads_unlock(tid: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, chat_threads.unlock, tid, _pw(body))
+
+    @app.post("/admin/threads/{tid}/lock")
+    async def threads_lock(tid: str):
+        return _locks(chat_threads.lock, tid)
+
+    @app.post("/admin/threads/{tid}/unprotect")
+    async def threads_unprotect(tid: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, chat_threads.unprotect, tid, _pw(body))
+
+    @app.post("/admin/locks/lock_all")
+    async def locks_lock_all():
+        """Close every memory bank and thread that has a password and is open."""
+        return {"locked": _vault.drop_all()}
+
+    # --- THE ENCRYPTED DOOR (his order 2026-12-21: «e2e encryption for communication on a network ...
+    # if its fast»). Its own small process in its own unit, so the plain door and everything that
+    # uses it are untouched, and a restart of this server does not close it. See server/secure_door.py.
+    _SECURE_UNIT = "adonisllm-secure"
+
+    def _secure_state() -> dict:
+        import subprocess as _sp
+        from . import secure_door
+        try:
+            on = _sp.run(["systemctl", "--user", "is-active", _SECURE_UNIT], capture_output=True,
+                         text=True, timeout=10).stdout.strip() == "active"
+        except (OSError, _sp.SubprocessError):
+            on = False
+        return {"on": on, "port": secure_door.PORT, "fingerprint": secure_door.fingerprint()}
+
+    async def _secure_view() -> dict:
+        from . import lan
+        st = await run_in_threadpool(_secure_state)
+        found, _problems = await lan.my_addresses()
+        st["addresses"] = [{"network": a.get("network") or a.get("kind") or "",
+                            "console": f"https://{a['address']}:{st['port']}/ui/next"} for a in found]
+        return st
+
+    @app.get("/admin/network/secure")
+    async def network_secure_get():
+        return await _secure_view()
+
+    @app.post("/admin/network/secure")
+    async def network_secure_set(body: dict = Body(...)):
+        import subprocess as _sp
+        import sys as _sys
+        from ..config import ROOT as _ROOT
+        from . import lan, secure_door
+        want = (body or {}).get("on")
+        if not isinstance(want, bool):
+            raise HTTPException(status_code=400, detail="on is true or false")
+        now = (await run_in_threadpool(_secure_state))["on"]
+
+        def switch():
+            if want and not now:
+                _sp.run(["systemd-run", "--user", "--unit", _SECURE_UNIT, "--collect",
+                         f"--working-directory={_ROOT}", _sys.executable, "-m", "adonisllm.server.secure_door",
+                         "--port", str(secure_door.PORT), "--to", str(get_settings().port)],
+                        check=True, capture_output=True, text=True, timeout=30)
+            elif now and not want:
+                _sp.run(["systemctl", "--user", "stop", _SECURE_UNIT], check=True, capture_output=True,
+                        text=True, timeout=30)
+        try:
+            if want and not now:
+                found, _problems = await lan.my_addresses()
+                await run_in_threadpool(secure_door.ensure_cert, [a["address"] for a in found])
+            await run_in_threadpool(switch)
+        except (OSError, _sp.SubprocessError) as ex:
+            why = (getattr(ex, "stderr", "") or str(ex)).strip()
+            raise HTTPException(status_code=500, detail=f"the encrypted door could not be switched: {why}") from ex
+        await asyncio.sleep(1.2)
+        st = await _secure_view()
+        if st["on"] != want:
+            raise HTTPException(status_code=500, detail="the encrypted door did not come " + ("up" if want else "down")
+                                + f"; see: journalctl --user -u {_SECURE_UNIT}")
+        return st
 
     # --- PROJECT PROMPT REFERENCE SYSTEM (operator design 2026-09-01) ---
     @app.get("/admin/projects")
