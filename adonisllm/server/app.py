@@ -1387,8 +1387,65 @@ def create_app() -> FastAPI:
                 )
         return engine
 
-    async def _resolve_server_tools(engine, req, project: str | None) -> None:
+    def _note_tool_names(req, project: str | None) -> set:
+        """The note tools (list_prompt_refs / read_prompt_ref) this request really holds."""
+        if not (project and get_settings().lazy_refs):
+            return set()
+        attached = {(t.get("function") or {}).get("name") for t in (req.tools or [])}
+        return {n for n in prompt_tools.TOOL_NAMES if n in attached}
+
+    def _merge_calls(pieces: list) -> list:
+        """Whole tool calls from the pieces a stream hands over (a call's arguments arrive in parts)."""
+        out: dict = {}
+        for tc in pieces:
+            idx = tc.get("index")
+            if idx is None:
+                idx = len(out) if (tc.get("id") or not out) else max(out)
+            cur = out.setdefault(idx, {"id": "", "type": "function",
+                                       "function": {"name": "", "arguments": ""}})
+            if tc.get("id"):
+                cur["id"] = tc["id"]
+            fn = tc.get("function") or {}
+            if fn.get("name"):
+                cur["function"]["name"] = fn["name"]
+            arg = fn.get("arguments")
+            if isinstance(arg, dict):
+                cur["function"]["arguments"] = json.dumps(arg)
+            elif arg:
+                cur["function"]["arguments"] += arg
+        return [out[k] for k in sorted(out)]
+
+    def _note_results(req, project, text: str, calls: list) -> None:
+        """Open the notes the model asked for and put its request and their text into the conversation."""
+        from ..engines.base import ChatMessage
+        req.messages.append(ChatMessage(role="assistant", content=text or "", tool_calls=calls))
+        for c in calls:
+            fn = c.get("function") or {}
+            raw = fn.get("arguments") or "{}"
+            try:
+                args = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            except Exception:
+                args = {}
+            nm = fn.get("name")
+            out = prompt_tools.run(project, nm, args)
+            req.messages.append(ChatMessage(
+                role="tool", name=nm, tool_call_id=c.get("id", nm),
+                content=json.dumps(out)))
+
+    _WORDS_NOW = ("Stop calling tools. Using only the tool results above, "
+                  "tell me plainly what you did and what the outcome was. "
+                  "If something failed, say so and why.")
+
+    async def _resolve_server_tools(engine, req, project: str | None):
         """Answer the model's own prompt-navigation calls before it replies.
+
+        RETURNS the answer when the model wrote one without asking for a note (and no fixed
+        form is waiting to be put back): the caller sends THAT answer. Before 2026-12-21 it was
+        thrown away and the caller had the model write it a second time; on his Test Model run
+        that was 137.6 s of writing nobody saw before a 133 s answer («can you look at the
+        timing and tell me why each questions takes to long to start on?» / «so why the fuck
+        did you not fucking fix it?!»). A streamed reply does not come through here any more
+        unless a fixed form rides with it: chat_completions reads the notes inside the stream.
 
         list_prompt_refs / read_prompt_ref read files on THIS box, so a client
         cannot execute them -- the server must. Run short non-streaming turns
@@ -1396,9 +1453,8 @@ def create_app() -> FastAPI:
         return) the real answer with those refs already in context. Tools the
         CLIENT supplied are ignored here and still round-trip as normal.
         """
-        st = get_settings()
-        names = set()
-        if project and st.lazy_refs:
+        names = _note_tool_names(req, project)
+        if True:
             # Probe ONLY when the model actually holds the ref tools. A project
             # with no refs gets [] from tools_for(), so it cannot emit a call --
             # yet this loop used to generate the entire answer once to discover
@@ -1408,11 +1464,9 @@ def create_app() -> FastAPI:
             # task, 64 tokens, 1.73 s with the binding forced off. 2.1x for
             # nothing. Projects that do have refs are unaffected: their tools are
             # attached, so the probe still runs and still fetches refs.
-            attached = {(t.get("function") or {}).get("name")
-                        for t in (req.tools or [])}
-            names |= {n for n in prompt_tools.TOOL_NAMES if n in attached}
+            pass
         if not names:
-            return
+            return None
         from ..engines.base import ChatMessage
         # A FIXED-FORM reply (response_format / json_schema / grammar) cannot ride
         # with the ref tools: llama-server builds one grammar from the pair and
@@ -1441,25 +1495,12 @@ def create_app() -> FastAPI:
                      if (c.get("function") or {}).get("name") in names]
             if not calls:
                 _answer_with_form()
-                return
+                return None if has_form else res
             # Only the note calls are kept in this turn. A client tool asked in
             # the same turn (Visus's find_models, 2026-12-19) would otherwise sit
             # here with no answer and never reach the client; dropped, the model
             # asks it again after the note and that call goes back as normal.
-            req.messages.append(ChatMessage(role="assistant", content=res.text or "",
-                                            tool_calls=calls))
-            for c in calls:
-                fn = c.get("function") or {}
-                raw = fn.get("arguments") or "{}"
-                try:
-                    args = json.loads(raw) if isinstance(raw, str) else (raw or {})
-                except Exception:
-                    args = {}
-                nm = fn.get("name")
-                out = prompt_tools.run(project, nm, args)
-                req.messages.append(ChatMessage(
-                    role="tool", name=nm, tool_call_id=c.get("id", nm),
-                    content=json.dumps(out)))
+            _note_results(req, project, res.text or "", calls)
 
         # Rounds exhausted and it is STILL asking for tools. Handing back now
         # produces an empty reply -- the model emits another tool call, there is
@@ -1471,12 +1512,9 @@ def create_app() -> FastAPI:
             # The form itself now forces words in the asked shape; a plain-words
             # "tell me what you did" would only pollute that answer.
             _answer_with_form()
-            return
-        req.messages.append(ChatMessage(
-            role="user",
-            content="Stop calling tools. Using only the tool results above, "
-                    "tell me plainly what you did and what the outcome was. "
-                    "If something failed, say so and why."))
+            return None
+        req.messages.append(ChatMessage(role="user", content=_WORDS_NOW))
+        return None
 
     _MODEL_LOG = logging.getLogger(logbuf.MODEL_LOGGER)
 
@@ -2163,8 +2201,19 @@ def create_app() -> FastAPI:
         # priced against the context the child is actually running.
         _apply_project(req, _project, set(body.model_fields_set), engine)
         _recalled = _apply_store(req, _store)
+        # ONE answer, not two. A streamed reply that holds the note tools is written once, in
+        # front of the caller: sse() below shows it as it comes and steps in only when it turns
+        # out to be a note request. Anything else (not streamed, or a fixed form) keeps the
+        # rounds before the reply, and the answer those rounds already wrote is the one sent.
+        _note_names = _note_tool_names(req, _project)
+        _note_rounds = max(0, int(get_settings().lazy_ref_max_rounds))
+        _notes_live = (bool(body.stream) and bool(_note_names) and _note_rounds > 0
+                       and not any(f is not None for f in
+                                   (req.response_format, req.json_schema, req.grammar)))
+        _first = None
         try:
-            await _resolve_server_tools(engine, req, _project)
+            if not _notes_live:
+                _first = await _resolve_server_tools(engine, req, _project)
         except EngineCapabilityError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         except EngineError as e:
@@ -2183,7 +2232,7 @@ def create_app() -> FastAPI:
 
         if not body.stream:
             try:
-                res = await engine.generate(req)
+                res = _first if _first is not None else await engine.generate(req)
             except EngineCapabilityError as e:
                 raise HTTPException(status_code=400, detail=str(e)) from e
             except EngineError as e:
@@ -2231,7 +2280,11 @@ def create_app() -> FastAPI:
             _usage = None
             _ticks = 0
             _begun = False
+            nonlocal _ctxinfo
+            _pass, _watch, _last_text = 0, _notes_live, []
             try:
+              while True:
+                _held, _text, _notes = [], [], []
                 async for d in engine.stream(req):
                     # REPLY-BEGIN: the first real token is out, so he has
                     # started reading. Start the note HERE only when another
@@ -2255,18 +2308,67 @@ def create_app() -> FastAPI:
                     elif d.text:
                         delta["content"] = d.text
                         _live.add("content", d.text)
+                        _text.append(d.text)
                     if d.text:
                         _ticks += 1
                         if _ticks % 64 == 0:
                             _live.rate(engine)
-                    if d.tool_call:
+                    _fin, _kept_back = d.finish_reason, False
+                    if d.tool_call and _watch:
+                        # Held until this pass ends: only then is it known whether the model
+                        # asked for a note (answered here) or for the caller's own tool.
+                        _held.append(d.tool_call)
+                        _kept_back = True
+                    elif d.tool_call:
                         delta["tool_calls"] = [d.tool_call]
                         _calls.append(d.tool_call)
+                    if _watch and _fin and _held:
+                        _notes = [c for c in _merge_calls(_held)
+                                  if (c.get("function") or {}).get("name") in _note_names]
+                        if _notes:
+                            _fin, _kept_back = None, True     # not the end: the note is opened and it goes on
+                        else:
+                            for tc in _held:                  # the caller's own tools: handed over now
+                                _calls.append(tc)
+                                yield "data: " + json.dumps({
+                                    "id": cid, "object": "chat.completion.chunk",
+                                    "created": created, "model": req.model,
+                                    "choices": [{"index": 0, "delta": {"tool_calls": [tc]},
+                                                 "finish_reason": None}]}) + "\n\n"
+                            _held = []
+                    if _kept_back and not delta and _fin is None:
+                        continue
                     chunk = {"id": cid, "object": "chat.completion.chunk",
                              "created": created, "model": req.model,
                              "choices": [{"index": 0, "delta": delta,
-                                          "finish_reason": d.finish_reason}]}
+                                          "finish_reason": _fin}]}
                     yield f"data: {json.dumps(chunk)}\n\n"
+                _last_text = _text
+                if not _notes:
+                    for tc in _held:      # the stream ended without saying so: nothing held is lost
+                        _calls.append(tc)
+                        yield "data: " + json.dumps({
+                            "id": cid, "object": "chat.completion.chunk",
+                            "created": created, "model": req.model,
+                            "choices": [{"index": 0, "delta": {"tool_calls": [tc]},
+                                         "finish_reason": None}]}) + "\n\n"
+                    break
+                # The model asked for a note. Open it, and let it go on in the SAME reply. A
+                # caller's tool asked in the same breath is dropped, as before: it asks again.
+                _note_results(req, _project, "".join(_text), _notes)
+                _MODEL_LOG.info("· %s opened %s", _label(req.model), ", ".join(
+                    str((c.get("function") or {}).get("arguments") or "")[:60] for c in _notes))
+                _pass += 1
+                if _pass >= _note_rounds:
+                    # Still asking after every allowed round: the tools go and words are required.
+                    from ..engines.base import ChatMessage as _CM
+                    req.tools = None
+                    req.messages.append(_CM(role="user", content=_WORDS_NOW))
+                    _watch = False
+                _ctxinfo = await _manage_context(engine, req, body)   # the notes added tokens
+            except HTTPException as e:
+                _MODEL_LOG.error("✗ %s %s", req.model, e.detail)
+                yield "data: " + json.dumps({"error": {"message": str(e.detail), "type": "engine_error"}}) + "\n\n"
             except (EngineError, EngineCapabilityError) as e:
                 msg = str(e)
                 if "exceeds the available context size" in msg:
@@ -2275,7 +2377,7 @@ def create_app() -> FastAPI:
                 err = {"error": {"message": msg, "type": "engine_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
             _live.flush()                   # whatever is left, now — not later
-            _said_text = "".join(_live.said)
+            _said_text = "".join(_last_text) if _pass else "".join(_live.said)
             # calls and counts still land once, at the end: a tool call is only
             # meaningful once its fragments are merged, and usage arrives last.
             _trace_out(req.model, "", "", _calls, _usage)
