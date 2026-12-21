@@ -321,6 +321,16 @@ def create_app() -> FastAPI:
         return FileResponse(_ui_next, media_type="text/html",
                             headers={"Cache-Control": "no-store, must-revalidate"})
 
+    # A test page, not a feature («lets to a quick test on the qr and bluetooth, create it and give me the
+    # link», 2026-12-21): can this browser reach a phone by QR code and Bluetooth, and does the phone hand
+    # back a secret after a fingerprint. It runs in the browser only; it reads and writes nothing here.
+    _ui_passkey_test = _ui_index.parent / "passkey-test.html"
+
+    @app.get("/ui/passkey-test")
+    async def ui_passkey_test():
+        return FileResponse(_ui_passkey_test, media_type="text/html",
+                            headers={"Cache-Control": "no-store, must-revalidate"})
+
     @app.get("/ui")
     async def ui():
         # no-store: the console is edited in place and a cached copy silently

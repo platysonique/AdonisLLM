@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdonisLLM · phone fingerprint test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0f1420; color: #dfe6f3; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p { margin: 8px 0; color: #aeb9cc; }
+  .card { background: #171e2e; border: 1px solid #27314a; border-radius: 12px; padding: 18px; margin: 16px 0; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; color: #dfe6f3; }
+  button { font: inherit; padding: 10px 18px; border-radius: 9px; border: 1px solid #3a4a72; background: #2b3a63;
+           color: #fff; cursor: pointer; margin-top: 10px; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.quiet { background: transparent; color: #aeb9cc; }
+  ul { margin: 10px 0 0; padding: 0; list-style: none; }
+  li { padding: 7px 0 7px 30px; position: relative; border-top: 1px solid #222b41; }
+  li:first-child { border-top: 0; }
+  li::before { position: absolute; left: 2px; top: 7px; font-weight: 700; }
+  li.yes::before { content: "✓"; color: #58d68d; }
+  li.no::before { content: "✕"; color: #ff7676; }
+  li.note::before { content: "•"; color: #8aa0c8; }
+  .bad { color: #ff9c9c; }
+  .wait { color: #f2c66d; }
+  code { background: #0c111b; padding: 1px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Phone fingerprint test</h1>
+  <p>This checks one thing: can this browser reach your phone with a QR code and Bluetooth, and does the phone
+     hand back a secret after your fingerprint. Nothing in AdonisLLM is locked or unlocked by it.</p>
+  <p>Before you start: Bluetooth on, on the phone and on this computer. Both need internet.</p>
+
+  <div id="blocked" class="card" hidden>
+    <h2 class="bad">This address cannot do it</h2>
+    <p id="blockedwhy"></p>
+  </div>
+
+  <div class="card">
+    <h2>Step 1 · Register the phone</h2>
+    <p>Press the button. The browser shows a QR code. Scan it with the phone's camera and approve with your fingerprint.</p>
+    <button id="b1">Register the phone</button>
+    <p id="s1"></p>
+    <ul id="r1"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Step 2 · Unlock with it</h2>
+    <p>Press the button and approve on the phone again. Do it twice: the second time shows whether the phone hands back the same secret every time.</p>
+    <button id="b2" disabled>Unlock with the phone</button>
+    <p id="s2"></p>
+    <ul id="r2"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Afterwards</h2>
+    <p>The test leaves one passkey on the phone, named <code>adonisllm-test</code>. You can delete it in the phone's
+       password manager whenever you like.</p>
+    <button id="b3" class="quiet">Forget the test on this browser</button>
+  </div>
+</main>
+
+<script>
+"use strict";
+const KEY = "adonis.passkeytest";
+const SALT = new TextEncoder().encode("adonisllm passkey test, salt 1");
+const $ = (id) => document.getElementById(id);
+
+function toText(buf) {
+  let s = "";
+  for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function toBytes(text) {
+  const raw = atob(text);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function mark(buf) {
+  return toText(await crypto.subtle.digest("SHA-256", buf));
+}
+function saved() {
+  try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; }
+}
+function line(list, kind, text) {
+  const li = document.createElement("li");
+  li.className = kind;
+  li.textContent = text;
+  list.appendChild(li);
+}
+function status(el, kind, text) {
+  el.className = kind;
+  el.textContent = text;
+}
+function how(transports) {
+  const t = transports || [];
+  if (t.includes("hybrid")) return "a phone, reached by QR code and Bluetooth";
+  if (t.includes("usb")) return "a key plugged into USB";
+  if (t.includes("nfc")) return "a key tapped by NFC";
+  if (t.includes("ble")) return "a Bluetooth key";
+  if (t.includes("internal")) return "this computer itself";
+  return "the browser did not say";
+}
+function why(e) {
+  if (e && e.name === "NotAllowedError") return "It was cancelled, it timed out, or the browser refused. Nothing was registered.";
+  if (e && e.name === "SecurityError") return "The browser refused this address: " + e.message;
+  if (e && e.name === "InvalidStateError") return "This phone already holds the test passkey. Go to step 2.";
+  return (e && e.name ? e.name + ": " : "") + (e && e.message ? e.message : String(e));
+}
+// The flags byte sits after the 32-byte site mark at the start of what the device signs.
+function flags(data) {
+  const f = new Uint8Array(data)[32];
+  return { finger: !!(f & 4), synced: !!(f & 8) };
+}
+
+function ready() {
+  const s = saved();
+  $("b2").disabled = !s;
+  if (s) status($("s1"), "", "A phone is registered on this browser for " + s.site + ".");
+}
+
+async function register() {
+  $("r1").textContent = "";
+  status($("s1"), "wait", "Waiting for the phone…");
+  let c;
+  try {
+    c = await navigator.credentials.create({ publicKey: {
+      rp: { name: "AdonisLLM test", id: location.hostname },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "adonisllm-test", displayName: "AdonisLLM test" },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "required", userVerification: "required" },
+      hints: ["hybrid"],
+      timeout: 180000,
+      extensions: { prf: { eval: { first: SALT } } },
+    } });
+  } catch (e) {
+    status($("s1"), "bad", why(e));
+    return;
+  }
+  const transports = c.response.getTransports ? c.response.getTransports() : [];
+  const ext = c.getClientExtensionResults();
+  const prf = ext.prf || {};
+  const f = c.response.getAuthenticatorData ? flags(c.response.getAuthenticatorData()) : null;
+  const first = prf.results && prf.results.first ? await mark(prf.results.first) : null;
+  localStorage.setItem(KEY, JSON.stringify({ id: toText(c.rawId), transports, site: location.hostname, mark: first }));
+
+  const r = $("r1");
+  status($("s1"), "", "Registered.");
+  line(r, "yes", "The browser reached a device and it made a passkey.");
+  line(r, transports.includes("hybrid") ? "yes" : "note", "What answered: " + how(transports) + ".");
+  if (f) line(r, f.finger ? "yes" : "no", f.finger ? "The device checked your fingerprint, face or screen lock." : "The device did NOT check who you are.");
+  if (f) line(r, "note", f.synced ? "This passkey is the kind that follows your account to a new phone." : "This passkey lives on this one device only.");
+  if (first) line(r, "yes", "The device handed back a secret right away.");
+  else if (prf.enabled) line(r, "yes", "The device says it can hand back a secret. Step 2 shows whether it does.");
+  else line(r, "no", "The device did not say it can hand back a secret. Step 2 is the real check.");
+  ready();
+}
+
+async function unlock() {
+  const s = saved();
+  if (!s) return;
+  $("r2").textContent = "";
+  status($("s2"), "wait", "Waiting for the phone…");
+  let a;
+  try {
+    a = await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rpId: location.hostname,
+      allowCredentials: [{ type: "public-key", id: toBytes(s.id), transports: s.transports && s.transports.length ? s.transports : ["hybrid"] }],
+      userVerification: "required",
+      hints: ["hybrid"],
+      timeout: 180000,
+      extensions: { prf: { eval: { first: SALT } } },
+    } });
+  } catch (e) {
+    status($("s2"), "bad", why(e));
+    return;
+  }
+  const f = flags(a.response.authenticatorData);
+  const prf = a.getClientExtensionResults().prf || {};
+  const got = prf.results && prf.results.first ? await mark(prf.results.first) : null;
+
+  const r = $("r2");
+  status($("s2"), "", "The phone answered.");
+  line(r, "yes", "The browser reached the phone and it proved it holds the passkey.");
+  line(r, f.finger ? "yes" : "no", f.finger ? "The phone checked your fingerprint, face or screen lock." : "The phone did NOT check who you are.");
+  if (!got) {
+    line(r, "no", "The phone did NOT hand back a secret. Fingerprint could prove it is you, but could not open encrypted data by this route.");
+  } else {
+    line(r, "yes", "The phone handed back a secret (" + (prf.results.first.byteLength * 8) + " bits). It is not shown and not sent anywhere.");
+    if (s.mark) line(r, got === s.mark ? "yes" : "no", got === s.mark ? "It is the same secret as last time, so it can work as a key." : "It is a DIFFERENT secret from last time, so it cannot work as a key.");
+    else line(r, "note", "First secret seen. Press the button once more to see whether it comes back the same.");
+    s.mark = s.mark || got;
+    localStorage.setItem(KEY, JSON.stringify(s));
+  }
+}
+
+$("b1").onclick = register;
+$("b2").onclick = unlock;
+$("b3").onclick = () => {
+  localStorage.removeItem(KEY);
+  $("r1").textContent = ""; $("r2").textContent = "";
+  status($("s1"), "", "Forgotten on this browser. The passkey is still on the phone until you delete it there.");
+  status($("s2"), "", "");
+  $("b2").disabled = true;
+};
+
+if (!window.isSecureContext || !window.PublicKeyCredential) {
+  $("blocked").hidden = false;
+  $("blockedwhy").textContent = !window.isSecureContext
+    ? "Browsers only allow this at an https address with a real name and a valid certificate, or at localhost on the machine itself. This page was opened at " + location.origin + "."
+    : "This browser has no passkey support.";
+  $("b1").disabled = true;
+} else {
+  ready();
+}
+</script>
+</body>
+</html>
