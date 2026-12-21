@@ -135,14 +135,50 @@ def right_key(key: bytes, chk: bytes) -> bool:
 
 
 # ---- keys held while unlocked ----------------------------------------------
+# Watchers (brain/devices.py is the one there is): told when a key starts being held, which is the only
+# moment a second keyhole for the fingerprint can be added, and told when a password is taken off for good.
+# A watcher failing never stops an unlock: it is said in the log and the unlock goes on.
+_ON_HOLD: dict = {}
+_ON_RETIRE: dict = {}
+
+
+def watch(name: str, on_hold=None, on_retire=None) -> None:
+    if on_hold is not None:
+        _ON_HOLD[name] = on_hold
+    if on_retire is not None:
+        _ON_RETIRE[name] = on_retire
+
+
+def _tell(watchers: dict, *args) -> None:
+    for name, fn in list(watchers.items()):
+        try:
+            fn(*args)
+        except Exception as ex:                       # noqa: BLE001 - an unlock must not fail on this
+            import logging
+            logging.getLogger("adonisllm").warning("vault watcher %r failed: %s: %s", name, type(ex).__name__, ex)
+
+
 def hold(scope: str, key: bytes) -> None:
     with _LOCK:
         _KEYS[scope] = key
+    _tell(_ON_HOLD, scope, key)
 
 
 def drop(scope: str) -> None:
     with _LOCK:
         _KEYS.pop(scope, None)
+
+
+def retire(scope: str) -> None:
+    """The password is taken OFF this thing (not merely locked): its key is dropped and watchers are told,
+    so no keyhole is left behind for a key that no longer seals anything."""
+    drop(scope)
+    _tell(_ON_RETIRE, scope)
+
+
+def held_all() -> dict[str, bytes]:
+    with _LOCK:
+        return dict(_KEYS)
 
 
 def drop_all() -> int:
