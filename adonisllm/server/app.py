@@ -17,7 +17,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse,
                                StreamingResponse)
@@ -1053,6 +1053,41 @@ def create_app() -> FastAPI:
     async def modeltest_stop():
         from ..brain import modeltest as _mt
         return _mt.stop()
+
+    # ---- FILE INTAKE FOR CHAT (his order 2026-12-20: «build file intakes in chat with the proper
+    # architecture to read any document but block images if the model doesnt support it. audio allowed
+    # aswell but under the same circumstances»). brain/intake.py sorts the file by its bytes, holds a
+    # picture or audio at the gate when the running model does not take it, and reads it.
+    def _intake_engine(name: str):
+        try:
+            eng = get_engine(str(name or ""))
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {name!r}") from None
+        if not eng.loaded_model:
+            raise HTTPException(status_code=409, detail="start a model first: a file is read for a running model")
+        return eng
+
+    @app.get("/admin/intake/takes")
+    async def intake_takes(engine: str):
+        from ..engines.router import engine_takes
+        return await engine_takes(_intake_engine(engine))
+
+    @app.post("/admin/intake")
+    async def intake_file(engine: str = Form(...), file: UploadFile = File(...)):
+        from ..brain import intake as _intake
+        from ..engines.router import engine_takes
+        eng = _intake_engine(engine)
+        takes = await engine_takes(eng)
+        label = Path(str(eng.loaded_model)).stem
+        name = file.filename or "file"
+        data = await file.read(_intake.MAX_BYTES + 1)
+        try:
+            got = await run_in_threadpool(_intake.take, name, data, takes, label)
+        except _intake.IntakeError as e:
+            log.info("intake: %s not taken: %s", name, e)
+            return {"ok": False, "name": Path(name).name, "why": str(e)}
+        log.info("intake: %s taken as %s (%s bytes)", name, got["kind"], got["bytes"])
+        return {"ok": True, **got}
 
     @app.get("/admin/modeltest/status")
     async def modeltest_status():

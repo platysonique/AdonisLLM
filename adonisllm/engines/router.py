@@ -78,6 +78,31 @@ def engine_sees(eng) -> bool:
     return bool(pre is not None and getattr(pre, "_is_vision", False))
 
 
+async def engine_takes(eng) -> dict:
+    """What the running model takes besides text: {"vision": bool, "audio": bool}. Asked of the model server
+    itself (its /props "modalities"), which knows what the loaded model and its vision/audio file can do.
+    Kaimera answers picture and audio requests on its prefill child, so that child is asked. When the server
+    does not answer, a picture goes by whether a vision file was loaded, and audio is not taken."""
+    takes = {"vision": engine_sees(eng), "audio": False}
+    if not getattr(eng, "loaded_model", None):
+        return {"vision": False, "audio": False}
+    child = getattr(eng, "_prefill", None) or eng
+    port = getattr(child, "child_port", None) or getattr(child, "_port", None)
+    if not port:
+        return takes
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=5) as client:
+            r = await client.get(f"http://127.0.0.1:{port}/props")
+            r.raise_for_status()
+            m = (r.json() or {}).get("modalities")
+        if isinstance(m, dict):
+            takes = {"vision": bool(m.get("vision")), "audio": bool(m.get("audio"))}
+    except Exception:
+        pass
+    return takes
+
+
 def available_engines() -> list[dict]:
     """Report every registered engine and whether its runtime is present."""
     out = []
