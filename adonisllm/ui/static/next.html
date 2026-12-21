@@ -88,6 +88,30 @@
   .note.good{background:var(--greenBg);border:1px solid var(--greenEdge);color:#C8E6D6}
   .note.caution{background:#1F1810;border:1px solid var(--amberEdge);color:#D8C3A0}
 
+  .dials{display:grid;grid-template-columns:repeat(auto-fill,minmax(345px,1fr));gap:10px}
+  .dial{display:flex;gap:13px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--panel2);border:1px solid var(--edge)}
+  .dial.chg{border-color:var(--blueEdge)}
+  .dialsvg{flex:0 0 84px;width:84px;height:84px;cursor:grab;touch-action:none;outline:none;border-radius:50%}
+  .dialsvg:focus-visible{box-shadow:0 0 0 2px var(--blue)}
+  .dialsvg .trk{fill:none;stroke:var(--edge2);stroke-width:7;stroke-linecap:round}
+  .dialsvg .arc{fill:none;stroke:var(--blue);stroke-width:7;stroke-linecap:round}
+  .dialsvg .dot{fill:var(--fg);stroke:var(--bg);stroke-width:2}
+  .dialsvg .dv{fill:var(--fg);font:600 15px var(--mono)}
+  .dialsvg .doff{fill:var(--faint);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase}
+  .dial.off .arc{stroke:var(--faint)}
+  .nodial{display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:24px;border:2px dashed var(--edge2);cursor:default}
+  .dbody{flex:1 1 auto;min-width:0}
+  .dtop{display:flex;align-items:center;gap:8px}
+  .dtop .nm{font-size:13.5px;font-weight:600;flex:1 1 auto;min-width:0}
+  .dnum{width:96px;padding:4px 7px;font-family:var(--mono);font-size:12.5px;text-align:right}
+  .dial .why{font-size:12.5px;color:var(--dim2);margin-top:5px;line-height:1.5}
+  .dial .why.fix{color:var(--amber)}
+  .lm{margin-top:6px;padding:0;border:0;background:none;color:var(--blue);font-size:12px;cursor:pointer}
+  .lm:hover{text-decoration:underline}
+  .more{margin-top:7px;padding-top:8px;border-top:1px solid var(--edge);font-size:12.5px;color:var(--dim2);line-height:1.55}
+  .more p{margin:0 0 7px}
+  .swpart{margin-top:18px;padding:16px 18px;border:1px solid var(--edge);border-radius:14px}
+  .swpart>h2{font-size:15.5px}
   .knob{padding:11px 13px;border-radius:10px;background:#141B26;margin-bottom:9px}
   .knob.src{background:#17202E;border:1px solid var(--blueEdge)}
   .knob.fix{background:#1F1810;border:1px solid var(--amberEdge)}
@@ -659,19 +683,13 @@
 
 <!-- ============ SETTINGS ============ -->
 <div class="sheet" id="setsheet"><div class="sheetbox wide" style="padding:24px 28px">
-  <div class="row"><h1 id="settitle" style="font-size:21px">Settings</h1>
-    <span style="margin-left:auto"></span>
-    <button onclick="closeSheet('setsheet')">Close</button></div>
-  <div id="setprov" style="margin-top:14px"></div>
-  <div class="row" style="margin-top:16px">
-    <span class="sect">Presets</span><span id="presets" class="row" style="gap:7px"></span></div>
-  <div id="setbody" style="margin-top:16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px"></div>
-  <div class="row" style="margin-top:18px;padding-top:15px;border-top:1px solid var(--edge)">
-    <label class="row" style="cursor:pointer"><input type="checkbox" id="setremember" checked
-      style="width:16px;height:16px;accent-color:var(--blue)"> Remember for next load</label>
-    <span class="faint">Saved to this model. Nothing else is affected.</span>
-    <span style="margin-left:auto"></span>
-    <button class="primary" onclick="saveSettings()">Save</button></div>
+  <div class="row" style="flex-wrap:nowrap">
+    <h1 id="settitle" style="font-size:21px;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Settings</h1>
+    <span id="setstate" class="faint" aria-live="polite" style="flex:0 0 190px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></span>
+    <button class="sm" id="setundo" onclick="setUndo()" disabled title="take back the last change" style="flex:0 0 auto;white-space:nowrap">↶ Undo</button>
+    <button class="sm" onclick="setReset()" title="put every dial back to the values the model's maker gave" style="flex:0 0 auto">Reset</button>
+    <button onclick="setClose()" style="flex:0 0 auto">Close</button></div>
+  <div id="setbody" style="margin-top:12px"></div>
 </div></div>
 
 <!-- ============ FIND A MODEL TO DOWNLOAD ============ -->
@@ -1929,50 +1947,243 @@ async function reseedFor(id){
   if(!META)return;
   const declared=(META.model||{}).declared||{};
   (META.params||[]).forEach(p=>{SETVALS[p.key]=(p.key in declared)?declared[p.key]:p.default});
+  const m=MODELS.find(x=>x.id===id);
+  if(m){try{const s=await savedOver(m);for(const k in s.over)if(k in SETVALS)SETVALS[k]=s.over[k]}catch(e){}}
   renderKnobs()}
 
-async function openSettings(id){
-  SETMODEL=MODELS.find(m=>m.id===id)||PICK;if(!SETMODEL)return;
-  await loadMeta(SETMODEL.id);if(!META)return status("could not read the settings catalogue");
-  $("settitle").textContent=short(SETMODEL.id)+" — settings";
-  const mi=META.model||{};
-  SETVALS={};
-  (META.params||[]).forEach(p=>{SETVALS[p.key]=(mi.declared||{})[p.key]??p.default});
-  $("setprov").innerHTML=`
-    <div class="note good"><div>
-      <div style="font-weight:600;color:var(--fg)">These came from the model itself</div>
-      <div style="margin-top:3px">${h(mi.source||"no declared settings — using safe defaults")}.
-      Where the file said nothing, the closest known value for this model's family was used instead of a blank.</div>
-      ${(mi.repairs||[]).map(r=>`<div style="margin-top:5px;color:var(--gold)">${h(r)}</div>`).join("")}
-    </div></div>
-    ${mi.known_family===false?`<div class="note caution" style="margin-top:9px"><div>
-       <div style="font-weight:600;color:var(--fg)">We don't know this family</div>
-       <div style="margin-top:3px"><b>${h(SETMODEL.family)}</b> isn't one we have published settings for.
-       The values below are the safest general ones — they will work, but they are not tuned for this model.
-       If its page lists recommended settings, put them in and tick Remember.</div></div></div>`:""}
-    <div class="note caution" style="margin-top:9px"><div>
-      <div style="font-weight:600;color:var(--fg)">Change at your own risk</div>
-      <div style="margin-top:3px">The author tuned these. You can move anything, but a bad value shows up
-      as nonsense rather than an error.</div></div></div>`;
-  $("presets").innerHTML=Object.keys(META.presets||{}).map(f=>{
-    const mine=(mi.family||"").toLowerCase().indexOf(f)>=0;
-    return `<button class="sm${mine?" primary":""}" onclick="applyPreset('${a(f)}')">${h(f)}${mine?" ✓":""}</button>`}).join("");
-  paintSettings();openSheet("setsheet")}
+/* THE SETTINGS WINDOW (his order 2026-12-21: «this i want to look better. maybe radial dials? Plus the simple
+   explainers need to be better ... PLUS i want a learn more button that gives you more depth about the
+   setting. I also want it refacored to show things like context window, prosys project (so you can change
+   it) and separate items that you can change live and ones that require a reload. and i want auto save and
+   undo and reset.»)
+   SW holds the window's own state, apart from the chat's quick dials. `base` is what the model's maker gave;
+   `over` is only what was changed from that, and it is what gets saved: with the model's ProSys when it has
+   one (the server hands those values to every caller that sends none of its own), otherwise in this browser. */
+let SW=null,SWT=null,DRAG=null;
+const swKey=id=>"adonis.next.set."+id;
+function swEngine(m){return loadedEngines().find(e=>e.loaded_model===m.path)||null}
+function swProsysOf(e){if(!e)return "";const by=e.prosys_by_name||{};return ((CUR in by)?by[CUR]:e.prosys)||""}
+async function savedOver(m){
+  const pro=swProsysOf(swEngine(m));
+  if(pro)return {where:{kind:"prosys",name:pro},over:(await J("/admin/projects/"+encodeURIComponent(pro)+"/params")).params||{}};
+  let over={};try{over=JSON.parse(localStorage.getItem(swKey(m.id))||"{}")||{}}catch(e){}
+  return {where:{kind:"browser"},over}}
+const swVal=k=>(k in SW.over)?SW.over[k]:SW.base[k];
+const swP=k=>[...(META.params||[]),...(META.startup||[])].find(x=>x.key===k);
+function swState(msg,bad){const el=$("setstate");el.textContent=msg;el.style.color=bad?"var(--red)":""}
 
-function paintSettings(){
+async function openSettings(id){
+  const m=MODELS.find(x=>x.id===id)||PICK;if(!m)return;
+  await loadMeta(m.id);if(!META)return notice("The settings catalogue could not be read.",true);
+  let s;try{s=await savedOver(m)}catch(e){return notice("This model's saved settings could not be read: "+e.message,true)}
+  const declared=(META.model||{}).declared||{},base={};
+  (META.params||[]).forEach(p=>{const v=declared[p.key]??p.default;      // a file stores 0.95 as 0.949999988…
+    base[p.key]=(v===null||v===undefined)?v:(p.integer?Math.round(v):Number(Number(v).toFixed(4)))});
+  let ctxWant=null;try{ctxWant=JSON.parse(localStorage.getItem(swKey(m.id)+".ctx")||"null")}catch(e){}
+  SW={m,base,over:{...s.over},where:s.where,hist:[],ctxWant,more:{}};
+  paintSW();swState("");openSheet("setsheet")}
+function setClose(){if(SWT){clearTimeout(SWT);SWT=null;swSave()}closeSheet("setsheet")}
+
+/* ---- the dial: three quarters of a circle, dragged round, or moved with the arrow keys, or typed ---- */
+const hasDial=p=>p.lo!==null&&p.lo!==undefined&&p.hi!==null&&p.hi!==undefined;
+const dialWide=p=>(p.hi-p.lo)/(p.step||1)>2000;      // a very long range is laid out so its low end has room
+function dialFrac(p,v){
+  v=Math.max(p.lo,Math.min(p.hi,Number(v)));
+  return dialWide(p)?Math.log(v-p.lo+1)/Math.log(p.hi-p.lo+1):(v-p.lo)/((p.hi-p.lo)||1)}
+function dialValue(p,f){
+  if(f<=0.004)return p.lo;if(f>=0.996)return p.hi;
+  let v=dialWide(p)?p.lo+Math.exp(f*Math.log(p.hi-p.lo+1))-1:p.lo+f*(p.hi-p.lo);
+  const st=p.step||1;v=Math.round(v/st)*st;return Math.max(p.lo,Math.min(p.hi,v))}
+const dialPt=f=>{const r=(135+270*f)*Math.PI/180;return [40+30*Math.cos(r),40+30*Math.sin(r)]};
+function dialArc(f){
+  if(f<=0.001)return "";const [x0,y0]=dialPt(0),[x1,y1]=dialPt(f);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)} A30 30 0 ${270*f>180?1:0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`}
+const isOff=(p,v)=>p.off_value!==null&&p.off_value!==undefined&&Number(v)===Number(p.off_value);
+function moreHTML(p){
+  const facts=[`Can be ${p.lo===null||p.lo===undefined?"anything":fmt(p.lo)} to ${p.hi===null||p.hi===undefined?"no limit":fmt(p.hi)}`];
+  if(p.off_value!==null&&p.off_value!==undefined)facts.push(`off at ${fmt(p.off_value)}`);
+  if(p.zero_breaks)facts.push("0 breaks it");
+  if(SW&&SW.base[p.key]!==null&&SW.base[p.key]!==undefined)facts.push(`the maker's value for this model is ${fmt(SW.base[p.key])}`);
+  facts.push(`programs call it ${p.key}`);
+  return (p.more?`<p>${h(p.more)}</p>`:"")+(p.analogy?`<p><b style="color:var(--fg)">Think of it like this.</b> ${h(p.analogy)}</p>`:"")+
+    (p.try_this?`<p>${h(p.try_this)}</p>`:"")+`<p class="faint" style="margin:0">${facts.map(h).join(" · ")}</p>`}
+function dialHTML(p){
+  const v=swVal(p.key),has=hasDial(p),f=has?dialFrac(p,v):0,[dx,dy]=dialPt(f),open=!!SW.more[p.key];
+  return `<div class="dial${isOff(p,v)?" off":""}${p.key in SW.over?" chg":""}" id="dl-${p.key}">
+    ${has?`<svg class="dialsvg" viewBox="0 0 80 80" role="slider" tabindex="0" aria-label="${h(p.label)}"
+        aria-valuemin="${p.lo}" aria-valuemax="${p.hi}" aria-valuenow="${v}"
+        onpointerdown="dialDown(event,'${p.key}')" onpointermove="dialMove(event,'${p.key}')"
+        onpointerup="DRAG=null" onpointercancel="DRAG=null" onkeydown="dialKey(event,'${p.key}')">
+      <path class="trk" d="${dialArc(1)}"/><path class="arc" d="${dialArc(f)}"/>
+      <circle class="dot" cx="${dx.toFixed(2)}" cy="${dy.toFixed(2)}" r="5"/>
+      <text class="dv" x="40" y="45" text-anchor="middle">${h(fmt(v))}</text>
+      <text class="doff" x="40" y="60" text-anchor="middle">${isOff(p,v)?"off":""}</text></svg>`
+     :`<div class="dialsvg nodial" title="this one has no upper end, so it is typed">#</div>`}
+    <div class="dbody">
+      <div class="dtop"><label for="dn-${p.key}" class="nm">${h(p.label)}</label>
+        <input class="dnum" id="dn-${p.key}" type="number" step="${p.step}" value="${v}" onchange="swSet('${p.key}',this.value,':type')"></div>
+      <div class="why" id="dw-${p.key}">${h(p.what)}</div>
+      <button class="lm" id="db-${p.key}" aria-expanded="${open}" onclick="swMore('${p.key}')">${open?"Show less":"Learn more"}</button>
+      <div class="more" id="dm-${p.key}" style="display:${open?"block":"none"}">${moreHTML(p)}</div>
+    </div></div>`}
+function dialPaint(key,note){
+  const p=swP(key),box=$("dl-"+key);if(!p||!box)return;const v=swVal(key);
+  box.classList.toggle("off",isOff(p,v));box.classList.toggle("chg",key in SW.over);
+  const svg=box.querySelector("svg");
+  if(svg){const f=dialFrac(p,v),[dx,dy]=dialPt(f);
+    svg.setAttribute("aria-valuenow",v);svg.querySelector(".arc").setAttribute("d",dialArc(f));
+    const dot=svg.querySelector(".dot");dot.setAttribute("cx",dx.toFixed(2));dot.setAttribute("cy",dy.toFixed(2));
+    svg.querySelector(".dv").textContent=fmt(v);svg.querySelector(".doff").textContent=isOff(p,v)?"off":""}
+  $("dn-"+key).value=v;
+  const w=$("dw-"+key);w.textContent=note||p.what;w.classList.toggle("fix",!!note)}
+function dialAt(ev){
+  const r=ev.currentTarget.getBoundingClientRect();
+  let a=(Math.atan2(ev.clientY-(r.top+r.height/2),ev.clientX-(r.left+r.width/2))*180/Math.PI-135+720)%360;
+  if(a>270)a=a>315?0:270;return a/270}
+function dialDown(ev,key){ev.currentTarget.setPointerCapture(ev.pointerId);ev.currentTarget.focus();DRAG={key,f:null,n:Date.now()};dialMove(ev,key)}
+function dialMove(ev,key){
+  if(!DRAG||DRAG.key!==key)return;let f=dialAt(ev);
+  if(DRAG.f!==null&&Math.abs(f-DRAG.f)>0.6)f=DRAG.f<0.5?0:1;      // never jump across the gap at the bottom
+  DRAG.f=f;swSet(key,dialValue(swP(key),f),":drag"+DRAG.n)}
+function dialKey(ev,key){
+  const p=swP(key),st=p.step||1,v=Number(swVal(key));
+  const n={ArrowUp:v+st,ArrowRight:v+st,ArrowDown:v-st,ArrowLeft:v-st,PageUp:v+10*st,PageDown:v-10*st,Home:p.lo,End:p.hi}[ev.key];
+  if(n===undefined)return;ev.preventDefault();swSet(key,n,":key")}
+function swMore(key){
+  SW.more[key]=!SW.more[key];const open=SW.more[key];
+  $("dm-"+key).style.display=open?"block":"none";$("db-"+key).textContent=open?"Show less":"Learn more";$("db-"+key).setAttribute("aria-expanded",open)}
+
+/* ---- changing, saving by itself, undo, reset ---- */
+function swHist(tag){
+  const now=Date.now(),last=SW.hist[SW.hist.length-1];
+  if(last&&last.tag===tag&&(DRAG||now-last.t<900)){last.t=now;return}   // one drag is one step back, not hundreds
+  SW.hist.push({tag,t:now,over:{...SW.over},ctxWant:SW.ctxWant});if(SW.hist.length>200)SW.hist.shift();
+  $("setundo").disabled=false}
+function swSet(key,raw,tag){
+  const p=(META.params||[]).find(x=>x.key===key);if(!p)return;
+  let v=Number(raw),note="";if(!isFinite(v))return dialPaint(key);
+  if(p.lo!==null&&p.lo!==undefined&&v<p.lo){v=p.lo;note=`${p.label} cannot go below ${fmt(p.lo)}.`}
+  if(p.hi!==null&&p.hi!==undefined&&v>p.hi){v=p.hi;note=`${p.label} stops at ${fmt(p.hi)}.`}
+  if(p.zero_breaks&&v===0){v=p.step||1;note=`${p.label} cannot be 0: that breaks the pick. ${fmt(p.off_value??1)} is what switches it off.`}
+  v=p.integer?Math.round(v):Number(v.toFixed(4));
+  if(v===swVal(key))return dialPaint(key,note);
+  swHist("k:"+key+(tag||""));
+  if(v===SW.base[key])delete SW.over[key];else SW.over[key]=v;
+  dialPaint(key,note);swCount();swSaveSoon()}
+function swCount(){
+  const n=Object.keys(SW.over).filter(k=>k in SW.base).length,el=$("swcount");
+  if(el)el.textContent=n?`${n} changed from the maker's values`:"all at the maker's values"}
+function swSaveSoon(ms){swState("saving…");clearTimeout(SWT);SWT=setTimeout(()=>{SWT=null;swSave()},ms===undefined?500:ms)}
+async function swSave(){
+  if(!SW)return;const w=SW.where,sent={...SW.over};
+  try{
+    if(w.kind==="prosys"){
+      const r=await POST("/admin/projects/"+encodeURIComponent(w.name)+"/params",{params:sent});
+      const lost=Object.keys(sent).filter(k=>!(k in (r.params||{})));
+      if(lost.length)throw new Error("the ProSys could not hold "+lost.join(", "))}
+    else if(Object.keys(sent).length)localStorage.setItem(swKey(SW.m.id),JSON.stringify(sent));
+    else localStorage.removeItem(swKey(SW.m.id));
+    if(SW.ctxWant)localStorage.setItem(swKey(SW.m.id)+".ctx",JSON.stringify(SW.ctxWant));
+    else localStorage.removeItem(swKey(SW.m.id)+".ctx");
+    swState("saved "+new Date().toLocaleTimeString());
+    if(SW.m.id===currentModelId()){(META.params||[]).forEach(p=>{SETVALS[p.key]=swVal(p.key)});renderKnobs()}}
+  catch(e){swState("NOT saved: "+e.message,true);notice("These settings were NOT saved: "+e.message,true)}}
+async function setUndo(){
+  const x=SW.hist.pop();if(!x)return;
+  if(x.role)await swRole(x.role.what,x.role.val,true);
+  else{SW.over=x.over;SW.ctxWant=x.ctxWant;paintSW();swSaveSoon(0)}
+  $("setundo").disabled=!SW.hist.length}
+function setReset(){
+  const n=Object.keys(SW.over).length,w=SW.where;
+  if(!n&&!SW.ctxWant)return swState("already at the maker's values");
+  if(!confirm(`Reset puts every dial back to the values the model's maker gave`+
+    (w.kind==="prosys"?`, and takes the ${n} saved value${n===1?"":"s"} out of the ProSys ${w.name}`:"")+
+    `.\n\nUndo brings them back for as long as this page stays open.`))return;
+  swHist("reset"+Date.now());SW.over={};SW.ctxWant=null;paintSW();swSaveSoon(0)}
+function swPreset(fam){
+  const pre=(META.presets||{})[fam];if(!pre)return;
+  swHist("preset"+Date.now());
+  for(const k in pre.params)if(k in SW.base){if(pre.params[k]===SW.base[k])delete SW.over[k];else SW.over[k]=pre.params[k]}
+  paintSW();swSaveSoon(0)}
+/* its ProSys and its memory bank, changed while it runs (the same door the bar at the top uses) */
+async function swRole(what,val,fromUndo){
+  const e=swEngine(SW.m);if(!e)return;
+  const old=what==="prosys"?swProsysOf(e):(e.memory_store||"");
+  const body={};body[what]=val||"none";if(what==="prosys"&&namesOf(e).length>1&&hasName(e,CUR))body.as=CUR;
+  try{
+    if(SWT){clearTimeout(SWT);SWT=null;await swSave()}
+    await POST(`/admin/engines/${encodeURIComponent(e.name)}/role`,body);await refreshEngines();BARLOCK=false;renderInForce();
+    if(!fromUndo){SW.hist.push({tag:"role"+Date.now(),t:Date.now(),role:{what,val:old}});$("setundo").disabled=false}
+    if(what==="prosys"){const s=await savedOver(SW.m);SW.over={...s.over};SW.where=s.where}
+    paintSW();swState("changed, no restart");
+    notice(`${what==="prosys"?"ProSys":"Memory bank"} is now ${val||"none"}. No restart: it applies from the next message.`)}
+  catch(ex){notice("Not changed: "+ex.message,true);paintSW()}}
+function swCtx(raw){
+  const p=swP("ctx")||{lo:512,hi:1048576},e=swEngine(SW.m);let v=Math.round(Number(raw));
+  if(!isFinite(v)||!v)return paintSW();
+  v=Math.max(p.lo,Math.min(p.hi,v));
+  swHist("ctx"+Date.now());SW.ctxWant=(e&&v===e.loaded_ctx)?null:v;paintSW();swSaveSoon(0)}
+function swRestart(){
+  const want=SW.ctxWant,id=SW.m.id;setClose();openLoad(id);if(want)$("lctx").value=want}
+
+function paintSW(){
+  const m=SW.m,e=swEngine(m),mi=META.model||{},w=SW.where,startup=k=>(META.startup||[]).find(x=>x.key===k)||{};
+  $("settitle").textContent=short(m.id)+" · settings";$("setundo").disabled=!SW.hist.length;
   const groups=["everyday","repetition","rare"];
-  $("setbody").innerHTML=groups.map(g=>{
-    const ps=(META.params||[]).filter(p=>p.group===g);
-    return `<div><div class="sect" style="margin-bottom:10px">${h(META.groups[g])}</div>
-      ${ps.map(p=>knobHTML(p)).join("")}</div>`}).join("")
-    +`<div style="grid-column:span 3">
-        <div class="note caution"><div>
-          <div style="font-weight:600;color:var(--fg)">These need the model to restart</div>
-          <div style="margin-top:3px">${(META.startup||[]).map(p=>h(p.label)).join(" · ")} —
-          change them on the Start dialog.</div></div></div>
-        <div class="faint" style="margin-top:10px">
-          <b style="color:var(--greenLt)">0 means off, safely:</b> ${(META.zero_is_off||[]).map(h).join(", ")}<br>
-          <b style="color:#E98A9C">0 breaks these — off is 1.0:</b> ${(META.zero_breaks||[]).map(h).join(", ")}</div></div>`}
+  const sel=(id,label,names,cur,what)=>`<div style="flex:1 1 260px;min-width:0"><label for="${id}" style="font-weight:600">${label}</label>
+    <select id="${id}" style="width:100%;margin-top:6px" onchange="swRole('${what}',this.value)"><option value="">None</option>
+      ${names.map(n=>`<option value="${h(n)}"${n===cur?" selected":""}>${h(n)}</option>`).join("")}</select></div>`;
+  const pro=swProsysOf(e),ctx=startup("ctx"),nowCtx=e?e.loaded_ctx:null,wantCtx=SW.ctxWant||nowCtx||m.context_length||"";
+  const fact=(k,v)=>v===null||v===undefined||v===""?"":`<div><span class="faint">${h(k)}</span><br><b>${h(String(v))}</b></div>`;
+  $("setbody").innerHTML=`
+    <div class="dim" style="font-size:13px;line-height:1.55">${w.kind==="prosys"
+      ?`Every change is saved as you make it, with the ProSys <b style="color:var(--fg)">${h(w.name)}</b>: any program talking to a model that uses ${h(w.name)} gets these values unless it sends its own.`
+      :`Every change is saved as you make it, in this browser, for this model, and the chat here uses it. ${e?"This model has no ProSys":"This model is not running, so it has no ProSys"}, and a ProSys is where settings are kept for other programs: they get the maker's values unless they send their own.`}</div>
+
+    <div class="swpart"><h2>Change these while it runs</h2>
+      <div class="faint" style="margin-top:3px">They apply from the next message. Nothing restarts.</div>
+      ${e?`<div class="row" style="margin-top:13px;gap:14px;align-items:flex-end;flex-wrap:wrap">
+          ${sel("swpros",namesOf(e).length>1&&hasName(e,CUR)?`ProSys project, for the name ${h(CUR)}`:"ProSys project",PROS.map(x=>x.name),pro,"prosys")}
+          ${pro?`<button class="sm" onclick="setClose();openProSys('${a(pro)}')" title="open this ProSys's map">Map</button>`:""}
+          ${sel("swmem","Memory bank",STORES.map(x=>x.name),e.memory_store||"","memory")}</div>`
+        :`<div class="faint" style="margin-top:11px">Its ProSys project and memory bank are chosen when it starts: it is not running.</div>`}
+      <div class="row" style="margin-top:16px;gap:8px;flex-wrap:wrap"><span class="sect">Maker's sets</span>
+        ${Object.keys(META.presets||{}).map(f=>{const mine=(mi.family||"").toLowerCase().indexOf(f)>=0;
+          return `<button class="sm${mine?" primary":""}" onclick="swPreset('${a(f)}')" title="${h(((META.presets||{})[f]||{}).source||"")}">${h(f)}${mine?" ✓":""}</button>`}).join("")}
+        <span class="faint" id="swcount" style="margin-left:auto"></span></div>
+      <div class="faint" style="margin-top:7px;line-height:1.5">The maker's values for this model: ${h(mi.source||"none declared, so safe general ones are used")}.
+        ${(mi.repairs||[]).map(r=>`<span style="color:var(--gold)">${h(r)}</span>`).join(" ")}
+        ${mi.known_family===false?`<span style="color:var(--amber)">This family (${h(m.family)}) is not one with published settings, so these are the safest general ones, not tuned for it.</span>`:""}
+        A bad value shows up as nonsense in the answers rather than as an error; Reset brings the maker's values back.</div>
+      ${groups.map(g=>`<div class="sect" style="margin:16px 0 9px">${h((META.groups||{})[g]||g)}</div>
+        <div class="dials">${(META.params||[]).filter(p=>p.group===g).map(dialHTML).join("")}</div>`).join("")}
+    </div>
+
+    <div class="swpart"><h2>These need the model started again</h2>
+      <div class="faint" style="margin-top:3px">They are fixed at the moment a model starts. Nothing restarts by itself: set them here, then press the button.</div>
+      <div class="dials" style="margin-top:13px">
+        <div class="dial${SW.ctxWant?" chg":""}"><div class="dbody">
+          <div class="dtop"><label for="swctx" class="nm">${h(ctx.label||"Context window")}</label>
+            <input class="dnum" id="swctx" type="number" step="1024" style="width:120px" value="${wantCtx}" onchange="swCtx(this.value)"></div>
+          <div class="why">${h(ctx.what||"How much text it can hold in view at once, counted in tokens.")}</div>
+          <div class="why">${nowCtx?`Running with <b style="color:var(--fg)">${nowCtx.toLocaleString()}</b> tokens. `:""}${m.context_length?`The file was trained for ${m.context_length.toLocaleString()}.`:""}
+            ${SW.ctxWant&&m.context_length&&SW.ctxWant>m.context_length?`<span style="color:var(--amber)"> ${SW.ctxWant.toLocaleString()} is past what the file was trained for.</span>`:""}</div>
+          ${SW.ctxWant?`<div class="why" style="color:var(--amber)">Waiting for a restart: ${SW.ctxWant.toLocaleString()} tokens is kept here${nowCtx?`, and it is still running with ${nowCtx.toLocaleString()}`:""}.</div>`:""}
+          <button class="lm" id="db-ctx" aria-expanded="${!!SW.more.ctx}" onclick="swMore('ctx')">${SW.more.ctx?"Show less":"Learn more"}</button>
+          <div class="more" id="dm-ctx" style="display:${SW.more.ctx?"block":"none"}">${moreHTML({...ctx,key:"ctx"})}</div></div></div>
+        <div class="dial"><div class="dbody"><div class="nm" style="font-size:13.5px;font-weight:600">${e?"How it was started":"Not running"}</div>
+          ${e?`<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 16px;margin-top:8px;font-size:12.5px">
+            ${fact("Runs on",e.name)}${fact("Thinks first",e.loaded_reasoning)}
+            ${fact("Thinking budget",e.loaded_reasoning_budget===null||e.loaded_reasoning_budget===undefined?"":e.loaded_reasoning_budget<0?"no limit":e.loaded_reasoning_budget.toLocaleString()+" tokens")}
+            ${fact("Conversations at once",e.slots)}${fact("Looks after its own context",e.manage_context?"yes":"no")}
+            ${fact("Answers to",namesOf(e).join(", "))}</div>`
+           :`<div class="why">These are chosen in the Start dialog.</div>`}
+          <div class="why" style="margin-top:8px">${h(startup("reasoning_budget").what||"")}</div></div></div>
+      </div>
+      <div class="row" style="margin-top:13px"><button class="sm primary" onclick="swRestart()">${e?"Start it again with these…":"Open the Start dialog…"}</button>
+        <span class="faint">Opens the Start dialog${SW.ctxWant?" with the context window filled in":""}. Nothing happens until you press Start there.</span></div>
+    </div>`;
+  swCount()}
 
 function knobHTML(p){
   const v=SETVALS[p.key];
@@ -2005,20 +2216,6 @@ function setKnob(key,raw,el){
   if(note){box.classList.add("fix");box.querySelector(".why").textContent=note;
            el.value=SETVALS[key]}
   else box.classList.remove("fix")}
-
-function applyPreset(fam){
-  const pre=(META.presets||{})[fam];if(!pre)return;
-  for(const k in pre.params)if(k in SETVALS)SETVALS[k]=pre.params[k];
-  paintSettings();status(`loaded the ${fam} preset — ${h(pre.source||"")}`)}
-
-async function saveSettings(){
-  if(!SETMODEL)return;
-  if(!$("setremember").checked){closeSheet("setsheet");
-    return status("kept for this conversation only")}
-  try{await POST("/admin/projects/"+encodeURIComponent(currentProsys()||"")+"/params",{params:SETVALS})}
-  catch(e){/* no prosys bound: settings still apply per request */}
-  closeSheet("setsheet");status("settings saved")}
-function currentProsys(){const e=loadedEngines()[0];return e&&e.prosys}
 
 /* tooltips ------------------------------------------------------------ */
 document.addEventListener("mouseover",e=>{
@@ -2831,6 +3028,8 @@ async function refreshAll(){
     const declared=(META.model||{}).declared||{};
     (META.params||[]).forEach(p=>{
       SETVALS[p.key]=(p.key in declared)?declared[p.key]:p.default});
+    const m0=MODELS.find(x=>x.id===currentModelId());
+    if(m0){try{const s=await savedOver(m0);for(const k in s.over)if(k in SETVALS)SETVALS[k]=s.over[k]}catch(e){}}
   }
   renderKnobs();
   paintKnobCol();mtBoot();go(TAB);logPoll();
