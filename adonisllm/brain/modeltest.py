@@ -295,7 +295,14 @@ def summarize(job: dict) -> dict:
     toolish = [r for r in res if r["kind"] in ("tool", "marker", "puzzle")]
     secs = [r["seconds"] for r in res if r.get("seconds") is not None]
     toks = sum(r.get("completion_tokens") or 0 for r in res)
+    w_tok = sum(r.get("write_tokens") or 0 for r in res)
+    w_sec = sum(r.get("write_seconds") or 0 for r in res)
     return {
+        # the model's writing speed over the run: all tokens written / all time spent writing them
+        "tokens_per_second": round(w_tok / w_sec, 1) if w_sec > 0 else None,
+        "speed_tokens": w_tok, "speed_seconds": round(w_sec, 1),
+        "speed_replies": sum(r.get("write_replies") or 0 for r in res),
+        "speed_unmeasured": sum(r.get("write_unmeasured") or 0 for r in res),
         "items_done": n, "items_total": len(job["results"]),
         "overall_pct": round(100 * overall, 1), "grade": grade_letter(100 * overall),
         "margin_pct": [round(100 * lo, 1), round(100 * hi, 1)],
@@ -352,6 +359,49 @@ def _body(model: str, messages: list, tools=None, project: str = BANK.PROSYS) ->
 
 _LIVE: dict | None = None      # the item being answered right now: what the page shows as it arrives
 
+# The model's speed, averaged over the run (his order 2026-12-21: «the tester should also average out
+# the speed of the model»). After each reply the engine says how many tokens it wrote and how long the
+# writing took (llama-server's own "timings"); the tester adds them up per item and over the run, and
+# the average is all tokens written divided by all time spent writing. Not counted: the wait before the
+# first word, the time a tool takes, and a reply the engine gave no figures for.
+_CLOCK: dict | None = None     # the item being answered right now: tokens written, milliseconds writing
+_ENGINE: str | None = None     # the engine this run is on
+
+
+def _engine_timings():
+    """The engine's figures for the last reply it wrote. The both-halves engine (kaimera) writes with
+    its second half, so the figures are kept there."""
+    if not _ENGINE:
+        return None
+    try:
+        from ..engines.router import get_engine
+        eng = get_engine(_ENGINE)
+    except Exception:
+        return None
+    for holder in (eng, getattr(eng, "_decode", None)):
+        t = getattr(holder, "last_timings", None) if holder is not None else None
+        if t:
+            return t
+    return None
+
+
+def _clock_add(before) -> None:
+    """Add the reply just written to the item's count. `before` is what the engine held before the
+    request: the same figures still there means this reply brought none, and nothing is added."""
+    if _CLOCK is None:
+        return
+    t = _engine_timings()
+    if not t or t is before:
+        _CLOCK["unmeasured"] += 1
+        return
+    n, ms = t.get("predicted_n") or 0, t.get("predicted_ms") or 0
+    if n > 0 and ms > 0:
+        _CLOCK["tokens"] += int(n)
+        _CLOCK["ms"] += float(ms)
+        _CLOCK["replies"] += 1
+    else:
+        _CLOCK["unmeasured"] += 1
+
 
 def _live_add(key: str, text: str) -> None:
     if _LIVE is not None and text:
@@ -362,6 +412,7 @@ async def _ask(client, model: str, messages: list, tools=None, project: str = BA
     """One streamed request, read as it arrives into the live view, then handed back in the shape of a
     plain (non-streamed) reply so the graders read it exactly as before."""
     content, reasoning, calls, finish, usage = [], [], {}, None, None
+    held = _engine_timings()
     async with client.stream("POST", "/v1/chat/completions", json=_body(model, messages, tools, project),
                              headers=_headers()) as r:
         if r.status_code != 200:
@@ -406,6 +457,7 @@ async def _ask(client, model: str, messages: list, tools=None, project: str = BA
                         cur["function"]["arguments"] += arg
                 if c.get("finish_reason"):
                     finish = c["finish_reason"]
+    _clock_add(held)
     tcs = [calls[k] for k in sorted(calls)]
     for tc in tcs:
         _live_add("said", f"\n[calls {tc['function']['name']}({tc['function']['arguments']})]\n")
@@ -690,7 +742,7 @@ _RUNNERS = {"choice": _run_choice, "action": _run_action, "tool": _run_tool, "si
 
 async def _run(job: dict, port: int) -> None:
     import httpx
-    global _LIVE
+    global _LIVE, _CLOCK
     try:
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=TIMEOUT_S) as client:
             for rec, item in zip(job["results"], job["items"]):
@@ -699,6 +751,7 @@ async def _run(job: dict, port: int) -> None:
                 job["current"] = item["id"]
                 _LIVE = job["live"] = {"id": item["id"], "question": item["question"], "thinking": "", "said": ""}
                 t0 = time.perf_counter()
+                _CLOCK = {"tokens": 0, "ms": 0.0, "replies": 0, "unmeasured": 0}
                 try:
                     await _RUNNERS[item["kind"]](client, job["model"], item, rec)
                 except asyncio.CancelledError:
@@ -706,6 +759,11 @@ async def _run(job: dict, port: int) -> None:
                 except Exception as exc:          # the item fails; the run goes on
                     rec.update({"score": 0.0, "format": 0.0, "error": str(exc)[:300], "why": "request failed"})
                 rec["seconds"] = round(time.perf_counter() - t0, 2)
+                rec["write_tokens"], rec["write_seconds"] = _CLOCK["tokens"], round(_CLOCK["ms"] / 1000, 3)
+                rec["write_replies"], rec["write_unmeasured"] = _CLOCK["replies"], _CLOCK["unmeasured"]
+                rec["tokens_per_second"] = (round(_CLOCK["tokens"] / (_CLOCK["ms"] / 1000), 1)
+                                            if _CLOCK["ms"] > 0 else None)
+                _CLOCK = None
                 rec["done"] = True
                 job["summary"] = summarize(job)
     except asyncio.CancelledError:
@@ -757,9 +815,10 @@ def start(model: str, engine: str, ctx: int, model_file: str,
           vision: bool = False, count: int | None = None, items_wanted=None) -> dict:
     """count: run only the first N items of the suite. items_wanted: run only these item ids (his order
     2026-12-20, «CANT??» to "only whole suites"). Both together: the picked items, then the first N of them."""
-    global _JOB, _TASK, _SAMPLING
+    global _JOB, _TASK, _SAMPLING, _ENGINE
     if _JOB and _JOB.get("running"):
         raise RuntimeError(f"a test is already running on {_JOB['model']}")
+    _ENGINE = engine
     suite = suite if suite in SUITES else "full"
     parts = SUITES[suite]
     if suite == "vision" and not vision:
