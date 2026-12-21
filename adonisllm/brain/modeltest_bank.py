@@ -289,8 +289,8 @@ TOOLS = [
             "guild_card": {"type": "boolean",
                            "description": "true when the passenger has a Guild card, whether or not it lowers this price"},
             "price_pence": {"type": "integer", "description":
-                            "the price as ONE whole number of pence (12 pence = 1 crown). Example: 5 crowns "
-                            "3 pence = 5x12+3 = 63. Never write crowns and pence side by side (not 53). The "
+                            "the price as ONE whole number of pence (12 pence = 1 crown). Example: 8 crowns "
+                            "5 pence = 8x12+5 = 101. Never write crowns and pence side by side (not 85). The "
                             "notes' \"N crowns M pence\" rule is for your written answer, not this number. "
                             "It must be a calculator result (or that result rounded to a whole penny), or the "
                             "ticket is refused. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."}},

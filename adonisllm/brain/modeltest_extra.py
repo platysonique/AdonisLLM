@@ -74,6 +74,10 @@ ROUNDERS = {
     "ceil": lambda x: float(math.ceil(x - 1e-9)), "ceiling": lambda x: float(math.ceil(x - 1e-9)),
     "roundup": lambda x: float(math.ceil(x - 1e-9)),
 }
+# max(a, b, ...) and min(a, b, ...): the larger and the smaller. Without them a fare held up to a minimum
+# (child with a Guild card: 15 - 24 pence, minimum 1 crown = 12) could not be a calculator result, and the
+# strict rule refused the right price.
+PICKERS = {"max": max, "min": min}
 
 
 def _num_tokens(expr: str) -> list:
@@ -92,9 +96,9 @@ def _num_tokens(expr: str) -> list:
             if word == "math" and s[j:j + 1] == ".":     # math.floor(x) is read as floor(x)
                 i = j + 1
                 continue
-            if word not in ROUNDERS:
+            if word not in ROUNDERS and word not in PICKERS:
                 raise ValueError(f"the calculator does not know {s[i:j]!r}; it knows + - * / ( ) ^ % and "
-                                 f"round, floor, ceil, int")
+                                 f"round, floor, ceil, int, max, min")
             toks.append(("fn", word))
             i = j
         elif c == ",":
@@ -139,11 +143,12 @@ def calculate(expr: str) -> float:
                 args.append(add())
             if take() != ")":
                 raise ValueError("a bracket is not closed")
-            fn = ROUNDERS[t[1]]
-            if len(args) == 2 and t[1] == "round":
-                v = fn(args[0], args[1])
+            if t[1] in PICKERS:
+                v = float(PICKERS[t[1]](args))
+            elif len(args) == 2 and t[1] == "round":
+                v = ROUNDERS[t[1]](args[0], args[1])
             elif len(args) == 1:
-                v = fn(args[0])
+                v = ROUNDERS[t[1]](args[0])
             else:
                 raise ValueError(f"{t[1]} takes one number" + (" (or a number and decimals)" if t[1] == "round" else ""))
         elif t == "(":
@@ -362,7 +367,7 @@ CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ) and
                                "divides that number by 100 (7.5% = 0.075): write 1000*(1-7.5%) for \"7.5% off\", "
                                "not 1000-7.5%. Rounding: round(x) to the nearest whole number (an exact half "
                                "rounds up), round(x, 2) to 2 decimals, floor(x) down, ceil(x) up; int(x) drops "
-                               "the decimals.",
+                               "the decimals. max(a, b) gives the larger and min(a, b) the smaller.",
                  {"expression": {"type": "string", "description": "e.g. (12*3.5)+4"}}, ["expression"])
 
 OFFICE_TOOLS = [
