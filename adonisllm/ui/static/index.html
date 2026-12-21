@@ -274,10 +274,14 @@
             <b id="prostitle" style="font-family:var(--disp);font-size:16px">no ProSys</b>
             <span id="prossub" class="faint"></span>
             <span id="prostoks" class="faint"></span>
+            <label id="lazywrap" class="faint" style="display:none;cursor:pointer;align-items:center;gap:6px;margin-left:10px"
+              title="how this ProSys's notes reach a model: on = opened when needed, off = all at once">
+              <input type="checkbox" id="lazybox" style="width:15px;height:15px;accent-color:var(--blue)" onchange="lazySet(this.checked)"> Lazy load</label>
             <span style="margin-left:auto"></span>
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
             <button class="sm" onclick="netTidy()">⤢ Tidy</button>
           </div>
+          <div id="lazyline" class="faint" style="display:none;flex:0 0 auto;padding:7px 18px 0;line-height:1.5"></div>
           <div class="faint" style="flex:0 0 auto;padding:7px 18px">
             click a piece to edit it · right-click to delete · <span style="color:#E98A9C">red dashed = linked but never written</span></div>
           <div style="flex:1 1 auto;min-height:0;overflow:auto;background:
@@ -943,7 +947,33 @@ function enterProSys(){if(!CURPRO&&PROS.length)openProSys(PROS[0].name);else pai
 async function openProSys(name){
   CURPRO=name;go("prosys");
   try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){DOC=null}
-  NET.pos={};NET.sel=null;renderProList();paintNet()}
+  NET.pos={};NET.sel=null;renderProList();paintNet();loadLazy()}
+
+/* LAZY LOAD, per ProSys (his order 2026-12-21: «an option to each prosys web that is a toggle - lazy load»).
+   The box has three looks: ticked = on, empty = off, a dash = never set (the server decides by size). */
+let LAZY=null;
+async function loadLazy(){
+  const w=$("lazywrap"),l=$("lazyline");
+  if(!CURPRO){w.style.display="none";l.style.display="none";return}
+  try{LAZY=await J("/admin/projects/"+encodeURIComponent(CURPRO)+"/delivery")}
+  catch(e){LAZY=null;w.style.display="none";l.style.display="none";return}
+  paintLazy()}
+function paintLazy(){
+  const w=$("lazywrap"),l=$("lazyline"),b=$("lazybox"),d=LAZY;if(!d)return;
+  w.style.display="inline-flex";l.style.display="";
+  b.indeterminate=d.lazy===null;b.checked=d.lazy===true;
+  const set=d.lazy===true?"<b>Lazy load is on.</b> The starter and the notes it links directly come with every message; every other note is listed by name and the model opens it when it needs it. Smaller prompt, but extra rounds on a message that needs a note."
+    :d.lazy===false?"<b>Lazy load is off.</b> Every linked note is handed over at once. A big first read, then it is held in memory."
+    :"<b>Lazy load is not set.</b> The server decides by size: all at once while the notes fit, lazy when they do not.";
+  const run=(d.running||[]).map(r=>`<span style="${r.fallback?"color:#E98A9C":""}">${h(r.names&&r.names.length?r.names.join(", "):r.model)}: ${r.mode==="lazy"?"lazy":"all at once"} now (about ${(r.est||0).toLocaleString()} tokens of notes, window ${(r.ctx||0).toLocaleString()})${r.fallback?" — "+h(r.why):""}</span>`).join(" · ");
+  l.innerHTML=set+(d.lazy===null?"":` <a href="#" onclick="lazySet(null);return false">back to not set</a>`)+
+    (run?`<br>${run}`:"")}
+async function lazySet(v){
+  if(!CURPRO)return;
+  try{LAZY=await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/delivery",{lazy:v});paintLazy();
+    notice(v===null?`Lazy load for ${CURPRO} is not set any more; the server decides by size.`
+      :`Lazy load for ${CURPRO} is ${v?"on":"off"}. It applies from the next message.`)}
+  catch(e){notice("Lazy load was not changed: "+e.message,true);loadLazy()}}
 
 function newProSys(fromLoad){
   NEWPRO=!!fromLoad;$("npname").value="";$("npsys").value="";

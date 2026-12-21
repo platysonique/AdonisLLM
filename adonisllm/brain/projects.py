@@ -563,6 +563,8 @@ def eager_fraction(project: str | None) -> float | None:
         return None
     try:
         v = json.loads(p.read_text(encoding="utf-8")).get("eager_prompt_ctx_fraction")
+        if v is None:
+            return None      # the file carries only the lazy-load choice: no size line of its own
         v = float(v)
     except (OSError, ValueError, TypeError, AttributeError):
         logging.getLogger("adonisllm").warning("ignoring unreadable %s", p)
@@ -571,6 +573,96 @@ def eager_fraction(project: str | None) -> float | None:
         logging.getLogger("adonisllm").warning("ignoring %s: eager_prompt_ctx_fraction %r is not in (0, 1]", p, v)
         return None
     return v
+
+
+# LAZY LOAD, PER PROSYS (his order 2026-12-21: «can we add an option to each prosys web that is a toggle -
+# lazy load. so each project can be catered to the user's needs? You will have to create native
+# arcitechture for it.»). The choice lives with the ProSys, in the same projects/<name>/delivery.json
+# that already carries its own size line, so it travels with the role like its sampler settings do.
+# "lazy": true  -> the starter and the notes it links directly come with every message; every other note
+#                  is listed by name and the model opens it when it needs it.
+# "lazy": false -> every linked note is handed over at once.
+# key missing   -> the server decides by size, exactly as it did before this existed.
+def _delivery_raw(project: str | None) -> dict:
+    if not project:
+        return {}
+    p = _root() / _safe(project) / "delivery.json"
+    if not p.exists():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logging.getLogger("adonisllm").warning("ignoring unreadable %s", p)
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def lazy_choice(project: str | None) -> bool | None:
+    """True = lazy load on, False = off, None = never set (the server decides by size)."""
+    v = _delivery_raw(project).get("lazy")
+    return v if isinstance(v, bool) else None
+
+
+def set_lazy(project: str, lazy: bool | None) -> bool | None:
+    """Write the ProSys's lazy-load choice. None takes the choice away again (back to by-size). Anything
+    else the file holds (its own size line) is kept."""
+    d = _root() / _safe(project)
+    if not d.is_dir():
+        raise ValueError(f"there is no ProSys named {project!r}")
+    raw = _delivery_raw(project)
+    if lazy is None:
+        raw.pop("lazy", None)
+    else:
+        raw["lazy"] = bool(lazy)
+    p = d / "delivery.json"
+    if raw:
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(p)
+    elif p.exists():
+        p.unlink()
+    return lazy_choice(project)
+
+
+def delivery_decision(project: str | None, est: int, ctx: int, server_fraction: float, server_lazy: bool) -> dict:
+    """THE one place that says whether a ProSys of ~`est` tokens reaches a model with a `ctx`-token window
+    lazily or whole. The chat route, the tester and the console all ask here, so they cannot disagree.
+
+    A = the ProSys's own choice; B = the notes reach the model that way; C = when they cannot, the other
+    way is used and the reason is returned in "why" with "fallback" set, so it is logged and shown, never
+    silently different from the switch."""
+    own = eager_fraction(project)
+    frac = own if own is not None else server_fraction
+    budget = max(1, int(ctx * frac))
+    choice = lazy_choice(project)
+    fallback = False
+    if choice is True:
+        if server_lazy:
+            mode, why = "lazy", "lazy load is switched on for this ProSys"
+        else:
+            mode, fallback = "whole", True
+            why = ("lazy load is switched on for this ProSys, but the server's own note tools are switched "
+                   "off (lazy_refs), so the notes come all at once")
+    elif choice is False:
+        if server_lazy and est >= ctx:
+            mode, fallback = "lazy", True
+            why = (f"lazy load is switched off for this ProSys, but its notes are about {est:,} tokens and "
+                   f"this model's whole window is {ctx:,}, so they cannot come all at once")
+        else:
+            mode, why = "whole", "lazy load is switched off for this ProSys"
+    elif server_lazy and est > budget:
+        mode, why = "lazy", f"not set: decided by size, about {est:,} tokens is more than the {budget:,} allowed"
+    else:
+        mode, why = "whole", f"not set: decided by size, about {est:,} tokens fits the {budget:,} allowed"
+    return {"mode": mode, "choice": choice, "fallback": fallback, "why": why, "est": est, "budget": budget,
+            "ctx": ctx, "fraction": frac, "own_fraction": own is not None}
+
+
+def delivery_plan(project: str, ctx: int, server_fraction: float, server_lazy: bool) -> dict:
+    """delivery_decision for a ProSys as it stands on disk now (its starter with every linked note pasted in)."""
+    proj = get_project(project) or {}
+    est = len(expand(project, proj.get("system") or "").text) // 4
+    return delivery_decision(project, est, ctx, server_fraction, server_lazy)
 
 
 def save_project_params(project: str, params: dict) -> dict:

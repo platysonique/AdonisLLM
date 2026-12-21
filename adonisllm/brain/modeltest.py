@@ -87,12 +87,10 @@ def _safe(s: str) -> str:
 def delivery_mode(ctx: int) -> dict:
     """Eager or lazy, worked out exactly as the chat route will (app._apply_project)."""
     st = get_settings()
-    proj = _projects.get_project(BANK.PROSYS) or {}
-    exp = _projects.expand(BANK.PROSYS, proj.get("system") or "")
-    est = len(exp.text) // 4
-    budget = max(1, int(ctx * st.eager_prompt_ctx_fraction))
-    lazy = bool(st.lazy_refs) and est > budget
-    return {"mode": "lazy" if lazy else "eager", "prosys_tokens": est, "budget": budget, "ctx": ctx}
+    # the same decision the chat route makes, so a ProSys's own lazy-load switch is counted here too
+    plan = _projects.delivery_plan(BANK.PROSYS, ctx, st.eager_prompt_ctx_fraction, bool(st.lazy_refs))
+    return {"mode": "lazy" if plan["mode"] == "lazy" else "eager", "prosys_tokens": plan["est"],
+            "budget": plan["budget"], "ctx": ctx}
 
 
 def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) -> list[dict]:

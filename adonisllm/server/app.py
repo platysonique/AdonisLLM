@@ -2616,6 +2616,41 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=409, detail=out.get("why") or "cannot replace that note")
         return out
 
+    def _delivery_view(name: str) -> dict:
+        st_ = get_settings()
+        running = []
+        for e in available_engines():
+            if not e.get("loaded_model"):
+                continue
+            by = e.get("prosys_by_name") or {}
+            names = [n for n, p in by.items() if p == name] if by else []
+            if not names and e.get("prosys") != name:
+                continue
+            ctx = int(e.get("loaded_ctx") or 0) or int(st_.default_ctx)
+            plan = prompt_projects.delivery_plan(name, ctx, st_.eager_prompt_ctx_fraction, bool(st_.lazy_refs))
+            running.append({"engine": e.get("name"), "model": Path(str(e.get("loaded_model"))).name,
+                            "names": names, **plan})
+        return {"project": name, "lazy": prompt_projects.lazy_choice(name), "running": running,
+                "server_lazy": bool(st_.lazy_refs), "server_fraction": st_.eager_prompt_ctx_fraction}
+
+    @app.get("/admin/projects/{name}/delivery")
+    async def projects_delivery_get(name: str):
+        """This ProSys's lazy-load switch, and what it means right now for each running model that uses it."""
+        if not prompt_projects.get_project(name):
+            raise HTTPException(status_code=404, detail=f"there is no ProSys named {name!r}")
+        return _delivery_view(name)
+
+    @app.post("/admin/projects/{name}/delivery")
+    async def projects_delivery_set(name: str, body: dict = Body(...)):
+        """{"lazy": true | false | null}. null takes the choice away again: the server decides by size."""
+        if not prompt_projects.get_project(name):
+            raise HTTPException(status_code=404, detail=f"there is no ProSys named {name!r}")
+        want = (body or {}).get("lazy")
+        if want is not None and not isinstance(want, bool):
+            raise HTTPException(status_code=400, detail="lazy is true, false or null")
+        prompt_projects.set_lazy(name, want)
+        return _delivery_view(name)
+
     @app.get("/admin/projects/{name}/layout")
     async def projects_layout_get(name: str):
         """Where each note sits on this ProSys's map, and how far it is zoomed."""
@@ -2926,7 +2961,16 @@ def create_app() -> FastAPI:
                 exp_ = prompt_projects.expand(project, sys_text)
                 whole = exp_.text
                 est = len(whole) // 4          # ~4 chars/token, the usual rule
-                if st_.lazy_refs and est > budget:
+                # The ProSys's own lazy-load switch, when it has one, decides; with none set this is the
+                # by-size rule above, unchanged (his order 2026-12-21: «a toggle - lazy load. so each
+                # project can be catered to the user's needs»).
+                plan_ = prompt_projects.delivery_decision(project, est, ctx_, st_.eager_prompt_ctx_fraction,
+                                                          bool(st_.lazy_refs))
+                if plan_["choice"] is not None:
+                    (logging.getLogger("adonisllm").warning if plan_["fallback"]
+                     else logging.getLogger("adonisllm").info)(
+                        "project %r for %r: %s", project, req.model, plan_["why"])
+                if plan_["mode"] == "lazy":
                     # Do NOT inline the ref bodies. Give the model a manifest and
                     # two tools so it opens only what this turn needs. Eagerly
                     # expanding 'sdnext' produced ~14k tokens of system prompt
@@ -2947,12 +2991,17 @@ def create_app() -> FastAPI:
                     extra = prompt_tools.tools_for(project, only=rest) if rest else []
                     if extra:
                         req.tools = list(req.tools or []) + extra
-                    logging.getLogger("adonisllm").info(
-                        "project %r stays LAZY for %r: ~%d tokens would not fit "
-                        "the %d-token budget (%.0f%% of a %d-token window%s)",
-                        project, req.model, est, budget,
-                        frac_ * 100, ctx_,
-                        ", the project's own line" if _own is not None else "")
+                    if plan_["choice"] is not None:
+                        logging.getLogger("adonisllm").info(
+                            "project %r stays LAZY for %r: its own lazy-load switch (~%d tokens, "
+                            "%d-token window)", project, req.model, est, ctx_)
+                    else:
+                        logging.getLogger("adonisllm").info(
+                            "project %r stays LAZY for %r: ~%d tokens would not fit "
+                            "the %d-token budget (%.0f%% of a %d-token window%s)",
+                            project, req.model, est, budget,
+                            frac_ * 100, ctx_,
+                            ", the project's own line" if _own is not None else "")
                 else:
                     content = whole
                     # Eager inlines only the refs the prompt actually LINKS.
@@ -2975,13 +3024,19 @@ def create_app() -> FastAPI:
                             req.tools = list(req.tools or []) + extra
                     # Say it out loud either way: the operator should read WHY
                     # in his own log rather than decode a stack.
-                    logging.getLogger("adonisllm").info(
-                        "project %r expanded WHOLE for %r: ~%d tokens within the "
-                        "%d-token budget (%.0f%%%s) of a %d-token window; %d ref(s) "
-                        "inlined, %d offered on demand",
-                        project, req.model, est, budget, frac_ * 100,
-                        ", the project's own line" if _own is not None else "",
-                        ctx_, len(set(exp_.used)), len(rest))
+                    if plan_["choice"] is not None:
+                        logging.getLogger("adonisllm").info(
+                            "project %r expanded WHOLE for %r: its own lazy-load switch (~%d tokens, "
+                            "%d-token window); %d ref(s) inlined, %d offered on demand",
+                            project, req.model, est, ctx_, len(set(exp_.used)), len(rest))
+                    else:
+                        logging.getLogger("adonisllm").info(
+                            "project %r expanded WHOLE for %r: ~%d tokens within the "
+                            "%d-token budget (%.0f%%%s) of a %d-token window; %d ref(s) "
+                            "inlined, %d offered on demand",
+                            project, req.model, est, budget, frac_ * 100,
+                            ", the project's own line" if _own is not None else "",
+                            ctx_, len(set(exp_.used)), len(rest))
                 req.messages.insert(0, ChatMessage(role="system", content=content))
 
     # --- rerank (Cohere/Jina convention) --------------------------------
