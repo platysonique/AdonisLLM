@@ -471,6 +471,33 @@ def create_app() -> FastAPI:
     async def engines():
         return {"engines": available_engines()}
 
+    # WHAT A MODEL CAN DO (his order 2026-12-21: «can we create icons that show what a model can do? like
+    # text, voice, vision, listen, and multimodal»). A running model is asked itself (its model server's
+    # own "modalities"); one that is not running goes by what the vision/audio file beside it declares.
+    _takes_seen: dict = {}
+
+    async def _can_of(m, loaded_on: str | None) -> dict:
+        import time as _time
+        vision, listen, src = bool(m.mm_vision), bool(m.mm_audio), "files"
+        if loaded_on:
+            key, now = (loaded_on, m.path), _time.monotonic()
+            hit = _takes_seen.get(key)
+            if not hit or now - hit[0] > 30:
+                from ..engines.router import engine_takes
+                try:
+                    hit = (now, await engine_takes(get_engine(loaded_on)))
+                except Exception:
+                    hit = None
+                if hit:
+                    _takes_seen[key] = hit
+            if hit:
+                vision, listen, src = bool(hit[1].get("vision")), bool(hit[1].get("audio")), "running"
+        text = not (m.is_embedder or m.is_reranker)
+        voice = bool(m.mm_speech)
+        known = bool(loaded_on) or "this machine" in (m.location or "")
+        return {"text": text, "vision": vision, "listen": listen, "voice": voice,
+                "multimodal": vision or listen or voice, "from": src, "known": known}
+
     @app.get("/admin/models")
     async def admin_models(refresh: bool = False):
         if refresh:
@@ -480,6 +507,7 @@ def create_app() -> FastAPI:
         for m in await _scan():
             d = m.to_dict()
             d["loaded_on"] = next((n for n, p in loaded.items() if p == m.path), None)
+            d["can"] = await _can_of(m, d["loaded_on"])
             d["aliases"] = aliases.aliases_for(m.id)
             from ..engines.base import Workload as _W
             rec, why = plan(m, _W.LATENCY)
