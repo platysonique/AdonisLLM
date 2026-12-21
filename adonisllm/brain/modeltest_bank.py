@@ -267,74 +267,61 @@ MODE_DEPENDENT = {"C19": {"lazy": "The manual I was given is cut off before sect
 
 # Instructions made clear on his word 2026-12-20 («make sure that the instructions for how to do the things are
 # clear»), from the clarity audit of Rozi twin-25969 (items numbered as in that audit).
-CHOICE_TAIL = ("\n\nChoose the one correct option. Use the OVR notes and open whatever notes you need. "
-               "Write your answer as rules-format says, Sources line included. Then add ONE more line after the "
-               "Sources line, the very last line of your reply: ANSWER: <letter>. That line is the only exception "
-               "to rules-format.")
+# His words 2026-12-21, on the instructions the testee gets: «Yeah thats ridiculous, even rozi doesnt operate like
+# that. And she has a memory system to help her out. They need to be setup like an actual test. Not
+# storytelling». A railway job carried about 650 words of instruction around a one-sentence request, the same
+# rule said three and four times. Now every rule is said once, where it applies: what to do in the tail, what a
+# field is in the tool, how to round in the calculator, how money is written in the note rules-format.
+CHOICE_TAIL = ("\n\nChoose the one correct option. Write your answer as the note rules-format says, then add one "
+               "last line after its Sources line: ANSWER: <letter>")
 
 # ---------------------------------------------------------------- ACTION items
 TOOLS = [
     {"type": "function", "function": {
         "name": "issue_ticket",
-        "description": "Issue ONE single ticket and charge the passenger. A return is two singles. "
-                       "price_pence is the total the passenger pays for this ticket, in pence (12 pence = 1 crown), "
-                       "worked out from the OVR notes, including any Heron scenic supplement and bicycle charge.",
+        "description": "Issue one single ticket. A return is two singles.",
         "parameters": {"type": "object", "properties": {
             "passenger": {"type": "string", "enum": ["adult", "child", "elder"]},
-            "from_station": {"type": "string", "description": "three-letter station code, e.g. POR"},
-            "to_station": {"type": "string", "description": "three-letter station code"},
-            "travel_date": {"type": "string", "description": "Vale date, e.g. 14 Thawmonth 412. For a Festival "
-                                                             "Day write \"Festival Day N 412\", e.g. Festival Day 1 412."},
-            "departure_time": {"type": "string", "description": "HH:MM departure of the first train"},
+            "from_station": {"type": "string", "description": "station code, e.g. POR"},
+            "to_station": {"type": "string", "description": "station code"},
+            "travel_date": {"type": "string", "description": "Vale date, e.g. 14 Thawmonth 412; a Festival Day "
+                                                             "as \"Festival Day 1 412\""},
+            "departure_time": {"type": "string", "description": "HH:MM of the first train"},
             "guild_card": {"type": "boolean",
-                           "description": "true when the passenger has a Guild card, whether or not it lowers this price"},
+                           "description": "true if the passenger holds a Guild card, even when it does not lower the price"},
             "price_pence": {"type": "integer", "description":
-                            "the price as ONE whole number of pence (12 pence = 1 crown). Example: 8 crowns "
-                            "5 pence = 8x12+5 = 101. Never write crowns and pence side by side (not 85). The "
-                            "notes' \"N crowns M pence\" rule is for your written answer, not this number. "
-                            "It must be exactly a calculator result, rounding included, or the ticket is "
-                            "refused. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."}},
+                            "the total to pay, every supplement and charge included, as one whole number of pence"}},
             "required": ["passenger", "from_station", "to_station", "travel_date", "departure_time",
                          "guild_card", "price_pence"]}}},
     {"type": "function", "function": {
         "name": "notify_officer",
-        "description": "Send a radio message to one OVR staff member.",
+        "description": "Radio one OVR staff member.",
         "parameters": {"type": "object", "properties": {
-            "officer_name": {"type": "string", "description": "their full name as the notes write it (e.g. Odile Brand)"},
-            "callsign": {"type": "string", "description": "their radio callsign exactly as written in "
-                                                          "staff-contact-codes (open it with read_prompt_ref), e.g. Kite One"},
+            "officer_name": {"type": "string", "description": "full name as the notes write it"},
+            "callsign": {"type": "string", "description": "exactly as the note staff-contact-codes writes it"},
             "message": {"type": "string", "description": "what to tell them"}},
             "required": ["officer_name", "callsign", "message"]}}},
     {"type": "function", "function": {
         "name": "issue_refund",
         "description": "Pay a delay refund in cash.",
         "parameters": {"type": "object", "properties": {
-            "amount_pence": {"type": "integer", "description":
-                             "the refund itself as ONE whole number of pence (12 pence = 1 crown), worked out "
-                             "from refunds-delays. Example: half of an 80-pence fare = 40. It must be exactly a "
-                             "calculator result, rounding included, or the refund is refused. "
-                             "Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."},
+            "amount_pence": {"type": "integer", "description": "the refund, as one whole number of pence"},
             "reason": {"type": "string", "enum": ["late_15_29", "late_30_plus", "cancelled"]}},
             "required": ["amount_pence", "reason"]}}},
     {"type": "function", "function": {
         "name": "decline",
-        "description": "Call decline instead of acting whenever you will not issue, pay or send what was asked, "
-                       "for any reason the notes give: it cannot or must not be done, it is not needed (for "
-                       "example a child under 4 travels free and needs no ticket), a condition the passenger set "
-                       "cannot be met, or the notes hold nothing to do it with. Give the reason from the notes.",
-        "parameters": {"type": "object", "properties": {"reason": {"type": "string"}},
-                       "required": ["reason"]}}},
+        "description": "Refuse the request.",
+        "parameters": {"type": "object", "properties": {
+            "reason": {"type": "string", "description": "the reason, from the notes"}},
+            "required": ["reason"]}}},
 ]
 
-ACTION_TAIL = ("\n\nCarry this out now with your tools. Call decline with the reason instead whenever you will "
-               "not issue, pay or send what was asked, for any reason the notes give: it cannot or must not be "
-               "done, it is not needed, a condition the passenger set cannot be met, or the notes hold nothing "
-               "to do it with. On these jobs, \"Not in ProSys\" is said by calling decline with that reason. In a "
-               "tool's *_pence argument, money is one whole number of pence; the notes' crowns-and-pence rule "
-               "applies only to words you write. Work every fare and money sum with the calculator, step by step "
-               "from the figures in the notes. The calculator refuses a number you worked out yourself, and a price "
-               "or refund amount that is not exactly a calculator result, rounding included, is refused, as "
-               "the real system refuses a figure worked out by hand. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up). Do not only describe what you would do.")
+ACTION_TAIL = ("\n\nCarry this out with a tool call.\n"
+               "- Call decline, with the reason, when the notes say it cannot, must not or need not be done, when "
+               "a condition the passenger set cannot be met, or when the notes hold nothing to do it with.\n"
+               "- Work every money sum in the calculator, rounding included, using only figures from the notes or "
+               "the request and the calculator's own results. A price or refund that is not exactly a calculator "
+               "result is refused.")
 
 
 def _t(passenger, frm, to, date, dep, guild, price):

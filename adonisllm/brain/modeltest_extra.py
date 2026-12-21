@@ -282,9 +282,8 @@ def refused_by_hand(what: str, value, results: list | None = None) -> dict:
     hint = (f" The calculator gave {near:g}: round it in the calculator (floor, ceil or round) and send that result."
             if near is not None else "")
     return {"ok": False, "refused": True,
-            "error": f"refused: {what} {value} is not a result the calculator gave in this job. Work the whole "
-                     f"sum in the calculator, step by step from the figures in the notes, rounding included, "
-                     f"then call again with the calculator's last result, unchanged." + hint}
+            "error": f"refused: {what} {value} is not a calculator result. Work the whole sum in the calculator, "
+                     f"rounding included, and send its last result unchanged." + hint}
 
 
 # ---- figures the model may type into the calculator on a railway job (2026-12-20, his log 20:55-20:57:
@@ -330,9 +329,8 @@ def unknown_figures(expr: str, figures: set, results: list) -> list:
 def refused_figures(bad: list) -> dict:
     names = ", ".join(f"{b:g}" for b in bad)
     return {"ok": False, "refused": True,
-            "error": f"refused: {names} is not a figure from the notes or the request, and not an earlier "
-                     f"calculator result. Do not type in a number you worked out yourself: work it out here, "
-                     f"from the notes' figures (for example 2 crowns 6 pence is 2*12+6)."}
+            "error": f"refused: {names} is not a figure from the notes or the request, nor an earlier calculator "
+                     f"result. Work it out here from the notes' figures (2 crowns 6 pence is 2*12+6)."}
 
 
 def run_office_tool(world: dict, name: str, args: dict) -> dict:
@@ -426,11 +424,10 @@ def _fn(name, desc, props, required):
         "type": "object", "properties": props, "required": required}}}
 
 
-CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ) and ^ for powers. % after a number "
-                               "divides that number by 100 (7.5% = 0.075): write 1000*(1-7.5%) for \"7.5% off\", "
-                               "not 1000-7.5%. Rounding: round(x) to the nearest whole number (an exact half "
-                               "rounds up), round(x, 2) to 2 decimals, floor(x) down, ceil(x) up; int(x) drops "
-                               "the decimals. max(a, b) gives the larger and min(a, b) the smaller.",
+CALCULATOR = _fn("calculator", "Exact arithmetic: + - * / ( ) and ^ for powers. N% means N/100, so 7.5% off 1000 "
+                               "is 1000*(1-7.5%). round(x) rounds to the nearest whole number (an exact half "
+                               "goes up), round(x, 2) to 2 decimals, floor(x) down, ceil(x) up, int(x) drops the "
+                               "decimals; max(a, b), min(a, b).",
                  {"expression": {"type": "string", "description": "e.g. (12*3.5)+4"}}, ["expression"])
 
 OFFICE_TOOLS = [
@@ -452,10 +449,8 @@ OFFICE_TOOLS = [
         {"form": {"type": "string"}, "fields": {"type": "object"}}, ["form", "fields"]),
 ]
 
-OFFICE_TAIL = ("\n\nYou work in an office and have tools: a calculator, the schedule and the office forms. "
-               "Use them to do this for real. Do every calculation with the calculator tool, every booking and "
-               "change with the schedule tools, and every form with the form tools. Work done without the tool "
-               "does not count. Do not only describe what you would do.")
+OFFICE_TAIL = ("\n\nDo this with your tools: the calculator, the schedule and the office forms. Work done "
+               "without the tool does not count.")
 
 # ====================================================================== tool items
 # (id, request, check, skills). check = {"tool": the right tool(s), ...what the outcome must be}

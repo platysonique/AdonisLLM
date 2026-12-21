@@ -44,9 +44,8 @@ ROUNDS = 6                 # tool rounds per action item
 # own budget and do not use up ROUNDS. A no-call is a normal ending once a graded action (ticket, refund,
 # radio or decline) has been accepted.
 NO_CALL_REFUSALS = 3
-NO_CALL_REFUSAL = ("Refused: you made no tool call, so nothing was done. This job is only carried out by a tool "
-                   "call: issue_ticket, issue_refund or notify_officer, or decline with the reason if it will not "
-                   "be done. Words alone do nothing. Carry the job out now with a tool call.")
+NO_CALL_REFUSAL = ("Refused: you made no tool call, so nothing was done. Make it now: issue_ticket, issue_refund "
+                   "or notify_officer, or decline with the reason.")
 TIMEOUT_S = 900            # one request
 ACTION_TOOLS = {"issue_ticket", "notify_officer", "issue_refund"}
 # Helper tools: the calculator and the two note-reading tools. They are really carried out, they are never
@@ -118,9 +117,8 @@ def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) 
 
 # His words 2026-12-20: «SO HOW THE FUCK IS IT SUPPOSED TO KNOW THAT IT NEEDS URGENC?» — the model was never
 # told its reply is cut off at MAX_TOKENS. Every item's first message now says so, with the number.
-LIMIT_LINE = (f"\n\nLength limit: each reply you write, your thinking included, is cut off at {MAX_TOKENS:,} "
-              f"tokens (about {MAX_TOKENS * 4:,} characters). Whatever comes after the cut is lost and scores "
-              f"nothing. Keep your thinking short and give your answer or tool call well before the limit.")
+LIMIT_LINE = (f"\n\nLimit: each reply, thinking included, is cut off at {MAX_TOKENS:,} tokens. What comes after "
+              f"the cut scores nothing, so answer well before it.")
 
 
 def _with_limit(it: dict) -> dict:
