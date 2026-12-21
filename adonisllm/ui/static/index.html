@@ -507,6 +507,8 @@
   <div class="row"><h1 style="font-size:21px">Test model</h1>
     <span id="mttitle" class="dim" style="font-size:14px"></span>
     <span style="margin-left:auto"></span>
+    <label class="faint" style="font-size:12.5px;display:flex;align-items:center;gap:5px" title="also put the model's thinking for every item in the PDF (many more pages)"><input type="checkbox" id="mtpdfthink">with thinking</label>
+    <button id="mtpdf" onclick="mtPdf()" title="download these results as a PDF: the scores, the skills and every item with its question, the key and what the model did">Export PDF</button>
     <button id="mtstop" class="danger" onclick="mtStop()" style="display:none">Stop test</button>
     <button onclick="mtClose()">Close</button></div>
   <div id="mtbody" style="margin-top:14px"></div>
@@ -697,6 +699,23 @@ async function mtShowLast(){
   if(st.job){MT=st.job;mtRender();if(st.running)mtPoll();return}
   try{MT=(await J("/admin/modeltest/latest")).result}catch(e){MT=null}
   mtRender()}
+async function mtPdf(){
+  // his order 2026-12-21: a PDF of the test results. It exports what this sheet is showing.
+  const j=MT,btn=$("mtpdf");if(!j)return status("no test results to export");
+  const q=[];
+  if(j.compound){const c=j.compound;q.push(c.model_file?"model_file="+encodeURIComponent(c.model_file):"model="+encodeURIComponent(c.model||""))}
+  else if(j.saved&&!j.running)q.push("file="+encodeURIComponent(j.saved));
+  if($("mtpdfthink").checked)q.push("thinking=1");
+  btn.disabled=true;btn.textContent="Making the PDF…";
+  try{const r=await fetch("/admin/modeltest/pdf"+(q.length?"?"+q.join("&"):""));
+    if(!r.ok){let why=r.statusText;try{why=(await r.json()).detail||why}catch(e){};throw new Error(why)}
+    const name=((r.headers.get("Content-Disposition")||"").match(/filename="([^"]+)"/)||[])[1]||"modeltest.pdf";
+    const url=URL.createObjectURL(await r.blob()),l=document.createElement("a");
+    l.href=url;l.download=name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    status("PDF saved: "+name)}
+  catch(e){status("✗ PDF not made: "+e.message);
+    $("mtbody").insertAdjacentHTML("afterbegin",`<div class="warn" style="margin-bottom:10px">✗ The PDF was not made: ${h(e.message)}</div>`)}
+  finally{btn.disabled=false;btn.textContent="Export PDF"}}
 async function mtStop(){try{await POST("/admin/modeltest/stop")}catch(e){};mtPoll()}
 function mtClose(){closeSheet("testsheet");if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}}
 async function mtPoll(){
