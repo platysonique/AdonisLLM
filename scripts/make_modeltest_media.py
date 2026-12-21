@@ -12,9 +12,7 @@ OUT = Path(__file__).resolve().parent.parent / "tests" / "modeltest_media" / "ca
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
-def warped_text(name: str, text: str, seed: int, turn: float = 28) -> None:
-    """turn: the most a character is tilted, in degrees. At 28 the K of text1 read as an X (seen 2026-12-20:
-    the model sent 7XQ4MX three runs in a row, and enlarged it does look like one), so text1 is drawn at 12."""
+def warped_text(name: str, text: str, seed: int) -> None:
     rnd = random.Random(seed)
     W, H = 360, 120
     im = Image.new("RGB", (W, H), (238, 236, 228))
@@ -26,7 +24,7 @@ def warped_text(name: str, text: str, seed: int, turn: float = 28) -> None:
         f = ImageFont.truetype(FONT, rnd.randrange(44, 58))
         tile = Image.new("RGBA", (80, 90), (0, 0, 0, 0))
         ImageDraw.Draw(tile).text((10, 5), ch, font=f, fill=tuple(rnd.randrange(20, 110) for _ in range(3)) + (255,))
-        tile = tile.rotate(rnd.uniform(-28, 28) * turn / 28, resample=Image.BICUBIC, expand=False)
+        tile = tile.rotate(rnd.uniform(-28, 28), resample=Image.BICUBIC, expand=False)
         im.paste(tile, (x, rnd.randrange(4, 26)), tile)
         x += rnd.randrange(46, 54)
     for _ in range(5):                                     # strike lines
@@ -82,7 +80,7 @@ def grid(name: str, tiles: list[tuple[str, str]], seed: int) -> None:
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    warped_text("text1.jpg", "7KQ4MX", 41, turn=12)
+    warped_text("text1.jpg", "7KQ4MX", 41)
     warped_text("text2.jpg", "HB3RW9", 77)
     grid("grid1.jpg", [("circle", "red"), ("square", "blue"), ("circle", "green"),
                        ("triangle", "red"), ("circle", "red"), ("star", "yellow"),
