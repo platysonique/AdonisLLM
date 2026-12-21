@@ -20,7 +20,7 @@ from ..config import get_settings
 class DownloadJob:
     repo_id: str
     filename: str | None = None
-    status: str = "queued"          # queued | downloading | done | error
+    status: str = "queued"          # queued | downloading | done | error | paused | cancelled
     dest: str = ""
     error: str = ""
     files: list[str] = field(default_factory=list)
@@ -40,10 +40,17 @@ _JOBS: dict[str, DownloadJob] = {}
 # Live child processes, so a download can be KILLED rather than abandoned.
 _PROCS: dict[str, object] = {}
 _CANCELLED: dict[str, bool] = {}
+_PAUSED: dict[str, bool] = {}
 
 
 class _Cancelled(Exception):
     """Raised in the supervisor when the operator killed this job."""
+
+
+class _Paused(Exception):
+    """Raised in the supervisor when the operator paused this job. Unlike a
+    cancel, the half-written .incomplete blobs are KEPT so continue() resumes
+    from where the bytes stopped (hf_hub_download resumes at the HTTP level)."""
 _LOCK = threading.Lock()
 
 
@@ -242,7 +249,9 @@ def start_download(repo_id: str, filename: str | None = None,
                                daemon=True)
             proc.start()
             _PROCS[key] = proc
-            proc.join()                       # cancel() terminates it from outside
+            proc.join()                       # cancel()/pause() terminates it from outside
+            if _PAUSED.pop(key, False):
+                raise _Paused()
             if _CANCELLED.pop(key, False):
                 raise _Cancelled()
             try:
@@ -261,6 +270,9 @@ def start_download(repo_id: str, filename: str | None = None,
         except _Cancelled:
             job.status = "cancelled"
             job.error = "cancelled by operator"
+        except _Paused:
+            job.status = "paused"
+            job.error = ""
         except Exception as exc:  # noqa: BLE001 — surface any hub error to the caller
             job.status = "error"
             job.error = f"{type(exc).__name__}: {exc}"
@@ -357,6 +369,43 @@ def forget(repo_id: str, filename: str | None = None) -> dict:
     return {"removed": True, "was_active": was_live, "cancelled": killed,
             "note": ("download cancelled and the partial file removed"
                      if was_live else "removed from the list; the file on disk is kept")}
+
+
+def pause(repo_id: str, filename: str | None = None) -> dict:
+    """Pause a running download: terminate the child but KEEP the partial, so
+    continue() picks up where it stopped. Unlike forget(), nothing on disk is
+    removed and the job stays in the list, marked paused."""
+    key = _job_key(repo_id, filename)
+    with _LOCK:
+        job = _JOBS.get(key)
+    if job is None or job.status not in ("queued", "downloading"):
+        return {"paused": False, "reason": "not running"}
+    _PAUSED[key] = True
+    proc = _PROCS.get(key)
+    if proc is not None:
+        try:
+            proc.terminate()
+            proc.join(timeout=8)
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=5)
+        except Exception:
+            pass
+    return {"paused": True}
+
+
+def resume(repo_id: str, filename: str | None = None) -> DownloadJob | None:
+    """Continue a paused (or errored/cancelled) download from its partial.
+    Re-enters start_download with _resume so hf_hub_download resumes the
+    .incomplete blobs over HTTP instead of starting from zero."""
+    key = _job_key(repo_id, filename)
+    with _LOCK:
+        job = _JOBS.get(key)
+    if job is None:
+        return None
+    if job.status in ("downloading", "queued"):
+        return job
+    return start_download(repo_id, filename, _resume=True)
 
 
 def job_status(repo_id: str, filename: str | None = None) -> DownloadJob | None:
