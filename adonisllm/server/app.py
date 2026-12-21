@@ -1467,6 +1467,17 @@ def create_app() -> FastAPI:
         job = downloader.start_download(body.repo_id, body.filename)
         return {"status": job.status, "repo_id": job.repo_id, "filename": job.filename}
 
+    @app.post("/admin/models/download/pause")
+    async def download_pause(body: DownloadRequest):
+        return downloader.pause(body.repo_id, body.filename)
+
+    @app.post("/admin/models/download/resume")
+    async def download_resume(body: DownloadRequest):
+        job = downloader.resume(body.repo_id, body.filename)
+        if job is None:
+            raise HTTPException(status_code=404, detail="no such download to continue")
+        return {"status": job.status, "repo_id": job.repo_id, "filename": job.filename}
+
     @app.get("/admin/models/downloads")
     async def downloads():
         return {"jobs": [j.__dict__ for j in downloader.all_jobs()]}

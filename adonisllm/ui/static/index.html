@@ -697,21 +697,39 @@
 </div></div>
 
 <!-- ============ FIND A MODEL TO DOWNLOAD ============ -->
-<div class="sheet" id="getsheet"><div class="sheetbox" style="padding:24px 28px">
-  <div class="row"><h1 style="font-size:21px">Find a model to download</h1>
-    <span style="margin-left:auto"></span><button onclick="closeSheet('getsheet')">Close</button></div>
-  <p class="dim" style="font-size:13.5px;margin-top:7px">Searches Hugging Face and downloads to this machine, over whatever
-    connection this machine is on. Model files are large: check the size before you press Download.</p>
-  <div class="row" style="margin-top:14px;flex-wrap:nowrap">
-    <label for="getq" style="position:absolute;width:1px;height:1px;overflow:hidden">What to look for</label>
-    <input id="getq" style="flex:1 1 auto" placeholder="a model's name, e.g. qwen3 gguf">
-    <label class="row faint" style="cursor:pointer;gap:6px;flex-wrap:nowrap"><input type="checkbox" id="getgguf" checked
-      style="width:15px;height:15px;accent-color:var(--blue)">only files this runs</label>
-    <button class="primary" onclick="getSearch()">Search</button></div>
-  <div id="getres" style="margin-top:14px"></div>
-  <div class="sect" style="margin:18px 0 8px">Downloads</div>
-  <div id="getjobs"></div>
-</div></div>
+<div id="getwin" style="display:none;position:fixed;top:72px;left:50%;transform:translateX(-50%);
+  width:660px;height:600px;max-width:96vw;max-height:88vh;z-index:70;flex-direction:column;
+  background:var(--panel);border:1px solid var(--edge2);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.55);overflow:hidden">
+  <div id="getwinbar" style="cursor:move;user-select:none;display:flex;align-items:center;gap:8px;
+    padding:11px 14px;background:var(--panel2);border-bottom:1px solid var(--edge)">
+    <b style="font-size:14px">Find a model to download</b>
+    <span style="margin-left:auto"></span>
+    <button class="sm" onclick="getCog()" title="Hugging Face key and settings" aria-label="settings" style="font-size:15px;line-height:1;padding:4px 9px">⚙</button>
+    <button class="sm" onclick="getClose()" aria-label="close" style="padding:4px 9px">✕</button>
+  </div>
+  <div style="flex:1 1 auto;overflow:auto;padding:16px 18px">
+    <div id="getcogp" style="display:none;margin-bottom:14px;padding:12px 14px;border:1px solid var(--edge2);border-radius:10px;background:var(--panel2)">
+      <div class="sect" style="margin-bottom:8px">Hugging Face key</div>
+      <p class="dim" style="font-size:13px;margin-bottom:9px">Needed for gated or private repos. Stored on this machine only.</p>
+      <div class="row" style="flex-wrap:nowrap"><input id="gethf" type="password" style="flex:1 1 auto" placeholder="paste your Hugging Face token">
+        <button class="sm primary" onclick="getCogSave()">Save key</button></div>
+    </div>
+    <p class="dim" style="font-size:13px">Searches Hugging Face and downloads to this machine. Tick the ones you want — the list
+      stays as you search again — then download them all at once. A download can be paused and continued.</p>
+    <div class="row" style="margin-top:12px;flex-wrap:nowrap">
+      <label for="getq" style="position:absolute;width:1px;height:1px;overflow:hidden">What to look for</label>
+      <input id="getq" style="flex:1 1 auto" placeholder="a model's name, e.g. qwen3 gguf">
+      <label class="row faint" style="cursor:pointer;gap:6px;flex-wrap:nowrap"><input type="checkbox" id="getgguf" checked
+        style="width:15px;height:15px;accent-color:var(--blue)">only files this runs</label>
+      <button class="primary" onclick="getSearch()">Search</button></div>
+    <div id="getbasket"></div>
+    <div id="getres" style="margin-top:14px"></div>
+    <div class="sect" style="margin:18px 0 8px">Downloads</div>
+    <div id="getjobs"></div>
+  </div>
+  <div id="getwinrz" title="drag to resize" style="position:absolute;right:0;bottom:0;width:18px;height:18px;
+    cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,var(--edge2) 50%)"></div>
+</div>
 
 <!-- ============ PALETTE ============ -->
 <div class="sheet" id="palette" style="align-items:flex-start;padding-top:14vh">
@@ -3365,45 +3383,114 @@ async function keySet(on){
     notice(on?"Access key made. Copy it into each app.":"Access key turned off.")}
   catch(e){notice("Not changed: "+e.message,true)}}
 
-/* ---------- find a model to download ---------- */
-let GETPOLL=null,GETDONE=-1;
-function openGet(){openSheet("getsheet");$("getq").focus();getJobs()}
+/* ---------- find a model to download (movable, resizable window) ---------- */
+let GETPOLL=null,GETDONE=-1,GETREPO=null,GETRESULTS=[],GETFILES=[];
+let BASKET=[];
+try{BASKET=JSON.parse(localStorage.getItem("adonis.dlbasket")||"[]")}catch(e){BASKET=[]}
+function basketSave(){try{localStorage.setItem("adonis.dlbasket",JSON.stringify(BASKET))}catch(e){}}
+function basketKey(repo,file){return repo+"::"+(file||"*")}
+function inBasket(repo,file){const k=basketKey(repo,file);return BASKET.some(x=>basketKey(x.repo,x.file)===k)}
+function basketToggle(repo,file,size){const k=basketKey(repo,file);
+  const i=BASKET.findIndex(x=>basketKey(x.repo,x.file)===k);
+  if(i>=0)BASKET.splice(i,1);else BASKET.push({repo:repo,file:file||"",size:size||0});
+  basketSave();renderBasket();renderGetRes()}
+function basketClear(){BASKET=[];basketSave();renderBasket();renderGetRes()}
+function renderBasket(){const el=$("getbasket");if(!el)return;
+  if(!BASKET.length){el.innerHTML="";return}
+  const gb=BASKET.reduce((s,x)=>s+(x.size||0),0)/1e9;
+  el.innerHTML=`<div style="margin:12px 0;padding:10px 12px;border:1px solid var(--blueEdge);background:var(--blueBg);border-radius:10px">
+    <div class="row"><b>${BASKET.length} picked to download</b><span class="faint">${gb?" · "+gb.toFixed(1)+" GB total":""}</span>
+      <span style="margin-left:auto"></span>
+      <button class="sm primary" onclick="getStartAll()">Download all ${BASKET.length}</button>
+      <button class="sm" onclick="basketClear()">Clear list</button></div>
+    <div style="margin-top:8px;max-height:130px;overflow:auto">`+BASKET.map(x=>`<div class="row" style="gap:8px">
+      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(x.repo)} · ${h(x.file||"whole repo")}</span>
+      <span class="faint">${x.size?(x.size/1e9).toFixed(1)+" GB":""}</span>
+      <button class="sm" onclick="basketToggle('${a(x.repo)}','${a(x.file)}',0)">remove</button></div>`).join("")+`</div></div>`}
+
+function openGet(){$("getwin").style.display="flex";getWinRestore();$("getq").focus();getJobs();renderBasket()}
+function getClose(){$("getwin").style.display="none";clearTimeout(GETPOLL)}
+function getCog(){const p=$("getcogp");const show=p.style.display==="none";p.style.display=show?"block":"none";if(show)getCogLoad()}
+async function getCogLoad(){try{const s=await J("/admin/server");
+  $("gethf").placeholder=s.hf_token_set?"a key is saved — type a new one to replace it":"paste your Hugging Face token"}catch(e){}}
+async function getCogSave(){const v=$("gethf").value.trim();if(!v){notice("Nothing to save: paste a key first",true);return}
+  try{await POST("/admin/settings",{hf_token:v});$("gethf").value="";notice("Hugging Face key saved");getCogLoad()}
+  catch(e){notice("Not saved: "+e.message,true)}}
+
 $("getq").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();getSearch()}});
 async function getSearch(){
-  const q=$("getq").value.trim();if(!q)return;
+  const q=$("getq").value.trim();if(!q)return;GETREPO=null;
   $("getres").innerHTML=`<div class="faint">searching…</div>`;
   try{const r=await POST("/admin/models/search",{query:q,limit:20,gguf_only:$("getgguf").checked});
-    $("getres").innerHTML=`<div class="list">`+((r.results||[]).map(m=>`<div class="lrow" style="cursor:pointer" onclick="getFiles('${a(m.id)}')">
-        <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(m.id)}</span>
-        <span class="faint">${(m.downloads||0).toLocaleString()} downloads</span></div>`).join("")
-      ||`<div class="faint" style="padding:12px 14px">nothing matches</div>`)+`</div>`}
+    GETRESULTS=r.results||[];renderGetRes()}
   catch(e){$("getres").innerHTML=`<div class="warn">✗ The search did not work: ${h(e.message)}</div>`}}
 async function getFiles(repo){
-  $("getres").innerHTML=`<div class="faint">reading ${h(repo)}…</div>`;
+  GETREPO=repo;$("getres").innerHTML=`<div class="faint">reading ${h(repo)}…</div>`;
   try{const r=await POST("/admin/models/files",{repo_id:repo});
-    const fs=(r.files||[]).filter(f=>String(f.filename||"").toLowerCase().endsWith(".gguf"));
-    $("getres").innerHTML=`<div class="row" style="margin-bottom:9px"><button class="sm" onclick="getSearch()">← back to results</button><b>${h(repo)}</b></div>
-      <div class="list">`+(fs.map(f=>`<div class="lrow">
+    GETFILES=(r.files||[]).filter(f=>String(f.filename||"").toLowerCase().endsWith(".gguf"));
+    renderGetRes()}
+  catch(e){$("getres").innerHTML=`<div class="warn">✗ ${h(repo)} could not be read: ${h(e.message)}</div>`}}
+function renderGetRes(){
+  if(GETREPO){
+    $("getres").innerHTML=`<div class="row" style="margin-bottom:9px"><button class="sm" onclick="getSearch()">← back to results</button><b>${h(GETREPO)}</b></div>
+      <div class="list">`+(GETFILES.map(f=>`<div class="lrow" style="gap:8px">
+        <input type="checkbox" ${inBasket(GETREPO,f.filename)?"checked":""} title="add to the download list"
+          onclick="basketToggle('${a(GETREPO)}','${a(f.filename)}',${f.size||0})" style="width:15px;height:15px;accent-color:var(--blue)">
         <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(f.filename)}</span>
         <span class="faint">${f.size?(f.size/1e9).toFixed(1)+" GB":"size not given"}</span>
-        <button class="sm" onclick="getStart('${a(repo)}','${a(f.filename)}')">Download</button></div>`).join("")
-      ||`<div class="faint" style="padding:12px 14px">This one has no model file of the kind AdonisLLM runs (.gguf).</div>`)+`</div>`}
-  catch(e){$("getres").innerHTML=`<div class="warn">✗ ${h(repo)} could not be read: ${h(e.message)}</div>`}}
+        <button class="sm" onclick="getStart('${a(GETREPO)}','${a(f.filename)}')">Download now</button></div>`).join("")
+      ||`<div class="faint" style="padding:12px 14px">This one has no model file of the kind AdonisLLM runs (.gguf).</div>`)+`</div>`;
+    return}
+  $("getres").innerHTML=`<div class="list">`+(GETRESULTS.map(m=>{const picked=BASKET.some(x=>x.repo===m.id);
+    return `<div class="lrow" style="cursor:pointer" onclick="getFiles('${a(m.id)}')">
+      <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${picked?'<span style="color:var(--blue)">● </span>':""}${h(m.id)}</span>
+      <span class="faint">${(m.downloads||0).toLocaleString()} downloads</span></div>`}).join("")
+    ||`<div class="faint" style="padding:12px 14px">nothing matches</div>`)+`</div>`}
 async function getStart(repo,file){
   try{await POST("/admin/models/download",{repo_id:repo,filename:file});notice("Download started: "+file);getJobs()}
   catch(e){notice("Download not started: "+e.message,true)}}
+async function getStartAll(){
+  if(!BASKET.length)return;const items=BASKET.slice();let n=0;
+  for(const x of items){try{await POST("/admin/models/download",{repo_id:x.repo,filename:x.file||null});n++}catch(e){}}
+  notice("Started "+n+" download"+(n===1?"":"s"));getJobs()}
+async function getPause(repo,file){try{await POST("/admin/models/download/pause",{repo_id:repo,filename:file||null});getJobs()}catch(e){notice("Not paused: "+e.message,true)}}
+async function getResume(repo,file){try{await POST("/admin/models/download/resume",{repo_id:repo,filename:file||null});getJobs()}catch(e){notice("Not continued: "+e.message,true)}}
+async function getForget(repo,file){
+  const u="/admin/models/downloads?repo_id="+encodeURIComponent(repo)+(file?"&filename="+encodeURIComponent(file):"");
+  try{await fetch(u,{method:"DELETE"});getJobs()}catch(e){}}
 async function getJobs(){
   clearTimeout(GETPOLL);let jobs=[];try{jobs=(await J("/admin/models/downloads")).jobs||[]}catch(e){}
   $("getjobs").innerHTML=jobs.length?`<div class="list">`+jobs.map(j=>{
       const pct=j.total_bytes?Math.round(100*(j.done_bytes||0)/j.total_bytes):null;
-      return `<div class="lrow"><span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(j.filename||j.repo_id)}</span>
-        <span class="${j.status==="error"?"":"faint"}" style="${j.status==="error"?"color:#E98A9C":""}">${h(j.status)}${pct!=null&&j.status!=="done"?" · "+pct+"%":""}${
-          j.total_bytes?" · "+(j.total_bytes/1e9).toFixed(1)+" GB":""}${j.error?" · "+h(j.error):""}</span></div>`}).join("")+`</div>`
+      const bad=j.status==="error";
+      const live=j.status==="downloading"||j.status==="queued";
+      const ctl=live?`<button class="sm" onclick="getPause('${a(j.repo_id)}','${a(j.filename)}')">Pause</button>`
+        :(j.status==="paused"||bad||j.status==="cancelled")?`<button class="sm" onclick="getResume('${a(j.repo_id)}','${a(j.filename)}')">Continue</button>`:"";
+      return `<div class="lrow" style="gap:8px"><span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(j.filename||j.repo_id)}</span>
+        <span class="${bad?"":"faint"}" style="${bad?"color:#E98A9C":""}">${h(j.status)}${pct!=null&&j.status!=="done"?" · "+pct+"%":""}${j.total_bytes?" · "+(j.total_bytes/1e9).toFixed(1)+" GB":""}${j.error?" · "+h(j.error):""}</span>
+        ${ctl}${j.status!=="done"?`<button class="sm" onclick="getForget('${a(j.repo_id)}','${a(j.filename)}')" title="remove from the list">✕</button>`:""}</div>`}).join("")+`</div>`
     :`<div class="faint">No downloads since the server started.</div>`;
   const done=jobs.filter(j=>j.status==="done").length;
   if(GETDONE>=0&&done>GETDONE)refreshModels(true);
   GETDONE=done;
-  if($("getsheet").classList.contains("on"))GETPOLL=setTimeout(getJobs,2500)}
+  if($("getwin").style.display!=="none")GETPOLL=setTimeout(getJobs,2500)}
+
+function getWinRestore(){const w=$("getwin");let p={};try{p=JSON.parse(localStorage.getItem("adonis.dlwin")||"{}")}catch(e){}
+  if(p.left!=null){w.style.left=p.left+"px";w.style.top=p.top+"px";w.style.transform="none"}
+  if(p.w){w.style.width=p.w+"px";w.style.height=p.h+"px"}}
+function getWinSave(){const w=$("getwin"),r=w.getBoundingClientRect();
+  try{localStorage.setItem("adonis.dlwin",JSON.stringify({left:Math.round(r.left),top:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height)}))}catch(e){}}
+(function(){const bar=$("getwinbar"),w=$("getwin"),rz=$("getwinrz");if(!bar||!w||!rz)return;
+  let dragging=false,resizing=false,sx=0,sy=0,ox=0,oy=0,ow=0,oh=0;
+  bar.addEventListener("mousedown",e=>{if(e.target.closest("button"))return;
+    const r=w.getBoundingClientRect();dragging=true;sx=e.clientX;sy=e.clientY;ox=r.left;oy=r.top;
+    w.style.transform="none";w.style.left=r.left+"px";w.style.top=r.top+"px";e.preventDefault()});
+  rz.addEventListener("mousedown",e=>{const r=w.getBoundingClientRect();resizing=true;sx=e.clientX;sy=e.clientY;ow=r.width;oh=r.height;e.preventDefault();e.stopPropagation()});
+  document.addEventListener("mousemove",e=>{
+    if(dragging){w.style.left=Math.max(0,ox+e.clientX-sx)+"px";w.style.top=Math.max(0,oy+e.clientY-sy)+"px"}
+    else if(resizing){w.style.width=Math.max(380,ow+e.clientX-sx)+"px";w.style.height=Math.max(300,oh+e.clientY-sy)+"px"}});
+  document.addEventListener("mouseup",()=>{if(dragging||resizing){dragging=resizing=false;getWinSave()}});
+})();
 
 /* ---------- boot ---------- */
 async function refreshAll(){
