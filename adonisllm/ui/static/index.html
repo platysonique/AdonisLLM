@@ -963,7 +963,7 @@ function renderModels(){
   $("diskcount").textContent=MODELS.length+" on disk";
   $("engines").innerHTML=loadedEngines().map(e=>{
     const gpu=e.gpu_active===false?`<span class="pill off" style="color:#E98A9C">on the processor</span>`:"";
-    return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px">
+    return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px;border-left:3px solid var(--green)">
       <span class="dot up"></span>
       <div style="min-width:0">
         <div style="font-weight:600;display:flex;align-items:center;gap:10px">${h(servingNames(e))}
@@ -982,8 +982,8 @@ function renderModels(){
       <button class="sm danger" onclick="unload('${a(e.name)}')">Stop</button></div>`}).join("")
     ||`<div class="note caution" style="margin-bottom:10px">Nothing is running. Pick a model below and press Start.</div>`;
 
-  const rows=MODELS.filter(m=>!q||m.id.toLowerCase().indexOf(q)>=0).sort((x,y)=>isFav(y.id)-isFav(x.id));
-  $("models").innerHTML=rows.map(m=>`<div class="lrow">
+  const matched=MODELS.filter(m=>!q||m.id.toLowerCase().indexOf(q)>=0);
+  const modelRow=m=>`<div class="lrow">
       <button class="sm" title="favourite" onclick="toggleFav('${a(m.id)}')"
         style="border:none;color:${isFav(m.id)?"var(--gold)":"var(--faint)"};padding:4px 6px">★</button>
       <div style="min-width:0;flex:1 1 auto">
@@ -999,7 +999,15 @@ function renderModels(){
       <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
         title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>
       <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')">${m.loaded_on?"Reload":"Start"}</button>
-    </div>`).join("")||`<div class="faint">nothing matches</div>`}
+    </div>`;
+  const groups={};
+  matched.forEach(m=>{const loc=m.location||"this machine";(groups[loc]=groups[loc]||[]).push(m)});
+  const order=Object.keys(groups).sort((x,y)=>x==="this machine"?-1:y==="this machine"?1:(x<y?-1:1));
+  $("models").innerHTML=matched.length?order.map(loc=>{
+    const list=groups[loc].slice().sort((x,y)=>isFav(y.id)-isFav(x.id));
+    const label=loc==="this machine"?"On this machine":h(loc);
+    return `<div class="sect" style="margin:16px 0 6px">${label} <span class="faint" style="font-weight:400">· ${list.length}</span></div>`+list.map(modelRow).join("")
+  }).join(""):`<div class="faint">nothing matches</div>`}
 
 /* ---------- MODEL TEST (his order 2026-12-06) ----------
    The Test model button: the running model answers the ProSysTest exam (30 eight-option questions and 23
