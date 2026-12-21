@@ -775,10 +775,10 @@ function mtScores(s){
       mtTile(P[k].label,P[k].pct==null?"–":`<span style="color:${mtColor(P[k].pct)}">${P[k].pct}%</span>`,`${P[k].n} of ${P[k].total} items`)).join("")}</div>`;
     html+=`<div class="row" style="gap:10px;align-items:stretch">
       ${mtTile("Overall",`<span style="color:${mtColor(s.overall_pct)}">${s.overall_pct}% · ${h(s.grade)}</span>`,
-         `95% range ${s.margin_pct[0]}–${s.margin_pct[1]}% over ${done} items`)}
+         `95% range ${s.margin_pct[0]}–${s.margin_pct[1]}% over ${done} items${s.first_try_pct==null?"":` · first try ${s.first_try_pct}%`}`)}
       ${mtTile("Questions",s.choice_pct==null?"–":s.choice_pct+"%",
          s.choice_pct==null?"":`${s.choice_vs_chance_pct}% above guessing (guessing = ${s.choice_chance_pct}%) · ${s.no_answer} unreadable${s.cut_off?` · ${s.cut_off} cut off at ${(s.max_tokens||0).toLocaleString()} tokens`:""}`)}
-      ${mtTile("Actions",s.action_pct==null?"–":s.action_pct+"%",`${s.wrong_actions} wrong action${s.wrong_actions===1?"":"s"} taken`)}
+      ${mtTile("Actions",s.action_pct==null?"–":s.action_pct+"%",`${s.wrong_actions} wrong action${s.wrong_actions===1?"":"s"} taken${s.action_first_try_pct==null?"":` · first try ${s.action_first_try_pct}% · ${s.no_call_refusals||0} refused for no tool call`}`)}
       ${mtTile("Format kept",s.format_pct==null?"–":s.format_pct+"%","answer line, sources, clean tool calls")}
       ${mtTile("Time",`${s.seconds_per_item}s`,`per item · ${(s.completion_tokens||0).toLocaleString()} tokens written`)}
     </div>
