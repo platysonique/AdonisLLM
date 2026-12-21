@@ -581,6 +581,7 @@ async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: 
             break
         messages.append({"role": "assistant", "content": _text_of(msg) or "", "tool_calls": tcs})
         done = False
+        after: list = []
         for tc in tcs:
             fn = tc.get("function") or {}
             name = fn.get("name") or ""
@@ -596,6 +597,11 @@ async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: 
                 out = {"ok": False, "error": f"there is no tool {name!r}"}
             else:
                 out = run_tool(name, args)
+            # "next": what the model is shown after this answer (a new captcha after a wrong one). It goes
+            # in as the next user turn, as a page shows a new check; it is not part of the tool's answer.
+            shown = out.pop("next", None) if isinstance(out, dict) else None
+            if shown is not None:
+                after.append(shown)
             calls.append({"tool": name, "args": args, "result": out})
             messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
                              "content": json.dumps(out)})
@@ -603,6 +609,8 @@ async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: 
             done = done or (stop_on is not None and name == stop_on and not (isinstance(out, dict) and out.get("again")))
         if done:
             break
+        for shown in after[-1:]:                   # only the newest check is the one to solve
+            messages.append({"role": "user", "content": shown})
     return {"calls": calls, "text": text, "thinking": thinking, "tokens": toks, "malformed": malformed,
             "unknown": unknown, "cut_off": cut}
 
@@ -668,6 +676,8 @@ async def _run_puzzle(client, model: str, item: dict, rec: dict) -> None:
         state["tries"] += 1
         ans = X.puzzle_answer(item, state["tries"], args.get("answer"), state["tiles"])
         state["closed"] = not ans.get("again")
+        if ans.get("again"):
+            state["tiles"] = []                    # the new check starts with nothing selected
         return ans
     out = await _tool_loop(client, model, item["content"], X.PUZZLE_TOOLS, run, stop_on="captcha_submit")
     rec.update(X.grade_puzzle(item, out["calls"]))
@@ -785,7 +795,7 @@ def start(model: str, engine: str, ctx: int, model_file: str,
             "results": [{"id": it["id"], "kind": it["kind"], "part": it["part"], "question": it["question"],
                          "skills": it["skills"], "options": it.get("options"), "answer": it.get("answer"),
                          "right": it.get("right"), "expected": it.get("expected"), "picture": it.get("picture"),
-                         "key": it.get("key") if it["kind"] != "choice" else None,
+                         "key": it.get("key") if it["kind"] != "choice" else None, "keys": it.get("keys"),
                          "check": it.get("check"), "target": it.get("target"), "boxes": it.get("boxes"),
                          "size": it.get("size"), "done": False} for it in items]}
     _JOB["summary"] = summarize(_JOB)

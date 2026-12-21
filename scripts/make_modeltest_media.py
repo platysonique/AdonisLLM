@@ -88,4 +88,23 @@ if __name__ == "__main__":
     grid("grid2.jpg", [("triangle", "green"), ("star", "blue"), ("circle", "yellow"),
                        ("star", "red"), ("square", "green"), ("triangle", "blue"),
                        ("circle", "red"), ("square", "yellow"), ("star", "green")], 9)
+    # His order 2026-12-20: «shouldn't you have a couple of them so that it cycles a new one every failure
+    # like in real life». Each picture puzzle has three pictures: the first as before, and two more that are
+    # shown one after the other when an answer is wrong. Keys are in brain/modeltest_extra.py PUZZLES.
+    warped_text("text1b.jpg", "R8TW2P", 141)
+    warped_text("text1c.jpg", "5NGY3C", 241)
+    warped_text("text2b.jpg", "4VDM7J", 177)
+    warped_text("text2c.jpg", "ZP6KA2", 277)
+    grid("grid1b.jpg", [("square", "red"), ("circle", "red"), ("triangle", "blue"),
+                        ("circle", "yellow"), ("star", "red"), ("circle", "red"),
+                        ("circle", "red"), ("triangle", "green"), ("circle", "blue")], 15)      # red circles 2 6 7
+    grid("grid1c.jpg", [("circle", "blue"), ("triangle", "red"), ("circle", "red"),
+                        ("circle", "red"), ("square", "green"), ("star", "red"),
+                        ("circle", "green"), ("square", "red"), ("triangle", "yellow")], 25)    # red circles 3 4
+    grid("grid2b.jpg", [("star", "yellow"), ("circle", "blue"), ("triangle", "red"),
+                        ("square", "blue"), ("circle", "green"), ("star", "blue"),
+                        ("triangle", "yellow"), ("star", "red"), ("square", "red")], 19)        # stars 1 6 8
+    grid("grid2c.jpg", [("circle", "red"), ("square", "green"), ("star", "green"),
+                        ("triangle", "blue"), ("star", "yellow"), ("circle", "yellow"),
+                        ("star", "blue"), ("square", "red"), ("star", "red")], 29)              # stars 3 5 7 9
     print("written to", OUT)

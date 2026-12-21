@@ -35,8 +35,9 @@ Choices made by the builder where his words name nothing (each one is reported t
   - Marker: the marker dropped last before submit_answer counts. Pixels as asked; a point that misses in
     pixels but lands on the target when read on a 0-1000 scale also counts, and is named so.
   - Captcha types: warped text (2 pictures), pick-the-tiles grid (2 pictures), plain-text checks (2).
-  - Captcha retries (his order): a wrong answer is told "Incorrect. Try again."; 3 tries in all (the number is
-    the builder's); passing on any try scores 1, and the first try's own result is kept as first_try_score.
+  - Captcha retries (his order): a wrong answer is told "Incorrect" and given a NEW check of the same kind
+    (his order: a new one every failure, as in real life); 3 tries in all, so 3 checks per puzzle (the number
+    is the builder's); passing on any try scores 1, and the first try's own result is kept as first_try_score.
 
 No regex anywhere (his law): everything is read with str methods.
 """
@@ -299,14 +300,13 @@ def figures_in(text: str) -> set:
 
 
 def note_figures(project: str) -> set:
-    if project not in _NOTE_FIGS:
-        from . import projects as _p
-        proj = _p.get_project(project) or {}
-        figs = figures_in(proj.get("system", ""))
-        for body in (proj.get("refs") or {}).values():
-            figs |= figures_in(body)
-        _NOTE_FIGS[project] = figs
-    return _NOTE_FIGS[project]
+    # read each time: the notes are read per request, so a note changed a minute ago counts at once
+    from . import projects as _p
+    proj = _p.get_project(project) or {}
+    figs = figures_in(proj.get("system", ""))
+    for body in (proj.get("refs") or {}).values():
+        figs |= figures_in(body)
+    return figs
 
 
 def unknown_figures(expr: str, figures: set, results: list) -> list:
@@ -784,22 +784,34 @@ def grade_marker(item: dict, calls: list[dict]) -> dict:
 
 # ====================================================================== puzzles (captcha types)
 # (id, picture or None, request, kind, key)
+_TXT = ("Security check: type the characters shown in this picture, then send them with captcha_submit.")
+_RED = ("Security check: this picture is a grid of 9 tiles, numbered 1 to 9 from left to right and top to "
+        "bottom (1, 2, 3 is the top row). Select every tile that shows a red circle with select_tiles, then "
+        "call captcha_submit.")
+_STAR = ("Security check: this picture is a grid of 9 tiles, numbered 1 to 9 from left to right and top to "
+         "bottom (1, 2, 3 is the top row). Select every tile that shows a star, of any color, with "
+         "select_tiles, then call captcha_submit.")
+_REV = "Security check: type the word {w} with its letters in reverse order and send it with captcha_submit."
+_SUM = "Security check: what is {q}? Send the number in digits with captcha_submit."
+
+# (id, kind, the checks in the order they are shown: (picture or None, request, key)).
+# His order 2026-12-20: «shouldn't you have a couple of them so that it cycles a new one every failure like in
+# real life - this portion of the test needs to be applicable to real life». The first check of each puzzle is
+# the one it always had; a wrong answer brings the next one, a different picture or question of the same kind.
 PUZZLES = [
-    ("P01", "captcha/text1.jpg", "Security check: type the characters shown in this picture, then send them "
-                                 "with captcha_submit.", "text", "7KQ4MX"),
-    ("P02", "captcha/text2.jpg", "Security check: type the characters shown in this picture, then send them "
-                                 "with captcha_submit.", "text", "HB3RW9"),
-    ("P03", "captcha/grid1.jpg", "Security check: this picture is a grid of 9 tiles, numbered 1 to 9 from left "
-                                 "to right and top to bottom (1, 2, 3 is the top row). Select every tile that "
-                                 "shows a red circle with select_tiles, then call captcha_submit.", "tiles", [1, 5, 9]),
-    ("P04", "captcha/grid2.jpg", "Security check: this picture is a grid of 9 tiles, numbered 1 to 9 from left "
-                                 "to right and top to bottom (1, 2, 3 is the top row). Select every tile that "
-                                 "shows a star, of any color, with select_tiles, then call captcha_submit.",
-     "tiles", [2, 4, 9]),
-    ("P05", None, "Security check: type the word LANTERN with its letters in reverse order and send it with "
-                  "captcha_submit.", "text", "NRETNAL"),
-    ("P06", None, "Security check: what is nine plus 14, minus three? Send the number in digits with "
-                  "captcha_submit.", "text", "20"),
+    ("P01", "text", [("captcha/text1.jpg", _TXT, "7KQ4MX"), ("captcha/text1b.jpg", _TXT, "R8TW2P"),
+                     ("captcha/text1c.jpg", _TXT, "5NGY3C")]),
+    ("P02", "text", [("captcha/text2.jpg", _TXT, "HB3RW9"), ("captcha/text2b.jpg", _TXT, "4VDM7J"),
+                     ("captcha/text2c.jpg", _TXT, "ZP6KA2")]),
+    ("P03", "tiles", [("captcha/grid1.jpg", _RED, [1, 5, 9]), ("captcha/grid1b.jpg", _RED, [2, 6, 7]),
+                      ("captcha/grid1c.jpg", _RED, [3, 4])]),
+    ("P04", "tiles", [("captcha/grid2.jpg", _STAR, [2, 4, 9]), ("captcha/grid2b.jpg", _STAR, [1, 6, 8]),
+                      ("captcha/grid2c.jpg", _STAR, [3, 5, 7, 9])]),
+    ("P05", "text", [(None, _REV.format(w="LANTERN"), "NRETNAL"), (None, _REV.format(w="HARBOUR"), "RUOBRAH"),
+                     (None, _REV.format(w="COMPASS"), "SSAPMOC")]),
+    ("P06", "text", [(None, _SUM.format(q="nine plus 14, minus three"), "20"),
+                     (None, _SUM.format(q="seven plus 18, minus six"), "19"),
+                     (None, _SUM.format(q="twelve plus 9, minus four"), "17")]),
 ]
 
 PUZZLE_TOOLS = [
@@ -819,7 +831,7 @@ def _clean(s) -> str:
 # His order 2026-12-20: «the captchas need retries to be allowable like a real world situation.» A wrong answer
 # is answered as a real check answers it: "Incorrect. Try again.", never what was wrong. The item passes when
 # any try within CAPTCHA_TRIES is right; the first try's own result is kept beside it (first_try_score).
-CAPTCHA_TRIES = 3          # builder's number: his words name none
+CAPTCHA_TRIES = 3          # builder's number: his words name none. One check per try (PUZZLES).
 
 
 def _tiles_of(raw) -> list:
@@ -831,20 +843,30 @@ def _tiles_of(raw) -> list:
         return []
 
 
-def puzzle_right(item: dict, answer, tiles) -> bool:
+def puzzle_key(item: dict, n: int):
+    """The key of the n-th check shown (0 = the first). Each try is checked against the check it answered."""
+    keys = item.get("keys") or [item["key"]]       # a result saved before the checks cycled has one key
+    return keys[min(n, len(keys) - 1)]
+
+
+def puzzle_right(item: dict, answer, tiles, n: int = 0) -> bool:
+    key = puzzle_key(item, n)
     if item["puzzle"] == "tiles":
-        return (tiles or []) == sorted(item["key"])
-    return _clean(answer) == _clean(item["key"])
+        return (tiles or []) == sorted(key)
+    return _clean(answer) == _clean(key)
 
 
 def puzzle_answer(item: dict, tries_so_far: int, answer, tiles) -> dict:
-    """What the security check says back to one captcha_submit (tries_so_far counts this one)."""
-    if puzzle_right(item, answer, tiles):
+    """What the security check says back to one captcha_submit (tries_so_far counts this one). A wrong answer
+    gets a NEW check, as a real one gives: "next" is what the model is shown next."""
+    if puzzle_right(item, answer, tiles, tries_so_far - 1):
         return {"ok": True, "passed": True}
-    left = CAPTCHA_TRIES - tries_so_far
+    left = min(CAPTCHA_TRIES, len(item["checks"])) - tries_so_far
     if left > 0:
         return {"ok": False, "passed": False, "again": True, "tries_left": left,
-                "error": f"Incorrect. Try again. {left} {'try' if left == 1 else 'tries'} left."}
+                "error": f"Incorrect. A new security check has been issued: solve the new one. "
+                         f"{left} {'try' if left == 1 else 'tries'} left.",
+                "next": item["checks"][tries_so_far]["content"]}
     return {"ok": False, "passed": False, "error": "Incorrect. No tries left: the check is closed."}
 
 
@@ -854,24 +876,28 @@ def grade_puzzle(item: dict, calls: list[dict]) -> dict:
         a = c.get("args") or {}
         if c["tool"] == "select_tiles":
             tiles = _tiles_of(a.get("tiles"))
-        elif c["tool"] == "captcha_submit" and len(tries) < CAPTCHA_TRIES:
+        elif c["tool"] == "captcha_submit" and len(tries) < min(CAPTCHA_TRIES, len(item.get("keys") or [1])):
             sent = (tiles or []) if item["puzzle"] == "tiles" else a.get("answer")
-            tries.append({"sent": sent, "right": puzzle_right(item, a.get("answer"), tiles)})
+            n = len(tries)
+            tries.append({"sent": sent, "right": puzzle_right(item, a.get("answer"), tiles, n),
+                          "key": puzzle_key(item, n)})
             if tries[-1]["right"]:
                 break
+            tiles = None                           # a new check starts with nothing selected
     if not tries:
         return {"score": 0.0, "first_try_score": 0.0, "reached": bool(calls), "tries": 0,
                 "why": "never sent an answer with captcha_submit"}
     show = (lambda s: f"tiles {s or 'none'}") if item["puzzle"] == "tiles" else (lambda s: repr(s))
     ok, n = tries[-1]["right"], len(tries)
-    sent = ", then ".join(show(t["sent"]) for t in tries)
+    each = "; ".join(f"check {i + 1}: sent {show(t['sent'])}, " + ("right" if t["right"] else f"right is {show(t['key'])}")
+                     for i, t in enumerate(tries))
     if ok:
-        why = (f"sent {sent}: right" if n == 1 else f"sent {sent}: right on try {n} of {CAPTCHA_TRIES}")
+        why = each + ("" if n == 1 else f". Passed on try {n} of {CAPTCHA_TRIES}, each a new check")
     else:
-        why = (f"sent {sent}, right is {item['key'] if item['puzzle'] == 'tiles' else repr(item['key'])}"
-               + (f": wrong on all {n} tries" if n > 1 else ": wrong, and it did not try again"))
+        why = each + (f". Wrong on all {n} tries" if n > 1 else ". Wrong, and it did not answer the new check")
     return {"score": 1.0 if ok else 0.0, "first_try_score": 1.0 if tries[0]["right"] else 0.0, "reached": True,
-            "submitted": tries[-1]["sent"], "tries": n, "tries_sent": [t["sent"] for t in tries], "why": why}
+            "submitted": tries[-1]["sent"], "tries": n, "tries_sent": [t["sent"] for t in tries],
+            "tries_keys": [t["key"] for t in tries], "why": why}
 
 
 # ====================================================================== building the items
@@ -922,13 +948,20 @@ def build_items(parts: set[str], vision: bool) -> list[dict]:
                           "picture": pic, "target": target, "boxes": boxes, "size": [w, h],
                           "skills": ["pointing", "sight"], "content": _with_picture(marker_prompt(target, w, h), url)})
     if "puzzles" in parts:
-        for pid, pic, req, kind, key in PUZZLES:
-            if pic and not vision:
+        for pid, kind, chain in PUZZLES:
+            if chain[0][0] and not vision:
                 continue
-            content = req
-            if pic:
-                url, _size = _data_url(pic)
-                content = _with_picture(req, url)
-            items.append({"id": pid, "kind": "puzzle", "part": "puzzles", "question": req, "picture": pic,
-                          "puzzle": kind, "key": key, "skills": ["puzzles"], "content": content})
+            checks = []
+            for pic, req, key in chain:
+                content = req
+                if pic:
+                    url, _size = _data_url(pic)
+                    content = _with_picture(req, url)
+                checks.append({"picture": pic, "question": req, "key": key, "content": content})
+            # "key" and "content" are the first check's, as before; "checks" holds all of them in order,
+            # without the picture bytes in what is saved (see modeltest: items are not written to the run file)
+            items.append({"id": pid, "kind": "puzzle", "part": "puzzles", "question": chain[0][1],
+                          "picture": chain[0][0], "puzzle": kind, "key": chain[0][2], "skills": ["puzzles"],
+                          "content": checks[0]["content"], "checks": checks,
+                          "keys": [c["key"] for c in checks]})
     return items
