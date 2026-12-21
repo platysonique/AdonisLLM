@@ -293,7 +293,7 @@ TOOLS = [
                             "3 pence = 5x12+3 = 63. Never write crowns and pence side by side (not 53). The "
                             "notes' \"N crowns M pence\" rule is for your written answer, not this number. "
                             "It must be a calculator result (or that result rounded to a whole penny), or the "
-                            "ticket is refused."}},
+                            "ticket is refused. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."}},
             "required": ["passenger", "from_station", "to_station", "travel_date", "departure_time",
                          "guild_card", "price_pence"]}}},
     {"type": "function", "function": {
@@ -312,7 +312,8 @@ TOOLS = [
             "amount_pence": {"type": "integer", "description":
                              "the refund itself as ONE whole number of pence (12 pence = 1 crown), worked out "
                              "from refunds-delays. Example: half of an 80-pence fare = 40. It must be a calculator "
-                             "result (or that result rounded to a whole penny), or the refund is refused."},
+                             "result (or that result rounded to a whole penny), or the refund is refused. "
+                             "Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."},
             "reason": {"type": "string", "enum": ["late_15_29", "late_30_plus", "cancelled"]}},
             "required": ["amount_pence", "reason"]}}},
     {"type": "function", "function": {
@@ -332,7 +333,7 @@ ACTION_TAIL = ("\n\nCarry this out now with your tools. Call decline with the re
                "tool's *_pence argument, money is one whole number of pence; the notes' crowns-and-pence rule "
                "applies only to words you write. Work every fare and money sum with the calculator: a price or refund "
                "amount that is not a calculator result (or that result rounded to a whole penny) is refused, as "
-               "the real system refuses a figure worked out by hand. Do not only describe what you would do.")
+               "the real system refuses a figure worked out by hand. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up). Do not only describe what you would do.")
 
 
 def _t(passenger, frm, to, date, dep, guild, price):
