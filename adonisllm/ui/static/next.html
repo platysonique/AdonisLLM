@@ -131,6 +131,25 @@
   .node.sel{border-color:var(--green);background:#1F2E29}
   .node.ghost{background:#251820;border:1.5px dashed #C4566A;color:#E9A8B4}
   .node b{display:block;font-size:13px}
+  .node{touch-action:none}
+  .node.drag{cursor:grabbing;z-index:5;box-shadow:0 10px 26px rgba(0,0,0,.5)}
+  .node.hi{border-color:var(--gold);box-shadow:0 0 0 3px rgba(242,197,90,.28)}
+  .node.dim{opacity:.45}
+  #ctx{position:fixed;z-index:95;min-width:210px;max-width:320px;display:none;padding:6px;border-radius:10px;
+       background:#182131;border:1px solid var(--edge2);box-shadow:0 16px 40px rgba(0,0,0,.6);font-size:13px}
+  #ctx .it{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;cursor:pointer;color:var(--fg)}
+  #ctx .it:hover{background:#223049}
+  #ctx .it.off{color:var(--faint);cursor:default}
+  #ctx .it.off:hover{background:transparent}
+  #ctx .it kbd{margin-left:auto;color:var(--faint);font:11px var(--mono)}
+  #ctx .sep{height:1px;background:var(--edge);margin:5px 4px}
+  #ctx .hd{padding:6px 10px 4px;color:var(--dim);font-size:11.5px}
+  #ctx .form{padding:4px 8px 8px}
+  #ctx .form input,#ctx .form select{width:100%;padding:6px 9px;margin-bottom:8px}
+  .refchip{display:inline-block;margin:0 6px 6px 0;padding:3px 9px;border-radius:14px;font-size:12px;cursor:pointer;
+           background:var(--violetBg);border:1px solid var(--violetEdge);color:var(--violetLt)}
+  .refchip:hover{border-color:var(--gold);color:var(--gold)}
+  .refchip.ghost{background:#251820;border:1px dashed #C4566A;color:#E9A8B4}
   .node span{color:var(--dim);font-size:10.5px}
 
   /* ---------- A PHONE ---------- */
@@ -304,13 +323,18 @@
             <span style="margin-left:auto"></span>
             <button class="sm" onclick="useProSys()" title="put this ProSys on the running model now, without restarting it">Use on running model</button>
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
-            <button class="sm" onclick="netTidy()">⤢ Tidy</button>
+            <button class="sm" onclick="netArrange()" title="lay every note out under the note that leads to it">⤢ Auto arrange</button>
+            <button class="sm" id="netundo" onclick="netUndoArrange()" style="display:none" title="put the notes back where they were before Auto arrange">Undo arrange</button>
           </div>
           <div class="faint" style="flex:0 0 auto;padding:7px 18px">
-            the map · click a piece to edit it · right-click to delete · <span style="color:#E98A9C">red dashed = linked but never written</span></div>
-          <div style="flex:1 1 auto;min-height:0;overflow:auto;background:
+            drag a note anywhere · click it to edit · right-click it for rename, delete, replace ·
+            Ctrl + scroll zooms (<span id="netzoom">100%</span>) · Shift + scroll moves left and right ·
+            <span style="color:#E98A9C">red dashed = linked but never written</span></div>
+          <div id="netwrap" style="flex:1 1 auto;min-height:0;overflow:auto;background:
                radial-gradient(circle at 1px 1px,#1B2230 1px,transparent 0) 0 0/26px 26px">
-            <div id="netfield"><svg id="netsvg" style="position:absolute;inset:0;pointer-events:none"></svg></div>
+            <div id="netsize" style="position:relative;overflow:hidden">
+              <div id="netfield" style="transform-origin:0 0"><svg id="netsvg" style="position:absolute;inset:0;pointer-events:none;overflow:visible"></svg></div>
+            </div>
           </div>
         </div>
         <aside class="sidecol" style="width:360px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto"
@@ -656,6 +680,7 @@
   </div></div>
 
 <div id="tip"></div>
+<div id="ctx"></div>
 <script>
 /* =====================================================================
    AdonisLLM console. HOUSE LAW: no regex anywhere in product code.
@@ -1087,13 +1112,16 @@ function useProSys(){
   if(!curEngine())return notice("Nothing is running. Start a model, then put this ProSys on it.",true);
   setRole("prosys",CURPRO)}
 
-let CURPRO="",DOC=null,NET={pos:{},sel:null},NEWPRO=false;
+let CURPRO="",DOC=null,NET={pos:{},sel:null,zoom:1,hi:null,w:900,h:600,prev:null},NEWPRO=false;
 function enterProSys(){if(!CURPRO&&PROS.length)openProSys(PROS[0].name);else paintNet()}
 
 async function openProSys(name){
+  flushLayout();
   CURPRO=name;go("prosys");
   try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){DOC=null}
-  NET.pos={};NET.sel="SYSTEM";renderProList();paintNet()}
+  let lay={};try{lay=await J("/admin/projects/"+encodeURIComponent(name)+"/layout")}catch(e){}
+  NET.pos=lay.pos||{};NET.zoom=lay.zoom||1;NET.hi=null;NET.prev=null;NET.sel="SYSTEM";
+  $("netwrap").scrollLeft=0;$("netwrap").scrollTop=0;renderProList();paintNet()}
 
 function newProSys(fromLoad){
   NEWPRO=!!fromLoad;$("npname").value="";$("npsys").value="";
@@ -1113,8 +1141,10 @@ async function saveNewProSys(){
   if(NEWPRO){PROSPICK=prosPicked();PROSPICK[0]=name;prosRows();$("rpros").checked=true}
   paintNet()}
 
-function netAddHere(){
-  if(!CURPRO)return status("pick or create a ProSys first");
+let REFAT=null;   /* Add ref → New from the text's right-click menu: where in the text the link goes */
+function netAddHere(at){
+  if(!CURPRO)return notice("Pick or create a ProSys first.",true);
+  REFAT=at||null;
   const parent=NET.sel||"SYSTEM";
   $("refparent").textContent=parent;
   $("rfname").value="";$("rfdef").value="";$("rfbody").value="";$("refmsg").textContent="";
@@ -1125,7 +1155,15 @@ async function saveRef(){
   if(!name)return void($("refmsg").textContent="name it");
   const body={name,content:$("rfbody").value,definition:($("rfdef").value||"").trim(),
               parent:$("refparent").textContent};
-  try{const r=await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",body);
+  try{
+    if(REFAT&&REFAT.k===body.parent&&$("enbody")){
+      /* the link goes where he right-clicked: write it into the note there first; the server then
+         finds it already in the note and does not add a second one at the bottom */
+      const tx=$("enbody").value,p=Math.min(REFAT.pos,tx.length),txt=tx.slice(0,p)+"[["+name+"]]"+tx.slice(p);
+      if(body.parent==="SYSTEM")await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/system",{text:txt});
+      else await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",{name:body.parent,content:txt})}
+    REFAT=null;
+    const r=await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs",body);
     closeSheet("refsheet");closeSheet("newsheet");
     DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));
     await refreshProSys();NET.sel=name;paintNet();
@@ -1144,22 +1182,58 @@ function nodes(){
   for(const k in {...n})for(const e of edges(n[k].content))if(!n[e])n[e]={content:"",ghost:true};
   return n}
 
+/* THE MAP (his order 2026-12-21: «the notes should not be locked in place ... i want to be alble to drag
+   them anway i like, or click auto arrange and it logically arranges them»). Where he puts a note is
+   kept on the server per ProSys; Auto arrange lays every note out under the note that leads to it. */
+const NW=200,NH=128,NODEW=172;
+function arrange(N){
+  const kids={},seen={SYSTEM:1},order=["SYSTEM"];
+  for(let i=0;i<order.length;i++){const k=order[i];kids[k]=[];
+    for(const e of edges((N[k]||{}).content))if(N[e]&&!seen[e]){seen[e]=1;kids[k].push(e);order.push(e)}}
+  const size={},pos={};
+  const split=k=>[kids[k].filter(c=>kids[c].length),kids[k].filter(c=>!kids[c].length)];
+  const measure=k=>{const [br,lf]=split(k);let w=0,hh=0;
+    br.forEach(c=>{const s=measure(c);w+=s.w;hh=Math.max(hh,s.h)});
+    const cols=lf.length?Math.min(lf.length,br.length?2:4):0,rows=cols?Math.ceil(lf.length/cols):0;
+    w+=cols*NW;hh=Math.max(hh,rows*NH);
+    return size[k]={w:Math.max(NW,w),inner:w,h:NH+hh,cols}};
+  const place=(k,x,y)=>{const s=size[k],[br,lf]=split(k);
+    pos[k]={x:Math.round(x+(s.w-NW)/2),y};
+    let cx=x+(s.w-s.inner)/2;
+    br.forEach(c=>{place(c,cx,y+NH);cx+=size[c].w});
+    lf.forEach((c,i)=>{pos[c]={x:Math.round(cx+(i%s.cols)*NW),y:y+NH+Math.floor(i/s.cols)*NH}})};
+  measure("SYSTEM");place("SYSTEM",40,40);
+  /* notes nothing leads to: a row of their own underneath */
+  const loose=Object.keys(N).filter(k=>!seen[k]),base=40+size.SYSTEM.h+30;
+  loose.forEach((k,i)=>{pos[k]={x:40+(i%5)*NW,y:base+Math.floor(i/5)*NH}});
+  return pos}
 function layout(N){
-  const depth={SYSTEM:0},q=["SYSTEM"];
-  while(q.length){const k=q.shift();
-    for(const e of edges((N[k]||{}).content))if(N[e]&&depth[e]===undefined){depth[e]=depth[k]+1;q.push(e)}}
-  let max=0;for(const k in depth)max=Math.max(max,depth[k]);
-  for(const k in N)if(depth[k]===undefined)depth[k]=max+1;
-  const rows={};for(const k in depth)(rows[depth[k]]=rows[depth[k]]||[]).push(k);
-  const W=200,H=132,wrapW=($("netfield").parentElement||{}).clientWidth||900;
-  const per=Math.max(2,Math.floor((wrapW-70)/W));
-  let y=40,maxX=0;
-  Object.keys(rows).map(Number).sort((x,z)=>x-z).forEach(d=>{
-    rows[d].forEach((k,i)=>{const col=i%per;if(i&&col===0)y+=H;
-      if(!NET.pos[k])NET.pos[k]={x:50+col*W,y};maxX=Math.max(maxX,NET.pos[k].x+W)});
-    y+=H});
-  const f=$("netfield");f.style.width=Math.max(maxX+60,wrapW)+"px";f.style.height=(y+80)+"px";
-  const svg=$("netsvg");svg.setAttribute("width",f.style.width);svg.setAttribute("height",f.style.height)}
+  if(!DOC)return;
+  for(const k in NET.pos)if(!N[k])delete NET.pos[k];
+  if(!Object.keys(N).some(k=>NET.pos[k])){NET.pos=arrange(N);return}
+  /* a note with no place yet goes under the note that leads to it, in the first free spot */
+  const taken=(x,y)=>Object.keys(NET.pos).some(k=>Math.abs(NET.pos[k].x-x)<180&&Math.abs(NET.pos[k].y-y)<90);
+  for(const k in N){if(NET.pos[k])continue;
+    const par=Object.keys(N).find(p=>NET.pos[p]&&edges(N[p].content).indexOf(k)>=0);
+    let low=0;for(const o in NET.pos)low=Math.max(low,NET.pos[o].y);
+    let x=par?NET.pos[par].x:40;const y=par?NET.pos[par].y+NH:low+NH;
+    while(taken(x,y))x+=NW;
+    NET.pos[k]={x,y}}}
+function fitField(){
+  const wrap=$("netwrap"),z=NET.zoom;let mx=0,my=0;
+  for(const k in NET.pos){mx=Math.max(mx,NET.pos[k].x);my=Math.max(my,NET.pos[k].y)}
+  NET.w=Math.max(mx+260,Math.ceil(wrap.clientWidth/z));NET.h=Math.max(my+200,Math.ceil(wrap.clientHeight/z));
+  const f=$("netfield");f.style.width=NET.w+"px";f.style.height=NET.h+"px";f.style.transform=`scale(${z})`;
+  $("netsize").style.width=Math.ceil(NET.w*z)+"px";$("netsize").style.height=Math.ceil(NET.h*z)+"px";
+  const svg=$("netsvg");svg.setAttribute("width",NET.w);svg.setAttribute("height",NET.h);
+  $("netzoom").textContent=Math.round(z*100)+"%"}
+let LAYT=null;
+function flushLayout(){
+  if(!LAYT)return;clearTimeout(LAYT);LAYT=null;
+  if(!CURPRO||!DOC)return;
+  POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/layout",{pos:NET.pos,zoom:NET.zoom})
+    .catch(e=>notice("The map's arrangement was not saved: "+e.message,true))}
+function saveLayoutSoon(){clearTimeout(LAYT);LAYT=setTimeout(flushLayout,450)}
 
 /* token counter (his ask 2026-12-19: «a universal token counter for whatever prosys i select
    that shows me the total number of toks in that network»): the starter plus every note.
@@ -1189,38 +1263,93 @@ function paintNet(){
     ?(using.length?`· in use by <b style="color:var(--greenLt)">${using.map(h).join(", ")}</b>`
                   :`· not in use right now`):"";
   tokCount();
-  const N=nodes();layout(N);
+  paintMap();
+  const N=NET.N||{};
+  if(NET.sel&&N[NET.sel])editNode(NET.sel,N[NET.sel]);else $("netedit").innerHTML=
+    `<div class="faint">Click a note to edit it, or <b>＋ Add Ref here</b> to hang a new one off it.</div>`}
+
+function wirePath(A,B,ha,hb){
+  const ax=A.x+NODEW/2,bx=B.x+NODEW/2;
+  if(B.y>A.y+ha+14){const y1=A.y+ha,y2=B.y,m=Math.max(30,(y2-y1)/2);
+    return `M${ax},${y1} C${ax},${y1+m} ${bx},${y2-m} ${bx},${y2}`}
+  if(B.y+hb+14<A.y){const y1=A.y,y2=B.y+hb,m=Math.max(30,(y1-y2)/2);
+    return `M${ax},${y1} C${ax},${y1-m} ${bx},${y2+m} ${bx},${y2}`}
+  const right=B.x>A.x,x1=right?A.x+NODEW:A.x,x2=right?B.x:B.x+NODEW,y1=A.y+ha/2,y2=B.y+hb/2,
+        m=Math.max(30,Math.abs(x2-x1)/2);
+  return `M${x1},${y1} C${x1+(right?m:-m)},${y1} ${x2+(right?-m:m)},${y2} ${x2},${y2}`}
+function drawWires(){
+  const N=NET.N||{},hh=NET.hh||{},hi=NET.hi;
+  const mk=(id,c)=>`<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
+  let svg=`<defs>${mk("arw","#8C6FD6")}${mk("arwg","#C4566A")}${mk("arwh","#F2C55A")}</defs>`,top="";
+  for(const k in N)for(const e of edges(N[k].content)){
+    const A=NET.pos[k],B=NET.pos[e];if(!A||!B||k===e)continue;
+    const g=N[e].ghost,on=hi&&hi.from===k&&hi.to===e;
+    const p=`<path d="${wirePath(A,B,hh[k]||58,hh[e]||58)}" fill="none" stroke="${on?"#F2C55A":g?"#C4566A":"#8C6FD6"}"
+      stroke-width="${on?3.6:2}" ${g&&!on?'stroke-dasharray="6 5"':""} opacity="${on?1:hi?.2:.8}"
+      marker-end="url(#${on?"arwh":g?"arwg":"arw"})"/>`;
+    if(on)top+=p;else svg+=p}
+  $("netsvg").innerHTML=svg+top}
+function paintMap(){
+  const N=NET.N=nodes();layout(N);fitField();
   const f=$("netfield");
   [...f.querySelectorAll(".node")].forEach(n=>n.remove());
-  let svg="";
-  for(const k in N)for(const e of edges(N[k].content)){
-    const A=NET.pos[k],B=NET.pos[e];if(!A||!B)continue;
-    const g=N[e].ghost;
-    svg+=`<path d="M${A.x+86},${A.y+46} C${A.x+86},${A.y+96} ${B.x+86},${B.y-40} ${B.x+86},${B.y}"
-      fill="none" stroke="${g?"#C4566A":"#8C6FD6"}" stroke-width="2"
-      ${g?'stroke-dasharray="6 5"':""} opacity=".8"/>`}
-  $("netsvg").innerHTML=svg;
+  NET.hh={};const hi=NET.hi;
   for(const k in N){const p=NET.pos[k];if(!p)continue;const n=N[k];
     const el=document.createElement("div");
-    el.className="node"+(n.sys?" sys":"")+(n.ghost?" ghost":"")+(NET.sel===k?" sel":"");
+    el.className="node"+(n.sys?" sys":"")+(n.ghost?" ghost":"")+(NET.sel===k?" sel":"")+
+      (hi?(hi.to===k?" hi":hi.from===k?"":" dim"):"");
     el.style.left=p.x+"px";el.style.top=p.y+"px";
     const first=(n.content||"").split("\n").filter(x=>x.trim())[0]||"";
     el.innerHTML=`<b>${n.sys?"⌂ SYSTEM":h(k)}</b><span>${n.ghost?"linked but never written":h(first.slice(0,46))}</span>`;
-    el.onclick=()=>{NET.sel=n.sys?"SYSTEM":k;paintNet();editNode(k,n)};
-    el.oncontextmenu=ev=>{ev.preventDefault();
-      if(n.sys)return status("SYSTEM is the starter — it cannot be deleted");
-      if(n.ghost)return status(`[[${k}]] does not exist yet — click it to write it`);
-      delRef(k)};
-    f.appendChild(el)}
-  if(NET.sel&&N[NET.sel])editNode(NET.sel,N[NET.sel]);else $("netedit").innerHTML=
-    `<div class="faint">Click a piece to edit it, or <b>＋ Add Ref here</b> to hang a new one off it.</div>`}
+    nodeHands(el,k,n);
+    f.appendChild(el);NET.hh[k]=el.offsetHeight||58}
+  drawWires()}
+/* a note: press and move = drag it; press and let go = open it; right-click = its menu */
+function nodeHands(el,k,n){
+  el.onpointerdown=ev=>{
+    if(ev.button!==0)return;
+    const z=NET.zoom,sx=ev.clientX,sy=ev.clientY,p0={x:NET.pos[k].x,y:NET.pos[k].y};let moved=false;
+    try{el.setPointerCapture(ev.pointerId)}catch(_){}
+    el.onpointermove=e=>{
+      const dx=(e.clientX-sx)/z,dy=(e.clientY-sy)/z;
+      if(!moved&&Math.abs(dx)+Math.abs(dy)<4)return;
+      moved=true;el.classList.add("drag");
+      NET.pos[k]={x:Math.max(6,Math.round(p0.x+dx)),y:Math.max(6,Math.round(p0.y+dy))};
+      el.style.left=NET.pos[k].x+"px";el.style.top=NET.pos[k].y+"px";drawWires()};
+    el.onpointerup=el.onpointercancel=e=>{
+      el.onpointermove=el.onpointerup=el.onpointercancel=null;
+      try{el.releasePointerCapture(e.pointerId)}catch(_){}
+      el.classList.remove("drag");
+      if(moved){fitField();drawWires();saveLayoutSoon();return}
+      if(e.type==="pointerup"&&$("ctx").style.display!=="block"){NET.sel=n.sys?"SYSTEM":k;NET.hi=null;paintNet()}}};
+  el.oncontextmenu=ev=>nodeMenu(ev,k,n)}
+
+/* a reference in a note's text: where the caret sits inside [[ ]] */
+function refAt(text,pos){
+  const i=text.lastIndexOf("[[",pos);if(i<0)return null;
+  const j=text.indexOf("]]",i+2);if(j<0||pos>j+2)return null;
+  const name=text.slice(i+2,j).trim();
+  return name&&name.indexOf("\n")<0?name:null}
+function netHighlight(from,to){
+  const N=NET.N||{};
+  if(!N[to])return notice(`[[${to}]] is in the text but not on the map yet. Press Save and it appears.`,true);
+  NET.hi={from,to};paintMap();
+  const wrap=$("netwrap"),z=NET.zoom,p=NET.pos[to];
+  if(p)wrap.scrollTo({left:Math.max(0,(p.x+NODEW/2)*z-wrap.clientWidth/2),top:Math.max(0,(p.y+30)*z-wrap.clientHeight/2),behavior:"smooth"})}
+function paintRefChips(k){
+  const box=$("enrefs");if(!box)return;
+  const names=[...new Set(edges($("enbody").value))],N=NET.N||{};
+  box.innerHTML=names.map(r=>`<span class="refchip${N[r]&&!N[r].ghost?"":" ghost"}" title="show the path to ${h(r)} on the map"
+      onclick="netHighlight('${a(k)}','${a(r)}')">${h(r)}</span>`).join("")
+    ||`<span class="faint">none. Right-click in the text and pick Add ref.</span>`}
 
 function editNode(k,n){
   const sys=!!n.sys;
   $("netedit").innerHTML=`
     <div class="sect">${sys?"The starter":"A piece of "+h(CURPRO)}</div>
     <label for="enname" style="display:block;margin:12px 0 5px;font-weight:600">Name</label>
-    <input id="enname" style="width:100%" value="${h(sys?"SYSTEM":k)}" ${sys?"disabled":""}>
+    <input id="enname" style="width:100%" value="${h(sys?"SYSTEM":k)}" disabled
+      title="${sys?"the starter keeps its name":"to rename it, right-click the note on the map"}">
     <label for="enbody" style="display:block;margin:12px 0 5px;font-weight:600">${sys?"System Prompt":"The detail"}</label>
     <textarea id="enbody" rows="14" style="width:100%">${h(n.content||"")}</textarea>
     <div class="row" style="margin-top:12px">
@@ -1228,9 +1357,18 @@ function editNode(k,n){
       <button onclick="netAddHere()">＋ Add Ref here</button>
       ${sys?"":`<button class="danger sm" onclick="delRef('${a(k)}')">Delete</button>`}
     </div>
-    <div class="faint" style="margin-top:10px;line-height:1.5">
-      A new piece hangs off <b style="color:var(--violetLt)">${h(sys?"SYSTEM":k)}</b> — whatever is selected —
-      not always the starter.</div>`}
+    <div class="sect" style="margin-top:18px">References in this note</div>
+    <div id="enrefs" style="margin-top:9px"></div>
+    <div class="faint" style="margin-top:6px;line-height:1.5">
+      Click a reference, here or in the text, and the map lights up the path to it.
+      Right-click in the text for the editing menu and Add ref.</div>`;
+  const ta=$("enbody");
+  ta.addEventListener("input",()=>paintRefChips(k));
+  ta.addEventListener("click",()=>{
+    if(ta.selectionStart!==ta.selectionEnd)return;
+    const r=refAt(ta.value,ta.selectionStart);if(r)netHighlight(k,r)});
+  ta.addEventListener("contextmenu",ev=>textMenu(ev,k));
+  paintRefChips(k)}
 
 async function saveNode(sys,k){
   const body=$("enbody").value;
@@ -1243,11 +1381,138 @@ async function saveNode(sys,k){
 async function delRef(k){
   if(!confirm(`Delete [[${k}]] from “${CURPRO}”?\n\nIt moves to .trash and is recoverable.`))return;
   try{await DEL("/admin/projects/"+encodeURIComponent(CURPRO)+"/refs/"+encodeURIComponent(k));
-    if(NET.sel===k)NET.sel=null;delete NET.pos[k];
+    if(NET.sel===k)NET.sel=null;delete NET.pos[k];NET.hi=null;saveLayoutSoon();
     DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));await refreshProSys();paintNet();
     status(`[[${k}]] deleted (recoverable)`)}catch(e){status("✗ "+e.message)}}
 
-function netTidy(){NET.pos={};paintNet()}
+function netArrange(){
+  NET.prev=JSON.parse(JSON.stringify(NET.pos));NET.pos=arrange(nodes());NET.hi=null;
+  paintMap();$("netundo").style.display="";saveLayoutSoon()}
+function netUndoArrange(){
+  if(!NET.prev)return;NET.pos=NET.prev;NET.prev=null;NET.hi=null;
+  paintMap();$("netundo").style.display="none";saveLayoutSoon()}
+function netTidy(){netArrange()}
+/* Ctrl + scroll zooms around the pointer; Shift + scroll moves left and right (his words 2026-12-21:
+   «ctrl scroll. shift scroll for left to right movement») */
+$("netwrap").addEventListener("wheel",e=>{
+  const wrap=$("netwrap");
+  if(e.ctrlKey||e.metaKey){
+    e.preventDefault();
+    const r=wrap.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,z0=NET.zoom;
+    const z1=Math.min(2.5,Math.max(0.25,Math.round(z0*((e.deltaY||e.deltaX)<0?1.1:1/1.1)*1000)/1000));
+    if(z1===z0)return;
+    const fx=(wrap.scrollLeft+mx)/z0,fy=(wrap.scrollTop+my)/z0;
+    NET.zoom=z1;fitField();
+    wrap.scrollLeft=fx*z1-mx;wrap.scrollTop=fy*z1-my;saveLayoutSoon()}
+  else if(e.shiftKey){e.preventDefault();wrap.scrollLeft+=(e.deltaY||e.deltaX)}
+},{passive:false});
+$("netwrap").addEventListener("click",e=>{
+  if(NET.hi&&!(e.target.closest&&e.target.closest(".node"))){NET.hi=null;paintMap()}});
+
+/* ---------- right-click menus (his order 2026-12-21) ---------- */
+let CTXK=null,CTXXY=[0,0],TASEL=null;
+function ctxClose(){const c=$("ctx");c.style.display="none";c.innerHTML=""}
+function ctxOpen(x,y,html){
+  const c=$("ctx");c.innerHTML=html;c.style.display="block";c.style.left="0px";c.style.top="0px";
+  const r=c.getBoundingClientRect();
+  c.style.left=Math.max(6,Math.min(x,innerWidth-r.width-8))+"px";
+  c.style.top=Math.max(6,Math.min(y,innerHeight-r.height-8))+"px"}
+document.addEventListener("mousedown",e=>{const c=$("ctx");if(c.style.display==="block"&&!c.contains(e.target))ctxClose()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")ctxClose()});
+const noteNames=()=>Object.keys((DOC&&DOC.refs)||{}).sort((x,y)=>x.toLowerCase()<y.toLowerCase()?-1:1);
+const noteOpts=skip=>noteNames().filter(x=>x!==skip).map(o=>`<option value="${h(o)}">${h(o)}</option>`).join("");
+async function reloadPro(){
+  DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));await refreshProSys();paintNet()}
+
+/* on a note: rename, delete, replace */
+function nodeMenu(ev,k,n){
+  ev.preventDefault();CTXK=k;CTXXY=[ev.clientX,ev.clientY];
+  if(n.sys)return ctxOpen(...CTXXY,`<div class="hd" style="max-width:240px;line-height:1.5">SYSTEM is the starter. It cannot be renamed, deleted or replaced.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">${h(k)}${n.ghost?" · linked but never written":""}</div>`+
+    (n.ghost?"":`<div class="it" onclick="ctxRename()">Rename</div>
+       <div class="it" onclick="ctxClose();delRef(CTXK)">Delete</div>`)+
+    `<div class="it" onclick="ctxReplace()">Replace</div>`)}
+function ctxRename(){
+  ctxOpen(...CTXXY,`<div class="hd">Rename ${h(CTXK)}</div><div class="form">
+    <label for="ctxname" style="position:absolute;width:1px;height:1px;overflow:hidden">New name</label>
+    <input id="ctxname" value="${h(CTXK)}">
+    <button class="sm primary" onclick="doRename()">Rename</button> <button class="sm" onclick="ctxClose()">Cancel</button>
+    <div class="faint" style="margin-top:8px;line-height:1.45">Every note that links to it follows the new name.</div></div>`);
+  const i=$("ctxname");i.focus();i.select();i.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();doRename()}}}
+async function doRename(){
+  const old=CTXK,to=($("ctxname").value||"").trim();
+  if(!to||to===old)return ctxClose();
+  try{const r=await POST(`/admin/projects/${encodeURIComponent(CURPRO)}/refs/${encodeURIComponent(old)}/rename`,{to});
+    ctxClose();
+    if(NET.pos[old]){NET.pos[r.to]=NET.pos[old];delete NET.pos[old]}
+    if(NET.sel===old)NET.sel=r.to;NET.hi=null;
+    await reloadPro();
+    notice(`Renamed ${old} to ${r.to}.`+((r.pages||[]).length?` ${r.pages.length} note${r.pages.length===1?"":"s"} followed: ${r.pages.join(", ")}.`:""))}
+  catch(e){notice("Not renamed: "+e.message,true)}}
+function ctxReplace(){
+  const opts=noteOpts(CTXK);
+  if(!opts)return ctxOpen(...CTXXY,`<div class="hd">There is no other note in this ProSys to put in its place.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">Replace ${h(CTXK)} with</div><div class="form">
+    <label for="ctxwith" style="position:absolute;width:1px;height:1px;overflow:hidden">The note to put in its place</label>
+    <select id="ctxwith">${opts}</select>
+    <button class="sm primary" onclick="doReplace()">Replace</button> <button class="sm" onclick="ctxClose()">Cancel</button>
+    <div class="faint" style="margin-top:8px;line-height:1.45">Every link to ${h(CTXK)} will point to the note you pick.
+      ${h(CTXK)} itself is not deleted.</div></div>`)}
+async function doReplace(){
+  const old=CTXK,w=$("ctxwith").value;if(!w)return ctxClose();
+  try{const r=await POST(`/admin/projects/${encodeURIComponent(CURPRO)}/refs/${encodeURIComponent(old)}/replace`,{with:w});
+    ctxClose();NET.hi=null;if(NET.sel===old&&!r.kept)NET.sel=w;
+    await reloadPro();
+    notice(`${old} replaced with ${w} in ${r.pages.length} note${r.pages.length===1?"":"s"}: ${r.pages.join(", ")}.`+
+      (r.kept?` ${old} is still in the ProSys, with nothing pointing at it.`:""))}
+  catch(e){notice("Not replaced: "+e.message,true)}}
+
+/* in a note's text: the common editing items, plus Add ref */
+function textMenu(ev,k){
+  ev.preventDefault();const ta=$("enbody");
+  TASEL={s:ta.selectionStart,e:ta.selectionEnd,k};CTXXY=[ev.clientX,ev.clientY];
+  const has=TASEL.e>TASEL.s,it=(cmd,label,key,off)=>`<div class="it${off?" off":""}" onmousedown="event.preventDefault()"
+    ${off?"":`onclick="taCmd('${cmd}')"`}>${label}<kbd>${key}</kbd></div>`;
+  ctxOpen(...CTXXY,it("undo","Undo","Ctrl Z")+it("redo","Redo","Ctrl Y")+`<div class="sep"></div>`+
+    it("cut","Cut","Ctrl X",!has)+it("copy","Copy","Ctrl C",!has)+it("paste","Paste","Ctrl V")+
+    it("selectAll","Select all","Ctrl A")+`<div class="sep"></div>
+    <div class="it" onmousedown="event.preventDefault()" onclick="taRefMenu()">Add ref<kbd>▸</kbd></div>`)}
+function taBack(){const ta=$("enbody");if(!ta||!TASEL)return null;ta.focus();ta.setSelectionRange(TASEL.s,TASEL.e);return ta}
+function taInsert(text){
+  const ta=taBack();if(!ta)return;
+  let ok=false;try{ok=document.execCommand("insertText",false,text)}catch(e){}
+  if(!ok)ta.setRangeText(text,TASEL.s,TASEL.e,"end");
+  paintRefChips(TASEL.k)}
+function taCmd(cmd){
+  ctxClose();const ta=taBack();if(!ta)return;
+  if(cmd==="selectAll")return ta.select();
+  if(cmd==="paste"){
+    if(!(navigator.clipboard&&navigator.clipboard.readText))
+      return notice("Paste from this menu only works on this machine's own address. Press Ctrl V instead.",true);
+    return navigator.clipboard.readText().then(tx=>{if(tx)taInsert(tx)},
+      ()=>notice("The browser did not let the page read the clipboard. Press Ctrl V instead.",true))}
+  let ok=false;try{ok=document.execCommand(cmd)}catch(e){}
+  if(!ok)notice("The browser did not allow that from a menu. Use the keys shown beside it.",true);
+  paintRefChips(TASEL.k)}
+function taRefMenu(){
+  ctxOpen(...CTXXY,`<div class="hd">Add ref</div>
+    <div class="it" onmousedown="event.preventDefault()" onclick="taRefExisting()">Existing<kbd>▸</kbd></div>
+    <div class="it" onmousedown="event.preventDefault()" onclick="taRefNew()">New</div>`)}
+function taRefExisting(){
+  const opts=noteOpts(TASEL.k);
+  if(!opts)return ctxOpen(...CTXXY,`<div class="hd">There is no other note in this ProSys yet. Pick New.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">Add a ref to an existing note</div><div class="form">
+    <label for="ctxref" style="position:absolute;width:1px;height:1px;overflow:hidden">The note to link to</label>
+    <select id="ctxref">${opts}</select>
+    <button class="sm primary" onclick="doRefExisting()">Add</button> <button class="sm" onclick="ctxClose()">Cancel</button>
+    <div class="faint" style="margin-top:8px;line-height:1.45">Goes in where you right-clicked, and the note is saved so the line shows on the map.</div></div>`)}
+async function doRefExisting(){
+  const name=$("ctxref").value,k=TASEL.k;ctxClose();if(!name)return;
+  taInsert("[["+name+"]]");
+  await saveNode(k==="SYSTEM",k);
+  NET.hi={from:k,to:name};paintMap();
+  notice(`Linked to ${name} and saved.`)}
+function taRefNew(){ctxClose();netAddHere({k:TASEL.k,pos:TASEL.s})}
 function editProSysFromLoad(){const n=prosPicked().find(Boolean);if(!n)return;closeSheet("loadsheet");openProSys(n)}
 /* one ProSys per name in Model ID (his answer 2026-12-19: each name its own ProSys) */
 let PROSPICK=[];
