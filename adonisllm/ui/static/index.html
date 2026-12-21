@@ -740,7 +740,7 @@ function mtDetail(r){
       <div class="sect" style="margin-top:6px">What it did</div>${mtCalls(r)}${mtWords(r)}${mtThink(r)}`}
   if(r.kind==="puzzle"||r.kind==="tool"){
     return `<div style="margin-bottom:6px">${h(r.question)}</div><div>${h(r.why||"")}</div>
-      ${r.kind==="puzzle"?`<div class="faint">right answer: ${h(JSON.stringify(r.key))}</div>`:""}
+      ${r.kind==="puzzle"?`<div class="faint">${r.keys&&r.keys.length>1?`right answers, one per check in the order shown (a wrong answer brings the next check): ${h(r.keys.map(k=>JSON.stringify(k)).join(" · "))}`:`right answer: ${h(JSON.stringify(r.key))}`}</div>`:""}
       <div class="sect" style="margin-top:6px">What it did</div>${mtCalls(r)}${mtWords(r)}${mtThink(r)}`}
   if(r.kind==="choice"){
     return `<div style="margin-bottom:6px">${h(r.question)}</div>`+(r.options||[]).map((o,i)=>{
