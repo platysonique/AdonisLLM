@@ -599,7 +599,8 @@ async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: 
             calls.append({"tool": name, "args": args, "result": out})
             messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
                              "content": json.dumps(out)})
-            done = done or (stop_on is not None and name == stop_on)
+            # a stop tool whose answer says "again" (a captcha try that was wrong, tries left) does not end it
+            done = done or (stop_on is not None and name == stop_on and not (isinstance(out, dict) and out.get("again")))
         if done:
             break
     return {"calls": calls, "text": text, "thinking": thinking, "tokens": toks, "malformed": malformed,
@@ -654,15 +655,20 @@ async def _run_marker(client, model: str, item: dict, rec: dict) -> None:
 
 
 async def _run_puzzle(client, model: str, item: dict, rec: dict) -> None:
-    state = {"tiles": []}
+    state = {"tiles": [], "tries": 0, "closed": False}
 
     def run(name, args):
         if name == "select_tiles":
-            raw = args.get("tiles")
-            raw = raw.replace(",", " ").split() if isinstance(raw, str) else (raw or [])
-            state["tiles"] = sorted({int(X._num(t)) for t in raw if X._num(t) is not None})
+            state["tiles"] = X._tiles_of(args.get("tiles"))
             return {"ok": True, "selected": state["tiles"]}
-        return {"ok": True, "sent": args.get("answer") if item["puzzle"] == "text" else state["tiles"]}
+        # captcha_submit: the check answers as a real one does. Wrong = "Incorrect. Try again." while tries
+        # are left ("again" keeps the item open); right, or the last try used, ends it.
+        if state["closed"]:
+            return {"ok": False, "error": "the check is closed"}
+        state["tries"] += 1
+        ans = X.puzzle_answer(item, state["tries"], args.get("answer"), state["tiles"])
+        state["closed"] = not ans.get("again")
+        return ans
     out = await _tool_loop(client, model, item["content"], X.PUZZLE_TOOLS, run, stop_on="captcha_submit")
     rec.update(X.grade_puzzle(item, out["calls"]))
     rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
