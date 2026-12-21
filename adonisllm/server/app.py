@@ -1043,7 +1043,9 @@ def create_app() -> FastAPI:
         try:
             return _mt.start(model, name, _loaded_ctx_for(eng), str(eng.loaded_model),
                              dict(sampling or {}), str(source),
-                             suite=str((body or {}).get("suite") or "full"), vision=engine_sees(eng))
+                             suite=str((body or {}).get("suite") or "full"), vision=engine_sees(eng),
+                             count=int((body or {}).get("count") or 0) or None,
+                             items_wanted=(body or {}).get("items") or None)
         except RuntimeError as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 

@@ -614,9 +614,35 @@ async def _run(job: dict, port: int) -> None:
             job["save_error"] = str(exc)[:200]
 
 
+def pick_ids(spec) -> list[str]:
+    """Item ids from a list or from words like "A01-A05, C03, T07" / "A01 to A05". A range keeps its letter:
+    A01-A05 is A01, A02, A03, A04, A05."""
+    if isinstance(spec, (list, tuple)):
+        parts = [str(x) for x in spec]
+    else:
+        s = str(spec or "").upper().replace(" TO ", "-").replace("–", "-").replace(";", ",")
+        parts = [p for chunk in s.split(",") for p in chunk.split()]
+    out = []
+    for p in parts:
+        p = p.strip().upper()
+        if not p:
+            continue
+        a, dash, b = p.partition("-")
+        if dash and a[:1].isalpha() and b and a[1:].isdigit():
+            b = b if b[:1].isalpha() else a[:1] + b
+            if b[:1] == a[:1] and b[1:].isdigit():
+                width = len(a) - 1
+                out += [f"{a[:1]}{n:0{width}d}" for n in range(int(a[1:]), int(b[1:]) + 1)]
+                continue
+        out.append(p)
+    return list(dict.fromkeys(out))
+
+
 def start(model: str, engine: str, ctx: int, model_file: str,
           sampling: dict | None = None, sampling_source: str = "", suite: str = "full",
-          vision: bool = False) -> dict:
+          vision: bool = False, count: int | None = None, items_wanted=None) -> dict:
+    """count: run only the first N items of the suite. items_wanted: run only these item ids (his order
+    2026-12-20, «CANT??» to "only whole suites"). Both together: the picked items, then the first N of them."""
     global _JOB, _TASK, _SAMPLING
     if _JOB and _JOB.get("running"):
         raise RuntimeError(f"a test is already running on {_JOB['model']}")
@@ -628,10 +654,24 @@ def start(model: str, engine: str, ctx: int, model_file: str,
         raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing")
     mode = delivery_mode(ctx)
     items = build_items(mode["mode"], parts, vision)
+    picked = pick_ids(items_wanted) if items_wanted else []
+    if picked:
+        have = {it["id"] for it in items}
+        missing = [i for i in picked if i not in have]
+        items = [it for it in items if it["id"] in set(picked)]
+        if not items:
+            raise RuntimeError(f"none of {', '.join(picked)} is in the {SUITE_LABELS[suite]} test"
+                               + ("" if vision else " (vision items need a model that can see)"))
+    else:
+        missing = []
+    if count:
+        items = items[:max(1, int(count))]
     _SAMPLING = {k: v for k, v in (sampling or {}).items()
                  if k in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty")}
     _JOB = {"model": model, "engine": engine, "model_file": model_file, "delivery": mode,
-            "suite": suite, "suite_label": SUITE_LABELS[suite], "vision": bool(vision), "live": None,
+            "suite": suite, "suite_label": SUITE_LABELS[suite] + (f" · {len(items)} picked" if (picked or count) else ""),
+            "picked": picked or None, "count": int(count) if count else None, "not_found": missing or None,
+            "vision": bool(vision), "live": None,
             "sampling": dict(_SAMPLING, seed=1234), "sampling_source": sampling_source,
             "max_tokens": MAX_TOKENS,
             "started": time.time(), "finished": None, "running": True, "stop": False, "stopped": False,
