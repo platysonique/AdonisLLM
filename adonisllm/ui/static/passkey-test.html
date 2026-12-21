@@ -26,17 +26,41 @@
   .bad { color: #ff9c9c; }
   .wait { color: #f2c66d; }
   code { background: #0c111b; padding: 1px 6px; border-radius: 5px; }
+  h3 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #8aa0c8; margin: 26px 0 0; }
+  .qrs { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 14px; }
+  .qr { width: 280px; }
+  .qrname { font-weight: 600; margin-bottom: 8px; }
+  .qrpic { background: #fff; border-radius: 10px; padding: 6px; line-height: 0; }
+  .qrpic svg { width: 100%; height: auto; display: block; }
+  .qrlink { font: 12px/1.4 ui-monospace, monospace; color: #8aa0c8; word-break: break-all; margin-top: 8px; }
+  li.head { padding-left: 0; font-weight: 600; color: #dfe6f3; margin-top: 6px; }
+  li.head::before { content: ""; }
 </style>
 </head>
 <body>
 <main>
   <h1>Phone fingerprint test</h1>
-  <p>This checks one thing: can this browser reach your phone with a QR code and Bluetooth, and does the phone
-     hand back a secret after your fingerprint. Nothing in AdonisLLM is locked or unlocked by it.</p>
-  <p>Before you start: Bluetooth on, on the phone and on this computer. Both need internet.</p>
+  <p>Two ways for a phone to reach this machine by QR code, and whether the phone hands back a secret after
+     your fingerprint. Nothing in AdonisLLM is locked or unlocked by this page.</p>
+
+  <h3>Test A · Our own QR code</h3>
+  <div class="card">
+    <h2>The phone talks straight to this machine</h2>
+    <p>No relay, no Bluetooth, no internet: the phone only has to be on a network that reaches this machine.
+       Press the button, scan a code with the phone's camera, and follow the page that opens on the phone.
+       What the phone finds shows up here.</p>
+    <button id="ba">Show the QR code</button>
+    <p id="sa"></p>
+    <div id="qa" class="qrs"></div>
+    <ul id="ra"></ul>
+  </div>
+
+  <h3>Test B · The browser's own QR code</h3>
+  <p>This one is the browser's built-in way. It goes through the phone maker's relay, so it needs Bluetooth
+     on both and internet on both.</p>
 
   <div id="blocked" class="card" hidden>
-    <h2 class="bad">This address cannot do it</h2>
+    <h2 class="bad">Test B cannot run at this address</h2>
     <p id="blockedwhy"></p>
   </div>
 
@@ -201,6 +225,61 @@ async function unlock() {
   }
 }
 
+// --- Test A: our own QR code. The server makes the code; the phone's page reports under it; we read it back.
+let OWN = { ticket: null, seen: 0, timer: null };
+
+async function ownStart() {
+  clearInterval(OWN.timer);
+  $("qa").textContent = ""; $("ra").textContent = "";
+  status($("sa"), "wait", "Making the code…");
+  let d;
+  try {
+    const r = await fetch("/admin/passkey-test/start", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ origin: location.origin }) });
+    d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ("answer " + r.status));
+  } catch (e) {
+    status($("sa"), "bad", "The code could not be made: " + e.message);
+    return;
+  }
+  for (const p of d.problems || []) line($("ra"), "no", p);
+  if (!d.ways.length) {
+    status($("sa"), "bad", "This machine has no network address a phone could open.");
+    return;
+  }
+  for (const w of d.ways) {
+    const box = document.createElement("div"); box.className = "qr";
+    const name = document.createElement("div"); name.className = "qrname"; name.textContent = w.label;
+    const pic = document.createElement("div"); pic.className = "qrpic"; pic.innerHTML = w.svg;   // drawn by this server
+    const link = document.createElement("div"); link.className = "qrlink"; link.textContent = w.link;
+    box.append(name, pic, link);
+    $("qa").appendChild(box);
+  }
+  OWN = { ticket: d.ticket, seen: 0, timer: setInterval(ownRead, 1500) };
+  status($("sa"), "wait", "Scan a code with the phone's camera. Waiting for the phone… (the code lasts " + Math.round(d.seconds / 60) + " minutes)");
+}
+
+async function ownRead() {
+  let d;
+  try {
+    d = await (await fetch("/admin/passkey-test/status?ticket=" + encodeURIComponent(OWN.ticket))).json();
+  } catch (e) {
+    return;                                   // the next read tries again
+  }
+  if (!d.known) {
+    clearInterval(OWN.timer);
+    status($("sa"), "", "This code has run out. Press the button for a new one.");
+    return;
+  }
+  for (const rep of d.reports.slice(OWN.seen)) {
+    line($("ra"), "head", rep.title);
+    for (const l of rep.lines) line($("ra"), l.kind, l.text);
+  }
+  if (d.reports.length > OWN.seen) status($("sa"), "", "The phone answered.");
+  OWN.seen = d.reports.length;
+}
+
+$("ba").onclick = ownStart;
 $("b1").onclick = register;
 $("b2").onclick = unlock;
 $("b3").onclick = () => {
@@ -217,6 +296,7 @@ if (!window.isSecureContext || !window.PublicKeyCredential) {
     ? "Browsers only allow this at an https address with a real name and a valid certificate, or at localhost on the machine itself. This page was opened at " + location.origin + "."
     : "This browser has no passkey support.";
   $("b1").disabled = true;
+  $("blockedwhy").textContent += " Test A still works from here.";
 } else {
   ready();
 }

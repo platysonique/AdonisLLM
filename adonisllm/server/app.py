@@ -331,6 +331,38 @@ def create_app() -> FastAPI:
         return FileResponse(_ui_passkey_test, media_type="text/html",
                             headers={"Cache-Control": "no-store, must-revalidate"})
 
+    # The same test with OUR OWN QR code («UM, YEAH IT DOES. you fucking download a qrcode maker.»): the
+    # phone scans it and opens this machine directly, with no relay and no internet. server/pair_test.py
+    # carries plain yes/no lines from the phone's page to the computer's page and nothing else.
+    _ui_passkey_phone = _ui_index.parent / "passkey-test-phone.html"
+
+    @app.get("/ui/passkey-test/phone")
+    async def ui_passkey_test_phone():
+        return FileResponse(_ui_passkey_phone, media_type="text/html",
+                            headers={"Cache-Control": "no-store, must-revalidate"})
+
+    @app.post("/admin/passkey-test/start")
+    async def passkey_test_start(body: dict = Body(default={})):
+        from . import lan, pair_test
+        found, problems = await lan.my_addresses()
+        try:
+            return await run_in_threadpool(pair_test.start, str(body.get("origin") or ""), found,
+                                           get_settings().port, problems)
+        except ImportError:
+            raise HTTPException(503, "the QR code maker (segno) is not installed in this server's Python")
+
+    @app.post("/admin/passkey-test/report")
+    async def passkey_test_report(body: dict = Body(default={})):
+        from . import pair_test
+        if not pair_test.report(str(body.get("ticket") or ""), body.get("title"), body.get("lines")):
+            raise HTTPException(404, "this test code is not known or has run out: show a new one on the computer")
+        return {"ok": True}
+
+    @app.get("/admin/passkey-test/status")
+    async def passkey_test_status(ticket: str = ""):
+        from . import pair_test
+        return pair_test.status(ticket)
+
     @app.get("/ui")
     async def ui():
         # no-store: the console is edited in place and a cached copy silently
