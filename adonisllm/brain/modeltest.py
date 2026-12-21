@@ -477,6 +477,7 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     thinking, calc, refused = "", {"calc": []}, []
     no_call, first_try = 0, None
     rounds = helper_rounds = 0
+    figures = X.note_figures(BANK.PROSYS) | X.figures_in(item["question"])
     while rounds < ROUNDS and helper_rounds < HELPER_ROUNDS:
         d = await _ask(client, model, messages, BANK.TOOLS + [X.CALCULATOR])
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
@@ -518,11 +519,14 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
             # testing like that?», 2026-12-20). A refused call is not an action: it never reaches the grader.
             money = {"issue_ticket": "price_pence", "issue_refund": "amount_pence"}.get(name)
             if name == "calculator":
-                out = X.run_office_tool(calc, "calculator", args)
+                # A number typed into a sum must be a figure from the notes or the request, or an earlier
+                # result: a figure worked out by hand is refused here too.
+                typed = X.unknown_figures(args.get("expression", ""), figures, calc["calc"])
+                out = X.refused_figures(typed) if typed else X.run_office_tool(calc, "calculator", args)
             elif name in _notes.TOOL_NAMES:             # the note is really read, as the server reads it
                 out = _notes.run(BANK.PROSYS, name, args)
-            elif money and not X.from_calculator(args.get(money), calc["calc"]):
-                out = X.refused_by_hand(money, args.get(money))
+            elif money and not X.from_calculator(args.get(money), calc["calc"], exact=True):
+                out = X.refused_by_hand(money, args.get(money), calc["calc"])
             else:
                 out = {"ok": True, "done": name}
             if out.get("refused"):

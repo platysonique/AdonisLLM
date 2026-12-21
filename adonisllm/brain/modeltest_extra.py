@@ -256,23 +256,81 @@ def new_world() -> dict:
     return {"schedule": copy.deepcopy(SCHEDULE), "next_id": 6, "submitted": [], "next_conf": 1001}
 
 
-def from_calculator(value, results: list) -> bool:
+def from_calculator(value, results: list, exact: bool = False) -> bool:
     """His strict rule (2026-12-20: «we have a strict system that doesn't allow you to do that»): a money
-    figure is accepted only when the calculator produced it in this job, or that result rounded to a whole
-    penny (the fare notes round)."""
+    figure is accepted only when the calculator produced it in this job. exact=False (the office expense
+    form) also takes that result rounded to a whole unit or to the cent. exact=True (railway fares and
+    refunds) takes only the result itself: the rounding is done in the calculator too. Seen 2026-12-20 20:57:
+    the calculator gave 77.33, the model rounded it to 78 in its head and the ticket went through."""
     v = _num(value)
     if v is None:
         return False
     for r in results:
-        if abs(v - r) < 1e-6 or v == int(r) or v == -int(-r // 1) or v == round(r, 2):
+        if abs(v - r) < 1e-6:
+            return True
+        if not exact and (v == int(r) or v == -int(-r // 1) or v == round(r, 2)):
             return True
     return False
 
 
-def refused_by_hand(what: str, value) -> dict:
+def refused_by_hand(what: str, value, results: list | None = None) -> dict:
+    v = _num(value)
+    near = next((r for r in (results or []) if v is not None and abs(v - r) < 1 and abs(v - r) > 1e-6), None)
+    hint = (f" The calculator gave {near:g}: round it in the calculator (floor, ceil or round) and send that result."
+            if near is not None else "")
     return {"ok": False, "refused": True,
-            "error": f"refused: {what} {value} was not worked out with the calculator. Every fare and money sum "
-                     f"must be done with the calculator; work it there, then call again with its result."}
+            "error": f"refused: {what} {value} is not a result the calculator gave in this job. Work the whole "
+                     f"sum in the calculator, step by step from the figures in the notes, rounding included, "
+                     f"then call again with the calculator's last result, unchanged." + hint}
+
+
+# ---- figures the model may type into the calculator on a railway job (2026-12-20, his log 20:55-20:57:
+# after a refusal the model typed its own head figures back in, "89 * 2/3" and "116 * 2/3", and the tickets
+# went through). A number in a sum must be a figure from the notes or the request, or an earlier calculator
+# result. Free: 0 to 12, 100, 0.5, and a note percentage written as a decimal (30 -> 0.30, 1.30, 0.70).
+_FIG = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+_NOTE_FIGS: dict = {}
+
+
+def figures_in(text: str) -> set:
+    return {float(m) for m in _FIG.findall(str(text or "").replace(",", ""))}
+
+
+def note_figures(project: str) -> set:
+    if project not in _NOTE_FIGS:
+        from . import projects as _p
+        proj = _p.get_project(project) or {}
+        figs = figures_in(proj.get("system", ""))
+        for body in (proj.get("refs") or {}).values():
+            figs |= figures_in(body)
+        _NOTE_FIGS[project] = figs
+    return _NOTE_FIGS[project]
+
+
+def unknown_figures(expr: str, figures: set, results: list) -> list:
+    """The numbers in a sum that are neither a figure from the notes or request nor an earlier result."""
+    try:
+        nums = [t for t in _num_tokens(expr) if isinstance(t, float)]
+    except Exception:
+        return []                        # the calculator itself says what is wrong with the sum
+    bad = []
+    for x in nums:
+        if (x == int(x) and 0 <= x <= 12) or x in (100.0, 0.5):
+            continue
+        if any(abs(x - f) < 1e-9 for f in figures) or any(abs(x - r) <= 0.01 for r in results):
+            continue
+        if any(abs(x - y) < 1e-9 for f in figures if 0 < f < 100 for y in (f / 100, 1 + f / 100, 1 - f / 100)):
+            continue
+        bad.append(x)
+    return bad
+
+
+def refused_figures(bad: list) -> dict:
+    names = ", ".join(f"{b:g}" for b in bad)
+    return {"ok": False, "refused": True,
+            "error": f"refused: {names} is not a figure from the notes or the request, and not an earlier "
+                     f"calculator result. Do not type in a number you worked out yourself: work it out here, "
+                     f"from the notes' figures (for example 2 crowns 6 pence is 2*12+6)."}
 
 
 def run_office_tool(world: dict, name: str, args: dict) -> dict:
@@ -350,7 +408,10 @@ def run_office_tool(world: dict, name: str, args: dict) -> dict:
         if errs:
             return {"ok": False, "errors": errs}
         if f == "expense_claim" and not from_calculator(vals.get("amount"), world.get("calc", [])):
-            return refused_by_hand("amount", vals.get("amount"))
+            return {"ok": False, "refused": True,
+                    "error": f"refused: amount {vals.get('amount')} was not worked out with the calculator. Every "
+                             f"money sum must be done with the calculator; work it there, then call again with "
+                             f"its result."}
         conf = f"F-{world['next_conf']}"
         world["next_conf"] += 1
         world["submitted"].append({"form": f, "fields": dict(vals), "confirmation": conf})
