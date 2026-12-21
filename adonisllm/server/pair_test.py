@@ -78,12 +78,18 @@ def start(origin: str, addresses: list[dict], port: int, problems: list[str]) ->
         link = f"{base}{_PHONE_PAGE}?t={code}"
         ways.append({"label": label, "link": link, "svg": _qr(link)})
 
-    for a in addresses:
-        if a.get("kind") in ("wired network", "Wi-Fi"):          # the plain way first: no Tailscale, no name
-            add(f"Your own network ({a['kind']}), plain address", f"http://{a['address']}:{port}")
+    # Found with his phone, 2026-12-21 («it didn't ask me for a thumb...»): at a plain number address the phone
+    # reaches this machine but its browser will not offer the fingerprint. Only an https name does. So the
+    # code that CAN ask for the thumb is shown first, and each code says which kind it is.
     opened = _opened_at(origin)
+    if opened and opened.startswith("https://"):
+        add("The https name this page was opened at · the phone can ask for your fingerprint here", opened)
+    for a in addresses:
+        if a.get("kind") in ("wired network", "Wi-Fi"):
+            add(f"Your own network ({a['kind']}), plain address · reaches this machine, but no fingerprint",
+                f"http://{a['address']}:{port}")
     if opened:
-        add("The address this page was opened at", opened)
+        add("The address this page was opened at · plain, so no fingerprint", opened)
     return {"ticket": code, "ways": ways, "seconds": int(_LIFE), "problems": problems}
 
 
