@@ -62,6 +62,11 @@
   .navitem.on{background:#17202E;color:var(--fg);font-weight:600}
   .fav{padding:8px 11px;border-radius:7px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
   .fav:hover{background:#141B26}
+  .can{display:inline-flex;gap:6px;align-items:center;flex:0 0 auto}
+  .can svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .can .y{color:var(--violetLt)}
+  .can .n{color:#2B3547}
+  .can .q{color:#5B6577;opacity:.7}
   .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:#2E3A4D}
   .dot.up{background:var(--green)}
 
@@ -240,13 +245,14 @@
 
 <div id="shell">
   <nav id="side">
-    <div id="favs" style="display:none"></div>
     <div class="navitem on" data-go="chat" onclick="go('chat')">Chat</div>
     <div class="navitem" data-go="models" onclick="go('models')">Models</div>
     <div class="navitem" data-go="prosys" onclick="go('prosys')">ProSys</div>
     <div class="navitem" data-go="memory" onclick="go('memory')">Memory</div>
     <div class="navitem" data-go="tests" onclick="go('tests')">Tests</div>
     <div class="navitem" data-go="activity" onclick="go('activity')">Activity</div>
+    <div class="sect" style="padding:16px 6px 6px">★ Favorites</div>
+    <div id="favs"></div>
     <div style="margin-top:auto"></div>
     <div class="navitem" data-go="server" onclick="go('server')">Server and network</div>
   </nav>
@@ -779,6 +785,24 @@ function renderFavs(){
 const short=id=>String(id).split("/").pop();
 function highlight(id){$("modelq").value=short(id);renderModels()}
 
+/* ---------- what a model can do (his order 2026-12-21: «icons that show what a model can do? like text,
+   voice, vision, listen, and multimodal») ---------- */
+const CANS=[
+  ["text","Text",`<path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/>`,"reads and writes text","does not chat: it only measures text"],
+  ["voice","Voice",`<path d="M4 10v4h3l5 4V6l-5 4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.6 7.6 0 0 1 0 10.4"/>`,"can produce speech","does not produce speech"],
+  ["vision","Vision",`<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>`,"takes pictures","does not take pictures"],
+  ["listen","Listen",`<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>`,"takes sound","does not take sound"],
+  ["multimodal","Multimodal",`<circle cx="8" cy="8.5" r="4.5"/><rect x="11" y="11" width="9.5" height="9.5" rx="1.6"/><path d="M17.5 2.8l3.6 6h-7.2z"/>`,"handles more than text","text only"]];
+function canIcons(c){
+  if(!c)return "";
+  const how=c.from==="running"?"the running model says so":"going by the vision/audio file beside it";
+  return `<span class="can">`+CANS.map(([k,name,svg,yes,no])=>{
+    const unknown=!c.known&&k!=="text",cls=unknown?"q":c[k]?"y":"n";
+    const tip=unknown?`${name}: not known, its file is on another machine`
+      :c[k]?`${name}: ${yes}${k==="text"?"":" ("+how+")"}${k==="voice"?". AdonisLLM has no door for speech yet.":""}`
+      :`${name}: ${no}`;
+    return `<span class="${cls}" title="${h(tip)}"><svg viewBox="0 0 24 24" role="img" aria-label="${h(tip)}">${svg}</svg></span>`}).join("")+`</span>`}
+
 /* ---------- models ---------- */
 async function refreshModels(force){
   try{MODELS=(await J("/admin/models"+(force?"?refresh=true":""))).models||[]}catch(e){}
@@ -792,7 +816,8 @@ function renderModels(){
     return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px">
       <span class="dot up"></span>
       <div style="min-width:0">
-        <div style="font-weight:600">${h(servingNames(e))}</div>
+        <div style="font-weight:600;display:flex;align-items:center;gap:10px">${h(servingNames(e))}
+          ${canIcons((MODELS.find(m=>m.loaded_on===e.name)||{}).can)}</div>
         <div class="faint">${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()} ${gpu}</div>
         ${e.manage_context?`<div class="faint" style="margin-top:3px">
           Managing its own context · ${(e.reserve_tokens||0).toLocaleString()} tokens pinned for its
@@ -817,6 +842,7 @@ function renderModels(){
           on <span style="color:var(--fg)">${h(m.location||"this machine")}</span>
           ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingNames(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
+      ${canIcons(m.can)}
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
       <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
         title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>

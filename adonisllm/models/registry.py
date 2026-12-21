@@ -55,6 +55,12 @@ class ModelInfo:
     head_dim: int = 0              # {arch}.attention.key_length, else n_embd/n_head
     context_length: int | None = None
     has_mmproj: bool = False
+    # What the vision/audio file beside the model says it handles, read from that file's own typed flags
+    # (llama.cpp tools/mtmd/clip-impl.h: clip.has_vision_encoder / has_audio_encoder / has_gen_audio_encoder).
+    # His order 2026-12-21: «icons that show what a model can do? like text, voice, vision, listen, and multimodal».
+    mm_vision: bool = False        # takes pictures
+    mm_audio: bool = False         # takes sound
+    mm_speech: bool = False        # produces speech
     is_embedder: bool = False      # encoder arch: embeddings only, cannot chat
     is_reranker: bool = False      # encoder arch WITH cls head: scores (query, doc) pairs
     has_chat_template: bool = False   # GGUF carries a usable embedded template
@@ -134,7 +140,9 @@ def read_gguf_metadata(path: Path, max_kv: int = 4000) -> dict:
                       or key.endswith(".attention.head_count")
                       or key.endswith(".attention.key_length")
                       or key.endswith(".embedding_length")
-                      or key.startswith("general.sampling.")):
+                      or key.startswith("general.sampling.")
+                      or key in ("clip.has_vision_encoder", "clip.has_audio_encoder",
+                                 "clip.has_gen_audio_encoder")):
                     out[key] = val
             # Rerankers are encoder models WITH a classification head — the
             # typed marker is a cls.* tensor (exactly what llama.cpp keys rank
@@ -237,8 +245,22 @@ def _cached_metadata(p: Path, mtime: float, size: int) -> dict:
     return meta
 
 
+def _mm_flags(p: Path) -> dict:
+    """What one vision/audio file says it handles. A file with none of the flags is the older kind, which
+    is a vision file (the meaning has_mmproj has always had here)."""
+    try:
+        st = p.stat()
+    except OSError:
+        return {"vision": True, "audio": False, "speech": False}
+    meta = _cached_metadata(p, st.st_mtime, st.st_size)
+    keys = ("clip.has_vision_encoder", "clip.has_audio_encoder", "clip.has_gen_audio_encoder")
+    if not any(k in meta for k in keys):
+        return {"vision": True, "audio": False, "speech": False}
+    return {"vision": bool(meta.get(keys[0])), "audio": bool(meta.get(keys[1])), "speech": bool(meta.get(keys[2]))}
+
+
 def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
-              dir_has_mmproj: bool) -> ModelInfo | None:
+              dir_has_mmproj: bool, mm: dict | None = None) -> ModelInfo | None:
     try:
         st = p.stat()
         size = st.st_size
@@ -278,7 +300,9 @@ def _info_for(p: Path, root: Path, usable_vram_mb: int | None,
         architecture=arch, quant=quant, size_bytes=size, n_layers=n_layers,
         n_head_kv=n_head_kv, head_dim=head_dim,
         context_length=ctx,
-        has_mmproj=has_mmproj, is_embedder=arch in _EMBEDDER_ARCHS,
+        has_mmproj=has_mmproj, mm_vision=bool((mm or {}).get("vision")),
+        mm_audio=bool((mm or {}).get("audio")), mm_speech=bool((mm or {}).get("speech")),
+        is_embedder=arch in _EMBEDDER_ARCHS,
         is_reranker=bool(meta.get("_has_cls_head")),
         has_chat_template=int(meta.get("_chat_template_len", 0) or 0) > 40,
         fits_vram=fits,
@@ -292,16 +316,19 @@ def _scan_dir(root: Path, usable_vram_mb: int | None) -> list[ModelInfo]:
         return models
     try:
         ggufs = []
-        mmproj_dirs: set[Path] = set()
+        mmproj_dirs: dict[Path, dict] = {}
         for p in root.rglob("*.gguf"):
             if p.name.lower().startswith("mmproj"):
-                mmproj_dirs.add(p.parent)      # one dir pass, no per-file globbing
+                got = _mm_flags(p)             # one dir pass, no per-file globbing
+                had = mmproj_dirs.setdefault(p.parent, {"vision": False, "audio": False, "speech": False})
+                for k in had:
+                    had[k] = had[k] or got[k]
             else:
                 ggufs.append(p)
             if len(ggufs) > _MAX_GGUFS:
                 break
         for p in ggufs:
-            m = _info_for(p, root, usable_vram_mb, p.parent in mmproj_dirs)
+            m = _info_for(p, root, usable_vram_mb, p.parent in mmproj_dirs, mmproj_dirs.get(p.parent))
             if m:
                 models.append(m)
     except OSError:
