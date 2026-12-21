@@ -118,10 +118,24 @@ The flow you described, as a step-by-step wizard. Linux/Debian focus.
 5. **Install.** Run the install step: system deps via apt, clone the AdonisLLM
    repo, create the venv, build/link llama.cpp as needed, install a `systemd
    --user` unit, start it on :11500. Progress streams back line by line.
-6. **Enroll + auto-see.** The new install receives the Master's public identity
-   and is signed into the fleet; both instances register each other as peers, so
-   AdonisLLM sees the new install and the new install sees this one — their models
-   cross-surface on each other's Models page with no further setup.
+6. **Link this Server to Yourself.** Once the install is up and recognised,
+   AdonisLLM asks: *link this Server to Yourself?* Saying yes is what establishes
+   the **security-protocol hierarchy** — the new box is signed under your Master
+   identity (Phase 0), so it sits beneath you in the chain of trust, not as a
+   stranger. This is the enrollment step; nothing trusts the new machine until you
+   say yes.
+7. **Then stock it, no terminal.** Right after linking, the easy path is one more
+   button:
+   - **Scan machine** — scans the remote box for the models already on it.
+   - **Import** — same import steps as the local flow, but it imports into the
+     **remote's** `models/` repo **only** (nothing is pulled back to this machine).
+   - **Advanced** (a small hyperlink) — opens the same add-a-directory picker as
+     the local flow, but pointed at the remote box, so you choose exactly which
+     remote directories to pull from. Still **no terminal** anywhere in it — it
+     just works.
+8. **Auto-see.** Both instances register each other as peers, so AdonisLLM sees
+   the new install and the new install sees this one — their models cross-surface
+   on each other's Models page with no further setup.
 
 **Reuse / new:** the SSH-drives-a-remote-machine pattern already exists in the
 remote engine (start a child over SSH, copy files over the home network,
@@ -154,13 +168,37 @@ a first-class button:
 
 ---
 
+## Phase 5 — The notifications bell (and its open API)
+
+Long jobs — a fleet install, a big Import, a model transfer — take a while, so
+AdonisLLM says so up front and then tracks them in a **notification bell at the
+top of the console with a number badge** for major executions. (What else earns a
+notification we settle later; install / import / transfer are the first ones.)
+
+**The bell is an open API, not just a widget.** Both the user *and the local
+model* can post to it and read from it, so a model building something can raise
+its own notifications and watch for job completion — useful while developing. That
+means the bell is a defined capability, surfaced two ways:
+
+- in the **Starter ProSys**, so a model dropped into a fresh project already knows
+  the notify API is there, and
+- in the **shared tools**, so any project can call it.
+
+This lines up with the starter-tools / living-webserver / Starter-ProSys direction
+already on the table (tools as plain Python files under `projects/<name>/tools/`,
+cards built from the function itself, `/v1` staying OpenAI-compatible): the notify
+API is one of those shared tools.
+
+---
+
 ## Build order
 
 0. Master account + crypto root.
 1. Model locations + Import (local).
 2. Peer model auto-surface (generalise remote).
-3. Fleet install wizard (Debian/Linux).
+3. Fleet install wizard (Debian/Linux) — link-to-Self + remote Scan/Import/Advanced.
 4. Encrypted model send/retrieve.
+5. Notifications bell + its open API, defined in the Starter ProSys and shared tools.
 
 Each phase is presented in plain English before it is built, and nothing that
 could break an existing path (LM Studio, ollama, a running model) ships without
