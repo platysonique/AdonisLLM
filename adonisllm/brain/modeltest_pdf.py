@@ -249,6 +249,10 @@ def _scores(s: dict) -> str:
     per = s.get("seconds_per_item")
     tiles.append(_tile("Time", "–" if per is None else f"{per:g} s",
                        f'per item · {_n(s.get("completion_tokens"))} tokens written'))
+    tps = s.get("tokens_per_second")      # his order 2026-12-21: the model's speed, averaged over the run
+    tiles.append(_tile("Speed", "–" if tps is None else f"{tps:g}",
+                       "not measured in this run" if tps is None else
+                       f'tokens a second, averaged · {_n(s.get("speed_tokens"))} tokens in {s.get("speed_seconds"):g} s of writing'))
     out += f'<table width="100%" cellspacing="6" cellpadding="6" border="0"><tr>{"".join(tiles)}</tr></table>'
     return out
 

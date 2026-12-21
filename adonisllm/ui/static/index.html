@@ -813,6 +813,7 @@ function mtScores(s){
       ${mtTile("Actions",s.action_pct==null?"–":s.action_pct+"%",`${s.wrong_actions} wrong action${s.wrong_actions===1?"":"s"} taken${s.action_first_try_pct==null?"":` · first try ${s.action_first_try_pct}% · ${s.no_call_refusals||0} refused for no tool call`}`)}
       ${mtTile("Format kept",s.format_pct==null?"–":s.format_pct+"%","answer line, sources, clean tool calls")}
       ${mtTile("Time",`${s.seconds_per_item}s`,`per item · ${(s.completion_tokens||0).toLocaleString()} tokens written`)}
+      ${mtTile("Speed",s.tokens_per_second==null?"–":`${s.tokens_per_second}`,s.tokens_per_second==null?"not measured in this run":`tokens a second, averaged · ${(s.speed_tokens||0).toLocaleString()} tokens in ${s.speed_seconds}s of writing`)}
     </div>
     <div style="display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;margin-top:16px;align-items:start">
       <div class="card"><div class="sect">Compatibility</div>${mtRadar(s.skills||[])}</div>
