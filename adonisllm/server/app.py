@@ -312,6 +312,15 @@ def create_app() -> FastAPI:
     # --- UI -------------------------------------------------------------
     _ui_index = Path(__file__).resolve().parent.parent / "ui" / "static" / "index.html"
 
+    # The console as proposed 2026-12-21, beside the one in use, so he can try it before anything is
+    # replaced («i need to see it close to working order...»). Same server, same data, its own file.
+    _ui_next = _ui_index.parent / "next.html"
+
+    @app.get("/ui/next")
+    async def ui_next():
+        return FileResponse(_ui_next, media_type="text/html",
+                            headers={"Cache-Control": "no-store, must-revalidate"})
+
     @app.get("/ui")
     async def ui():
         # no-store: the console is edited in place and a cached copy silently
@@ -980,6 +989,63 @@ def create_app() -> FastAPI:
             }
         return {"folds": out}
 
+    @app.get("/admin/network/find")
+    async def network_find(port: int | None = None):
+        """Other AdonisLLM installs on the networks this machine is on (his order 2026-12-21: «i also
+        want it to be able to find another install of itself on a network. so that we can make remote
+        usage easily accessible to anyone.»). server/lan.py says how."""
+        from . import lan as _lan
+        return await _lan.find(port or get_settings().port)
+
+    @app.get("/admin/network/here")
+    async def network_here():
+        """How another device reaches THIS install: its address on each network it is on."""
+        from . import lan as _lan
+        st = get_settings()
+        out = await _lan.here(st.port, st.host)
+        out["key_needed"] = bool(st.api_keys)
+        return out
+
+    @app.post("/admin/engines/{name}/role")
+    async def engine_role(name: str, body: dict = Body(default={})):
+        """Change a RUNNING model's ProSys or memory bank without starting it again (his words 2026-12-21:
+        «some stuff that should be easily accessible... isnt. like changing prosys projects»). Until now
+        both were set only by the Start dialog (_apply_prefs), so a change meant a reload. `prosys` /
+        `memory`: the new one, "none" for none; a key left out is left as it is. `as`: which of the
+        model's names the ProSys is for, when it answers to several; left out, it is for all of them.
+        This changes what the model runs with NOW; what it starts with next time stays as saved."""
+        try:
+            eng = get_engine(name)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {name!r}") from None
+        if not eng.loaded_model:
+            raise HTTPException(status_code=409, detail="nothing is running there")
+        body = body or {}
+        if "prosys" in body:
+            want = _none(body.get("prosys")) or None
+            if want and not prompt_projects.get_project(want):
+                raise HTTPException(status_code=404, detail=f"there is no ProSys named {want!r}")
+            by = dict(getattr(eng, "prosys_by_name", None) or {})
+            one = str(body.get("as") or "").strip()
+            if one and by:
+                if one not in by:
+                    raise HTTPException(status_code=404, detail=f"this model does not answer to {one!r}")
+                by[one] = want
+                if one == (getattr(eng, "serving_id", None) or one):
+                    eng.prosys = want
+            else:
+                by = {n: want for n in by}
+                eng.prosys = want
+            eng.prosys_by_name = by or None
+        if "memory" in body:
+            want = _none(body.get("memory")) or None
+            if want and not memory_stores.store_exists(want):
+                raise HTTPException(status_code=404, detail=f"there is no memory bank named {want!r}")
+            eng.memory_store = want
+        return {"engine": eng.name, "prosys": getattr(eng, "prosys", None),
+                "prosys_by_name": getattr(eng, "prosys_by_name", None),
+                "memory_store": getattr(eng, "memory_store", None)}
+
     @app.post("/admin/engines/{name}/clear_context")
     async def clear_context(name: str):
         """Start the conversation over WITHOUT reloading the model.
@@ -1135,6 +1201,15 @@ def create_app() -> FastAPI:
     async def modeltest_history():
         from ..brain import modeltest as _mt
         return {"runs": _mt.history()}
+
+    @app.get("/admin/modeltest/run")
+    async def modeltest_run(file: str):
+        """One saved run, whole, by its file name: what the Tests page opens from its list of past runs."""
+        from ..brain import modeltest as _mt, modeltest_pdf as _pdf
+        job, why = _pdf.job_for(_mt, file)
+        if job is None:
+            raise HTTPException(404, why)
+        return {"result": job}
 
     @app.get("/admin/modeltest/pdf")
     async def modeltest_pdf(file: str | None = None, model_file: str | None = None, model: str | None = None,
