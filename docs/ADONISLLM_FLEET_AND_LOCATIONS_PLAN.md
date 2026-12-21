@@ -111,6 +111,22 @@ a peer, once enrolled, is just another location in the list — no extra step.
 
 ## Phase 3 — Painless fleet install over the LAN (the advanced section, non-Tailscale)
 
+**This lives in Settings as its own section: "Remote Setup."** It is the friendly
+front door to everything in Phase 3 / 3b, written so a newbie never hits a wall.
+The opening gate is one question with three ways forward — all of them move on:
+
+- **"Have SSH installed?"  → Click Next.** Straight into picking a machine.
+- **"Don't?  → Here's a checklist."** The copy-paste SSH prerequisites (install
+  openssh-server, enable it, a way in, reachable on the chosen network) — plain
+  text, opened in the File Manager, copy-paste easy.
+- **"Not sure?  → Click Next anyway and we'll see how far we get."** The wizard
+  tries, proves what it can at Connect, and if something's missing it hands back the
+  exact checklist for just that piece. Either way we've got you covered.
+
+Tone: friendly and helpful throughout — no jargon walls, no dead ends, every "no"
+or "not sure" still has a next step.
+
+
 The flow you described, as a step-by-step wizard. Linux/Debian focus.
 
 1. **Scan the network.** A ping/ARP sweep of the local subnet lists live hosts;
