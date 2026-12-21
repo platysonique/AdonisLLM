@@ -42,6 +42,8 @@ from __future__ import annotations
 
 import base64
 import copy
+import math
+import re
 from pathlib import Path
 
 from ..config import ROOT
@@ -57,11 +59,46 @@ EXTRA_SKILLS = [
 
 # ====================================================================== the working tools
 
+# Plain rounding the calculator knows (2026-12-20: it refused round() and int(), so a model spent its calls
+# trying to round a fare to the penny). round = nearest, an exact half up (as the fare notes round);
+# round(x, n) keeps n decimals. floor / rounddown / int / trunc = down, ceil / roundup = up.
+def _round_half_up(x: float, n: float = 0) -> float:
+    q = 10 ** int(n)
+    return math.floor(x * q + 0.5 + 1e-9) / q
+
+
+ROUNDERS = {
+    "round": _round_half_up,
+    "int": lambda x: float(math.trunc(x)), "trunc": lambda x: float(math.trunc(x)),
+    "floor": lambda x: float(math.floor(x + 1e-9)), "rounddown": lambda x: float(math.floor(x + 1e-9)),
+    "ceil": lambda x: float(math.ceil(x - 1e-9)), "ceiling": lambda x: float(math.ceil(x - 1e-9)),
+    "roundup": lambda x: float(math.ceil(x - 1e-9)),
+}
+
+
 def _num_tokens(expr: str) -> list:
-    toks, i, s = [], 0, str(expr or "").replace(",", "").replace("×", "*").replace("÷", "/")
+    s = str(expr or "").replace("×", "*").replace("÷", "/")
+    s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)   # 1,991.90 -> 1991.90; a comma between arguments stays
+    toks, i = [], 0
     while i < len(s):
         c = s[i]
         if c.isspace():
+            i += 1
+        elif c.isalpha():
+            j = i
+            while j < len(s) and (s[j].isalpha() or s[j] == "_"):
+                j += 1
+            word = s[i:j].lower().replace("_", "")
+            if word == "math" and s[j:j + 1] == ".":     # math.floor(x) is read as floor(x)
+                i = j + 1
+                continue
+            if word not in ROUNDERS:
+                raise ValueError(f"the calculator does not know {s[i:j]!r}; it knows + - * / ( ) ^ % and "
+                                 f"round, floor, ceil, int")
+            toks.append(("fn", word))
+            i = j
+        elif c == ",":
+            toks.append(",")
             i += 1
         elif c.isdigit() or c == ".":
             j = i
@@ -92,7 +129,24 @@ def calculate(expr: str) -> float:
 
     def atom():
         t = peek()
-        if t == "(":
+        if isinstance(t, tuple):
+            take()
+            if take() != "(":
+                raise ValueError(f"{t[1]} needs brackets, e.g. {t[1]}(121.25)")
+            args = [add()]
+            while peek() == ",":
+                take()
+                args.append(add())
+            if take() != ")":
+                raise ValueError("a bracket is not closed")
+            fn = ROUNDERS[t[1]]
+            if len(args) == 2 and t[1] == "round":
+                v = fn(args[0], args[1])
+            elif len(args) == 1:
+                v = fn(args[0])
+            else:
+                raise ValueError(f"{t[1]} takes one number" + (" (or a number and decimals)" if t[1] == "round" else ""))
+        elif t == "(":
             take()
             v = add()
             if take() != ")":
@@ -306,7 +360,9 @@ def _fn(name, desc, props, required):
 
 CALCULATOR = _fn("calculator", "Work out arithmetic exactly. Use + - * / ( ) and ^ for powers. % after a number "
                                "divides that number by 100 (7.5% = 0.075): write 1000*(1-7.5%) for \"7.5% off\", "
-                               "not 1000-7.5%.",
+                               "not 1000-7.5%. Rounding: round(x) to the nearest whole number (an exact half "
+                               "rounds up), round(x, 2) to 2 decimals, floor(x) down, ceil(x) up; int(x) drops "
+                               "the decimals.",
                  {"expression": {"type": "string", "description": "e.g. (12*3.5)+4"}}, ["expression"])
 
 OFFICE_TOOLS = [
