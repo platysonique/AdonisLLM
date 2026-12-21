@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config import ROOT
+from . import vault
 
 _OPEN, _CLOSE = "[[", "]]"
 _MAX_DEPTH = 16                    # a network, not an infinite regress
@@ -73,23 +75,180 @@ def create_project(name: str) -> dict:
     return {"name": d.name, "refs": [], "has_system": True}
 
 
+# A LOCKED PROSYS NOTE (his order 2026-12-21: «i want prosys notes able to be locked and encrypted as well»).
+# Any note, the starter included, can carry its own password. Its file then holds only a sealed copy
+# (brain/vault.py). The key is held in memory from unlock until lock or until the server stops.
+# While a note is LOCKED nobody reads it: not the console, and not a model, which is handed the plain
+# sentence LOCKED_TEXT in its place, so it is told the truth instead of silently missing a part. The
+# project reports which notes are locked, and the console says so for a running model.
+# Every reader and writer of a note file goes through _page_text / _page_put, so there is one place
+# where sealed and plain are told apart.
+_SEAL_MARK = "~adonisllm-sealed-note-v1~"
+LOCKED_TEXT = ("(This ProSys note is locked: its password has not been given since the server started, "
+               "so what it says is not available.)")
+_AAD = b"adonisllm-prosys-note"
+_SAID_LOCKED: dict[str, float] = {}
+
+
+def _note_name(page: Path) -> str:
+    return "SYSTEM" if page.name == "system.md" else page.stem
+
+
+def _note_scope(project: str, note: str) -> str:
+    return f"note:{_safe(project)}/{note}"
+
+
+def _sealed(raw: str) -> tuple[bytes, bytes, bytes] | None:
+    """(salt, check, sealed copy) when the file holds a sealed note, else None."""
+    if not raw.startswith(_SEAL_MARK):
+        return None
+    import base64
+    lines = raw.split("\n")
+    try:
+        return bytes.fromhex(lines[1].strip()), bytes.fromhex(lines[2].strip()), base64.b64decode(lines[3].strip())
+    except (IndexError, ValueError):
+        raise ValueError("a sealed note's file is damaged") from None
+
+
+def _write_sealed(page: Path, salt: bytes, chk: bytes, key: bytes, text: str) -> None:
+    import base64
+    blob = vault.seal(key, text.encode("utf-8"), _AAD)
+    page.write_text(f"{_SEAL_MARK}\n{salt.hex()}\n{chk.hex()}\n{base64.b64encode(blob).decode('ascii')}\n")
+
+
+def _page_state(project: str, page: Path) -> str | None:
+    """None = a plain note, "open" = sealed and unlocked, "locked" = sealed and not unlocked."""
+    if not page.exists() or _sealed(page.read_text()) is None:
+        return None
+    return "open" if vault.held(_note_scope(project, _note_name(page))) is not None else "locked"
+
+
+def _page_text(project: str, page: Path) -> str:
+    """What a note says. A locked one says LOCKED_TEXT."""
+    raw = page.read_text()
+    parts = _sealed(raw)
+    if parts is None:
+        return raw
+    key = vault.held(_note_scope(project, _note_name(page)))
+    if key is None:
+        return LOCKED_TEXT
+    return vault.unseal(key, parts[2], _AAD).decode("utf-8")
+
+
+def _page_put(project: str, page: Path, text: str) -> None:
+    """Write a note. A sealed one stays sealed; a locked one cannot be written (vault.Locked)."""
+    parts = _sealed(page.read_text()) if page.exists() else None
+    if parts is None:
+        page.write_text(text)
+        return
+    key = vault.held(_note_scope(project, _note_name(page)))
+    if key is None:
+        raise vault.Locked(f"the note {_note_name(page)!r} is locked: unlock it first")
+    _write_sealed(page, parts[0], parts[1], key, text)
+
+
+def note_locks(project: str) -> dict:
+    """Which notes of a ProSys carry a password, and which of those are locked right now."""
+    out = {"locked": [], "open": []}
+    for page in _pages(project):
+        st = _page_state(project, page)
+        if st:
+            out[st].append(_note_name(page))
+    return out
+
+
+def _need_open(project: str) -> None:
+    """Links run through every note, so renaming, replacing, moving or retiring one has to be able to read
+    and rewrite all of them. With a note locked that would leave a wire behind that nobody can see."""
+    locked = note_locks(project)["locked"]
+    if locked:
+        raise vault.Locked("unlock " + ", ".join(locked) + " first: this change has to follow the links in every note")
+
+
+def _note_page(project: str, note: str) -> Path:
+    d = _root() / _safe(project)
+    page = d / "system.md" if note in ("", SYSTEM_NODE) else d / "refs" / f"{_safe(note)}.md"
+    if not page.exists():
+        raise FileNotFoundError(f"there is no note called {note!r}")
+    return page
+
+
+def note_protect(project: str, note: str, password: str) -> dict:
+    page = _note_page(project, note)
+    raw = page.read_text()
+    if _sealed(raw) is not None:
+        raise ValueError("this note already has a password")
+    salt = vault.new_salt()
+    key = vault.key_from(password, salt)
+    _write_sealed(page, salt, vault.check_blob(key), key, raw)
+    vault.hold(_note_scope(project, _note_name(page)), key)
+    return note_locks(project)
+
+
+def _note_key(project: str, page: Path, password: str) -> tuple[bytes, tuple]:
+    parts = _sealed(page.read_text())
+    if parts is None:
+        raise ValueError("this note has no password")
+    key = vault.key_from(password, parts[0])
+    if not vault.right_key(key, parts[1]):
+        raise vault.WrongPassword("that password does not open this note")
+    return key, parts
+
+
+def note_unlock(project: str, note: str, password: str) -> dict:
+    page = _note_page(project, note)
+    key, _parts = _note_key(project, page, password)
+    vault.hold(_note_scope(project, _note_name(page)), key)
+    return note_locks(project)
+
+
+def note_lock(project: str, note: str) -> dict:
+    page = _note_page(project, note)
+    vault.drop(_note_scope(project, _note_name(page)))
+    return note_locks(project)
+
+
+def note_unprotect(project: str, note: str, password: str) -> dict:
+    page = _note_page(project, note)
+    key, parts = _note_key(project, page, password)
+    page.write_text(vault.unseal(key, parts[2], _AAD).decode("utf-8"))
+    vault.drop(_note_scope(project, _note_name(page)))
+    return note_locks(project)
+
+
 def get_project(name: str) -> dict | None:
     d = _root() / _safe(name)
     if not d.is_dir():
         return None
-    refs = {}
+    refs, sealed = {}, {}
     if (d / "refs").exists():
         for p in sorted((d / "refs").glob("*.md")):
-            refs[p.stem] = p.read_text()
-    system = (d / "system.md").read_text() if (d / "system.md").exists() else ""
-    return {"name": d.name, "system": system, "refs": refs}
+            refs[p.stem] = _page_text(name, p)
+            st = _page_state(name, p)
+            if st:
+                sealed[p.stem] = st
+    system = ""
+    if (d / "system.md").exists():
+        system = _page_text(name, d / "system.md")
+        st = _page_state(name, d / "system.md")
+        if st:
+            sealed["SYSTEM"] = st
+    locked = sorted(k for k, v in sealed.items() if v == "locked")
+    if locked:
+        now = time.time()
+        if now - _SAID_LOCKED.get(d.name, 0) > 60:
+            _SAID_LOCKED[d.name] = now
+            logging.getLogger("adonisllm").warning(
+                "ProSys %r has %d LOCKED note(s): %s. A model using it is told they are locked instead of "
+                "being given them. Unlock them in the console (ProSys).", d.name, len(locked), ", ".join(locked))
+    return {"name": d.name, "system": system, "refs": refs, "sealed": sealed}
 
 
 def save_system(project: str, text: str) -> None:
     d = _root() / _safe(project)
     if not d.is_dir():
         raise FileNotFoundError(f"project {project!r} does not exist")
-    (d / "system.md").write_text(text)
+    _page_put(project, d / "system.md", text)
 
 
 SYSTEM_NODE = "SYSTEM"
@@ -120,11 +279,15 @@ def save_ref(project: str, ref: str, content: str,
         raise FileNotFoundError(f"project {project!r} does not exist")
     d.mkdir(exist_ok=True)
     name = _safe(ref)
+    if parent is not None:                 # checked BEFORE anything is written: a refusal leaves nothing behind
+        above = d.parent / "system.md" if parent in ("", SYSTEM_NODE) else d / f"{_safe(parent)}.md"
+        if above.exists() and _page_state(project, above) == "locked":
+            raise vault.Locked(f"the note {_note_name(above)!r} is locked: unlock it to hang something under it")
     body = (content or "").strip()
     definition = (definition or "").strip()
     if definition:
         body = f"{definition}\n\n{body}".strip()
-    (d / f"{name}.md").write_text(body + "\n")
+    _page_put(project, d / f"{name}.md", body + "\n")
 
     linked_to = None
     if parent is not None:
@@ -166,7 +329,9 @@ def _link_into(project: str, parent: str, ref: str,
         path = d / "refs" / f"{_safe(parent)}.md"
     if not path.exists():
         return None
-    text = path.read_text()
+    if _page_state(project, path) == "locked":
+        raise vault.Locked(f"the note {_note_name(path)!r} is locked: unlock it to hang something under it")
+    text = _page_text(project, path)
     token = f"{_OPEN}{ref}{_CLOSE}"
     if token in text:
         return parent or SYSTEM_NODE
@@ -177,11 +342,11 @@ def _link_into(project: str, parent: str, ref: str,
             named = links(line)
             if len(named) >= 2 and any(n.split("-", 1)[0] == family for n in named):
                 lines[i] = line.rstrip() + f" · {token}"        # it joins its own kind, where the eye lands
-                path.write_text("\n".join(lines) + "\n")
+                _page_put(project, path, "\n".join(lines) + "\n")
                 return parent or SYSTEM_NODE
     line = token + (f" — {definition}" if definition else "")
     joiner = "" if text.endswith("\n") or not text else "\n"
-    path.write_text(f"{text}{joiner}\n{line}\n")
+    _page_put(project, path, f"{text}{joiner}\n{line}\n")
     return parent or SYSTEM_NODE
 
 
@@ -193,17 +358,18 @@ def _pages(project: str) -> list[Path]:
 
 def _unlink_everywhere(project: str, name: str) -> list[str]:
     """Take every [[name]] out of whatever points at it, separator and all. Returns the pages changed."""
+    _need_open(project)
     token = f"{_OPEN}{name}{_CLOSE}"
     changed: list[str] = []
     for page in _pages(project):
         if not page.exists() or page.name == f"{name}.md":
             continue
-        text = page.read_text()
+        text = _page_text(project, page)
         if token not in text:
             continue
         for pattern in (f" · {token}", f"{token} · ", token):
             text = text.replace(pattern, "")
-        page.write_text("\n".join(ln.rstrip() for ln in text.splitlines()) + "\n")
+        _page_put(project, page, "\n".join(ln.rstrip() for ln in text.splitlines()) + "\n")
         changed.append(page.stem)
     return changed
 
@@ -268,12 +434,13 @@ def retire_ref(project: str, ref: str) -> dict:
 def _repoint(project: str, old: str, new: str) -> list[str]:
     """Every [[old]] becomes [[new]], and every `old` a page names in prose becomes `new`. In the page
     `new` itself a link to `old` is taken out, not turned into a link to itself. Returns the pages changed."""
+    _need_open(project)
     tok_old, tok_new = f"{_OPEN}{old}{_CLOSE}", f"{_OPEN}{new}{_CLOSE}"
     changed: list[str] = []
     for page in _pages(project):
         if not page.exists():
             continue
-        text = was = page.read_text()
+        text = was = _page_text(project, page)
         if page.parent.name == "refs" and page.stem == new:
             for pattern in (f" · {tok_old}", f"{tok_old} · ", tok_old):
                 text = text.replace(pattern, "")
@@ -281,7 +448,7 @@ def _repoint(project: str, old: str, new: str) -> list[str]:
             text = text.replace(tok_old, tok_new)
         text = text.replace(f"`{old}`", f"`{new}`")
         if text != was:
-            page.write_text(text if text.endswith("\n") else text + "\n")
+            _page_put(project, page, text if text.endswith("\n") else text + "\n")
             changed.append(page.stem)
     return changed
 
@@ -301,8 +468,13 @@ def rename_ref(project: str, ref: str, to: str) -> dict:
         return {"renamed": None, "why": "that is the name it already has"}
     if new == SYSTEM_NODE or new in (proj.get("refs") or {}):
         return {"renamed": None, "why": f"there is already a note called {new!r}"}
+    _need_open(project)
     d = _root() / _safe(project) / "refs"
     (d / f"{old}.md").rename(d / f"{new}.md")
+    carried = vault.held(_note_scope(project, old))          # a sealed note keeps its key under its new name
+    if carried is not None:
+        vault.hold(_note_scope(project, new), carried)
+        vault.drop(_note_scope(project, old))
     pages = _repoint(project, old, new)
     lay = get_layout(project)
     if old in lay["pos"]:

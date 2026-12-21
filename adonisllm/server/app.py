@@ -2617,6 +2617,11 @@ def create_app() -> FastAPI:
     from ..brain import vault as _vault
     from ..brain import threads as chat_threads
 
+    @app.exception_handler(_vault.Locked)
+    async def _locked_answer(_request, ex):
+        """Any door that meets something locked answers the same way: 423, with the reason in words."""
+        return JSONResponse(status_code=423, content={"detail": str(ex)})
+
     def _locks(fn, *args):
         try:
             return fn(*args)
@@ -2696,6 +2701,29 @@ def create_app() -> FastAPI:
     @app.post("/admin/threads/{tid}/unprotect")
     async def threads_unprotect(tid: str, body: dict = Body(...)):
         return await run_in_threadpool(_locks, chat_threads.unprotect, tid, _pw(body))
+
+    @app.get("/admin/projects/{name}/locks")
+    async def projects_note_locks(name: str):
+        """Which notes of this ProSys carry a password, and which are locked right now."""
+        if not prompt_projects.get_project(name):
+            raise HTTPException(status_code=404, detail=f"there is no ProSys named {name!r}")
+        return prompt_projects.note_locks(name)
+
+    @app.post("/admin/projects/{name}/notes/{ref}/protect")
+    async def projects_note_protect(name: str, ref: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, prompt_projects.note_protect, name, ref, _pw(body))
+
+    @app.post("/admin/projects/{name}/notes/{ref}/unlock")
+    async def projects_note_unlock(name: str, ref: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, prompt_projects.note_unlock, name, ref, _pw(body))
+
+    @app.post("/admin/projects/{name}/notes/{ref}/lock")
+    async def projects_note_lock(name: str, ref: str):
+        return _locks(prompt_projects.note_lock, name, ref)
+
+    @app.post("/admin/projects/{name}/notes/{ref}/unprotect")
+    async def projects_note_unprotect(name: str, ref: str, body: dict = Body(...)):
+        return await run_in_threadpool(_locks, prompt_projects.note_unprotect, name, ref, _pw(body))
 
     @app.post("/admin/locks/lock_all")
     async def locks_lock_all():

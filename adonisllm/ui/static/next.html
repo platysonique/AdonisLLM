@@ -1402,11 +1402,16 @@ async function bankUnprotect(){
 /* a running model whose memory bank is locked is running WITHOUT its memories: say so on every page */
 async function paintLockWarn(){
   const el=$("lockwarn");if(!el)return;
+  let notes="";
+  for(const e of loadedEngines().filter(x=>x.prosys)){
+    let l;try{l=await J("/admin/projects/"+encodeURIComponent(e.prosys)+"/locks")}catch(ex){continue}
+    if((l.locked||[]).length)notes+=`<button class="sm" onclick="openProSys('${a(e.prosys)}')" style="border-color:var(--redEdge);color:var(--red);background:var(--redBg)"
+      title="unlock on the ProSys map: ${h(l.locked.join(", "))}">🔒 ${l.locked.length} locked note${l.locked.length===1?"":"s"} in ${h(e.prosys)}: ${h(servingNames(e))} is not given ${l.locked.length===1?"it":"them"}</button>`}
   const used=loadedEngines().filter(e=>e.memory_store);
-  if(!used.length){el.innerHTML="";return}
-  let st=[];try{st=(await J("/admin/stores")).stores||[]}catch(e){return}
+  if(!used.length){el.innerHTML=notes;return}
+  let st=[];try{st=(await J("/admin/stores")).stores||[]}catch(e){el.innerHTML=notes;return}
   const bad=used.map(e=>({e,s:st.find(x=>x.name===e.memory_store)})).filter(x=>x.s&&x.s.locked);
-  el.innerHTML=bad.map(x=>`<button class="sm" onclick="BANK='${a(x.s.name)}';go('memory')" style="border-color:var(--redEdge);color:var(--red);background:var(--redBg)"
+  el.innerHTML=notes+bad.map(x=>`<button class="sm" onclick="BANK='${a(x.s.name)}';go('memory')" style="border-color:var(--redEdge);color:var(--red);background:var(--redBg)"
     title="unlock it on the Memory page">🔒 ${h(x.s.name)} is locked: ${h(servingNames(x.e))} is not remembering${x.s.missed?` (${x.s.missed} not recorded)`:""}</button>`).join("")}
 
 /* ---------- SETTINGS (his words 2026-12-21: «we'll need a settings cog of course», «we can put neat things
@@ -1529,8 +1534,9 @@ function edges(txt){const out=[];let p=0;const s=String(txt||"");
 
 function nodes(){
   if(!DOC)return {};
-  const n={SYSTEM:{content:DOC.system||"",sys:true}};
-  for(const k in (DOC.refs||{}))n[k]={content:DOC.refs[k]};
+  const sl=DOC.sealed||{};
+  const n={SYSTEM:{content:DOC.system||"",sys:true,sealed:sl.SYSTEM||""}};
+  for(const k in (DOC.refs||{}))n[k]={content:DOC.refs[k],sealed:sl[k]||""};
   for(const k in {...n})for(const e of edges(n[k].content))if(!n[e])n[e]={content:"",ghost:true};
   return n}
 
@@ -1652,7 +1658,8 @@ function paintMap(){
       (hi?(hi.to===k?" hi":hi.from===k?"":" dim"):"");
     el.style.left=p.x+"px";el.style.top=p.y+"px";
     const first=(n.content||"").split("\n").filter(x=>x.trim())[0]||"";
-    el.innerHTML=`<b>${n.sys?"⌂ SYSTEM":h(k)}</b><span>${n.ghost?"linked but never written":h(first.slice(0,46))}</span>`;
+    const lk=n.sealed==="locked"?"🔒 ":n.sealed==="open"?"🔓 ":"";
+    el.innerHTML=`<b>${lk}${n.sys?"⌂ SYSTEM":h(k)}</b><span>${n.ghost?"linked but never written":n.sealed==="locked"?"locked: its password is needed":h(first.slice(0,46))}</span>`;
     nodeHands(el,k,n);
     f.appendChild(el);NET.hh[k]=el.offsetHeight||58}
   drawWires()}
@@ -1697,6 +1704,15 @@ function paintRefChips(k){
 
 function editNode(k,n){
   const sys=!!n.sys;
+  if(n.sealed==="locked"){$("netedit").innerHTML=`
+    <div class="sect">${sys?"The starter":"A piece of "+h(CURPRO)}</div>
+    <h2 style="font-size:17px;margin-top:10px">🔒 ${h(sys?"SYSTEM":k)} is locked</h2>
+    <p class="dim" style="margin-top:8px;line-height:1.6;font-size:13.5px">Nobody can read or change it until its password is given.
+      <b style="color:var(--red)">A model using this ProSys is told this note is locked instead of being given what it says.</b>
+      Renaming, replacing, moving or deleting any note here also waits, because those follow the links inside every note.</p>
+    <div class="row" style="margin-top:12px"><label for="notepw" style="position:absolute;width:1px;height:1px;overflow:hidden">Password</label>
+      <input id="notepw" type="password" placeholder="password" style="flex:1 1 auto;min-width:0" autocomplete="off" onkeydown="if(event.key==='Enter')noteUnlock('${a(k)}',this.value)">
+      <button class="sm primary" onclick="noteUnlock('${a(k)}',$('notepw').value)">Unlock</button></div>`;return}
   $("netedit").innerHTML=`
     <div class="sect">${sys?"The starter":"A piece of "+h(CURPRO)}</div>
     <label for="enname" style="display:block;margin:12px 0 5px;font-weight:600">Name</label>
@@ -1709,6 +1725,9 @@ function editNode(k,n){
       <button onclick="netAddHere()">＋ Add Ref here</button>
       ${sys?"":`<button class="danger sm" onclick="delRef('${a(k)}')">Delete</button>`}
     </div>
+    ${DOC.sealed===undefined?"":`<div class="row" style="margin-top:9px">${n.sealed==="open"?`<span class="faint">🔓 has a password, open right now</span>
+        <button class="sm" onclick="noteLock('${a(k)}')">Lock now</button><button class="sm" onclick="noteUnprotect('${a(k)}')">Take the password off</button>`
+      :`<button class="sm" onclick="noteProtect('${a(k)}')" title="seal this note with a password">Put a password on it</button>`}</div>`}
     <div class="sect" style="margin-top:18px">References in this note</div>
     <div id="enrefs" style="margin-top:9px"></div>
     <div class="faint" style="margin-top:6px;line-height:1.5">
@@ -1780,11 +1799,31 @@ async function reloadPro(){
 /* on a note: rename, delete, replace */
 function nodeMenu(ev,k,n){
   ev.preventDefault();CTXK=k;CTXXY=[ev.clientX,ev.clientY];
-  if(n.sys)return ctxOpen(...CTXXY,`<div class="hd" style="max-width:240px;line-height:1.5">SYSTEM is the starter. It cannot be renamed, deleted or replaced.</div>`);
+  const lockItems=(DOC.sealed===undefined||n.ghost)?"":n.sealed==="locked"?`<div class="it" onclick="ctxClose();noteUnlock(CTXK)">Unlock</div>`
+    :n.sealed==="open"?`<div class="it" onclick="ctxClose();noteLock(CTXK)">Lock now</div><div class="it" onclick="ctxClose();noteUnprotect(CTXK)">Take the password off</div>`
+    :`<div class="it" onclick="ctxClose();noteProtect(CTXK)">Put a password on it</div>`;
+  if(n.sys)return ctxOpen(...CTXXY,`<div class="hd" style="max-width:240px;line-height:1.5">SYSTEM is the starter. It cannot be renamed, deleted or replaced.</div>`+lockItems);
   ctxOpen(...CTXXY,`<div class="hd">${h(k)}${n.ghost?" · linked but never written":""}</div>`+
     (n.ghost?"":`<div class="it" onclick="ctxRename()">Rename</div>
        <div class="it" onclick="ctxClose();delRef(CTXK)">Delete</div>`)+
-    `<div class="it" onclick="ctxReplace()">Replace</div>`)}
+    `<div class="it" onclick="ctxReplace()">Replace</div>`+lockItems)}
+/* ---------- a password on a ProSys note (his order 2026-12-21: «i want prosys notes able to be locked and
+   encrypted as well») ---------- */
+async function noteDo(k,what,body,said){
+  try{await POST("/admin/projects/"+encodeURIComponent(CURPRO)+"/notes/"+encodeURIComponent(k)+"/"+what,body||{});
+    DOC=await J("/admin/projects/"+encodeURIComponent(CURPRO));paintNet();paintLockWarn();if(said)notice(said)}
+  catch(e){notice("Not done: "+e.message,true)}}
+async function noteProtect(k){
+  const pw=await ask({title:`Put a password on ${k}`,text:`What this note says is sealed with this password. While it is locked, a model using this ProSys is told the note is locked instead of being given it, and no note here can be renamed, replaced, moved or deleted. ${LOSTPW}`,
+    label:"Password",label2:"The same password again",password:true,ok:"Seal it"});if(!pw)return;
+  noteDo(k,"protect",{password:pw},`${k} now has a password. It stays open until you press Lock now or the server stops.`)}
+async function noteUnlock(k,pw){
+  if(!pw)pw=await ask({title:`Unlock ${k}`,text:"Type the password it was locked with.",label:"Password",password:true,ok:"Unlock"});
+  if(pw)noteDo(k,"unlock",{password:pw})}
+function noteLock(k){noteDo(k,"lock",{},`${k} is locked.`)}
+async function noteUnprotect(k){
+  const pw=await ask({title:`Take the password off ${k}`,text:"It will be kept as plain text again.",label:"Its password",password:true,ok:"Take it off"});
+  if(pw)noteDo(k,"unprotect",{password:pw},`The password is off ${k}.`)}
 function ctxRename(){
   ctxOpen(...CTXXY,`<div class="hd">Rename ${h(CTXK)}</div><div class="form">
     <label for="ctxname" style="position:absolute;width:1px;height:1px;overflow:hidden">New name</label>
