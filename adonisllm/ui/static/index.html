@@ -279,8 +279,6 @@
     <div class="navitem" data-go="memory" onclick="go('memory')">Memory</div>
     <div class="navitem" data-go="tests" onclick="go('tests')">Tests</div>
     <div class="navitem" data-go="activity" onclick="go('activity')">Activity</div>
-    <div class="sect" style="padding:16px 6px 6px">★ Favorites</div>
-    <div id="favs"></div>
     <div style="margin-top:auto"></div>
     <div class="navitem" data-go="server" onclick="go('server')">Server and network</div>
   </nav>
@@ -336,6 +334,8 @@
         <button class="sm" onclick="openGet()" title="search for a model and download it to this machine">Find a model to download</button>
         <button class="sm" onclick="refreshModels(true)" title="look at the disk again for model files">↻ Rescan</button></div>
       <div class="scroll">
+        <div class="sect" style="margin-bottom:8px">★ Favorites</div>
+        <div id="favs" style="margin-bottom:18px"></div>
         <div class="sect" style="margin-bottom:8px">Running</div>
         <div id="engines" style="margin-bottom:18px"></div>
         <div class="sect" style="margin-bottom:8px">On disk · starred first</div>
