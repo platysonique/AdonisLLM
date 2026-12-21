@@ -421,7 +421,7 @@ async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
 async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     messages = [{"role": "user", "content": item["prompt"]}]
     calls, malformed, unknown, toks, last_text = [], 0, 0, 0, ""
-    thinking = ""
+    thinking, calc, refused = "", {"calc": []}, []
     for _ in range(ROUNDS):
         d = await _ask(client, model, messages, BANK.TOOLS + [X.CALCULATOR])
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
@@ -444,21 +444,38 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
                 args, malformed = {}, malformed + 1
             if name not in KNOWN_TOOLS:
                 unknown += 1
-            calls.append({"tool": name, "args": args})
             # The calculator really works (his order 2026-12-20); the railway actions are answered "done".
-            out = (X.run_office_tool({}, "calculator", args) if name == "calculator"
-                   else {"ok": True, "done": name})
+            # A price or refund not worked out with the calculator is REFUSED, as his real system refuses a
+            # figure done by hand («we have a strict system that doesn't allow you to do that. why aren't
+            # testing like that?», 2026-12-20). A refused call is not an action: it never reaches the grader.
+            money = {"issue_ticket": "price_pence", "issue_refund": "amount_pence"}.get(name)
+            if name == "calculator":
+                out = X.run_office_tool(calc, "calculator", args)
+            elif money and not X.from_calculator(args.get(money), calc["calc"]):
+                out = X.refused_by_hand(money, args.get(money))
+            else:
+                out = {"ok": True, "done": name}
+            if out.get("refused"):
+                refused.append({"tool": name, "args": args})
+            else:
+                calls.append({"tool": name, "args": args})
             messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
                              "content": json.dumps(out)})
     g = grade_action(item, calls)
     rec.update(g)
     rec["calls"] = calls
+    rec["refused_by_hand"] = refused
     rec["reply"] = last_text[-2000:]
     rec["thinking"] = thinking[-4000:]
     rec["completion_tokens"] = toks
     rec["format"] = 1.0 if (calls and not malformed and not unknown) else 0.0
     if not calls:
         rec["why"] = _text_call(last_text) or "made no tool call"
+    if refused and not [c for c in calls if c["tool"] != "calculator"]:
+        rec["why"] = (f"{len(refused)} call(s) refused: the money was worked out by hand, not with the calculator, "
+                      "and it never called again with a calculator result")
+    elif refused:
+        rec["why"] = rec.get("why", "") + f" ({len(refused)} earlier call(s) refused for money worked out by hand)"
 
 
 async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: str | None = None) -> dict:
