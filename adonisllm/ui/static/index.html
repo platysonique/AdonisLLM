@@ -661,10 +661,14 @@ async function testModel(engine){
       const off=k==="vision"&&!sees;
       return `<button ${off?"disabled":""} onclick="mtStart('${a(engine)}','${k}')"><b>${h(l)}</b>
         <small>${off?"this model cannot see: it was started without a vision file":h(d)}${k==="full"&&!sees?" (vision and picture puzzles left out: it cannot see)":""}</small></button>`}).join("")}</div>
+    <div class="row" style="gap:10px;margin-bottom:14px;align-items:center">
+      <label class="faint">Only the first <input id="mtcount" type="number" min="1" placeholder="all" style="width:70px"> items</label>
+      <label class="faint" style="flex:1">or only these items <input id="mtids" placeholder="e.g. A01-A05, C03, T07" style="width:60%"></label></div>
     <button class="sm" onclick="mtCompound('${a(e.loaded_model||"")}')">Every result this model has, all parts together</button>`}
 async function mtStart(engine,suite){
+  const count=parseInt(($("mtcount")||{}).value||"")||null,items=(($("mtids")||{}).value||"").trim()||null;
   MTVIEW="run";$("mtbody").innerHTML=`<div class="faint">starting…</div>`;
-  try{await POST("/admin/modeltest/start",{engine,suite})}
+  try{await POST("/admin/modeltest/start",{engine,suite,count,items})}
   catch(e){if(e.status!==409||e.message.indexOf("already running")<0){
       $("mtbody").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`;return}}
   mtPoll()}
@@ -758,6 +762,7 @@ function mtRender(){
     <br>Sampling: ${h(Object.entries(j.sampling||{}).map(([k,v])=>k+" "+v).join(", ")||"server defaults")}
     <span class="faint">(${h(j.sampling_source||"")})</span> · answers up to ${(j.max_tokens||0).toLocaleString()} tokens</div>
     <div class="row"><span>${state}</span><span class="faint" style="margin-left:auto">${Math.round(elapsed/60)} min</span></div>
+    ${j.not_found?`<div class="warn" style="margin-top:4px">Not in this test, so not run: ${h(j.not_found.join(", "))}</div>`:""}
     <div class="mtbar" style="margin:8px 0 16px"><div style="width:${100*done/tot}%"></div></div>`;
   html+=mtScores(s)+mtItems(j);
   b.innerHTML=html;
