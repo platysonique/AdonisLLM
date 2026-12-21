@@ -197,12 +197,33 @@ def new_world() -> dict:
     return {"schedule": copy.deepcopy(SCHEDULE), "next_id": 6, "submitted": [], "next_conf": 1001}
 
 
+def from_calculator(value, results: list) -> bool:
+    """His strict rule (2026-12-20: «we have a strict system that doesn't allow you to do that»): a money
+    figure is accepted only when the calculator produced it in this job, or that result rounded to a whole
+    penny (the fare notes round)."""
+    v = _num(value)
+    if v is None:
+        return False
+    for r in results:
+        if abs(v - r) < 1e-6 or v == int(r) or v == -int(-r // 1) or v == round(r, 2):
+            return True
+    return False
+
+
+def refused_by_hand(what: str, value) -> dict:
+    return {"ok": False, "refused": True,
+            "error": f"refused: {what} {value} was not worked out with the calculator. Every fare and money sum "
+                     f"must be done with the calculator; work it there, then call again with its result."}
+
+
 def run_office_tool(world: dict, name: str, args: dict) -> dict:
     """Carry out one office tool call for real. Every answer says plainly what happened."""
     a = args or {}
     if name == "calculator":
         try:
-            return {"ok": True, "expression": str(a.get("expression", "")), "result": calculate(a.get("expression", ""))}
+            res = calculate(a.get("expression", ""))
+            world.setdefault("calc", []).append(res)
+            return {"ok": True, "expression": str(a.get("expression", "")), "result": res}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
     if name == "schedule_view":
@@ -269,6 +290,8 @@ def run_office_tool(world: dict, name: str, args: dict) -> dict:
             errs.append("the form has no field " + ", ".join(extra))
         if errs:
             return {"ok": False, "errors": errs}
+        if f == "expense_claim" and not from_calculator(vals.get("amount"), world.get("calc", [])):
+            return refused_by_hand("amount", vals.get("amount"))
         conf = f"F-{world['next_conf']}"
         world["next_conf"] += 1
         world["submitted"].append({"form": f, "fields": dict(vals), "confirmation": conf})

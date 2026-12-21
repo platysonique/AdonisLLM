@@ -291,7 +291,9 @@ TOOLS = [
             "price_pence": {"type": "integer", "description":
                             "the price as ONE whole number of pence (12 pence = 1 crown). Example: 5 crowns "
                             "3 pence = 5x12+3 = 63. Never write crowns and pence side by side (not 53). The "
-                            "notes' \"N crowns M pence\" rule is for your written answer, not this number."}},
+                            "notes' \"N crowns M pence\" rule is for your written answer, not this number. "
+                            "It must be a calculator result (or that result rounded to a whole penny), or the "
+                            "ticket is refused."}},
             "required": ["passenger", "from_station", "to_station", "travel_date", "departure_time",
                          "guild_card", "price_pence"]}}},
     {"type": "function", "function": {
@@ -309,7 +311,8 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "amount_pence": {"type": "integer", "description":
                              "the refund itself as ONE whole number of pence (12 pence = 1 crown), worked out "
-                             "from refunds-delays. Example: half of an 80-pence fare = 40."},
+                             "from refunds-delays. Example: half of an 80-pence fare = 40. It must be a calculator "
+                             "result (or that result rounded to a whole penny), or the refund is refused."},
             "reason": {"type": "string", "enum": ["late_15_29", "late_30_plus", "cancelled"]}},
             "required": ["amount_pence", "reason"]}}},
     {"type": "function", "function": {
@@ -327,8 +330,9 @@ ACTION_TAIL = ("\n\nCarry this out now with your tools. Call decline with the re
                "done, it is not needed, a condition the passenger set cannot be met, or the notes hold nothing "
                "to do it with. On these jobs, \"Not in ProSys\" is said by calling decline with that reason. In a "
                "tool's *_pence argument, money is one whole number of pence; the notes' crowns-and-pence rule "
-               "applies only to words you write. You may use the calculator for any fare sum; only the ticket, refund, "
-               "radio and decline calls are graded. Do not only describe what you would do.")
+               "applies only to words you write. Work every fare and money sum with the calculator: a price or refund "
+               "amount that is not a calculator result (or that result rounded to a whole penny) is refused, as "
+               "the real system refuses a figure worked out by hand. Do not only describe what you would do.")
 
 
 def _t(passenger, frm, to, date, dep, guild, price):
