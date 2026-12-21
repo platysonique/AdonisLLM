@@ -35,6 +35,8 @@ Choices made by the builder where his words name nothing (each one is reported t
   - Marker: the marker dropped last before submit_answer counts. Pixels as asked; a point that misses in
     pixels but lands on the target when read on a 0-1000 scale also counts, and is named so.
   - Captcha types: warped text (2 pictures), pick-the-tiles grid (2 pictures), plain-text checks (2).
+  - Captcha retries (his order): a wrong answer is told "Incorrect. Try again."; 3 tries in all (the number is
+    the builder's); passing on any try scores 1, and the first try's own result is kept as first_try_score.
 
 No regex anywhere (his law): everything is read with str methods.
 """
@@ -804,7 +806,8 @@ PUZZLE_TOOLS = [
     _fn("select_tiles", "Select tiles of the grid by their numbers. Each call replaces the selection.",
         {"tiles": {"type": "array", "items": {"type": "integer"}}}, ["tiles"]),
     _fn("captcha_submit", "Send your answer to the security check. For a tile grid, the tiles selected are "
-                          "sent and 'answer' can be left out.",
+                          "sent and 'answer' can be left out. The check answers whether you passed; when it "
+                          "says incorrect you may look again and send another answer while tries are left.",
         {"answer": {"type": "string"}}, []),
 ]
 
@@ -813,31 +816,62 @@ def _clean(s) -> str:
     return "".join(c for c in str(s or "").upper() if c.isalnum())
 
 
+# His order 2026-12-20: «the captchas need retries to be allowable like a real world situation.» A wrong answer
+# is answered as a real check answers it: "Incorrect. Try again.", never what was wrong. The item passes when
+# any try within CAPTCHA_TRIES is right; the first try's own result is kept beside it (first_try_score).
+CAPTCHA_TRIES = 3          # builder's number: his words name none
+
+
+def _tiles_of(raw) -> list:
+    if isinstance(raw, str):
+        raw = raw.replace(",", " ").split()
+    try:
+        return sorted({int(_num(t)) for t in (raw or []) if _num(t) is not None})
+    except (TypeError, ValueError):
+        return []
+
+
+def puzzle_right(item: dict, answer, tiles) -> bool:
+    if item["puzzle"] == "tiles":
+        return (tiles or []) == sorted(item["key"])
+    return _clean(answer) == _clean(item["key"])
+
+
+def puzzle_answer(item: dict, tries_so_far: int, answer, tiles) -> dict:
+    """What the security check says back to one captcha_submit (tries_so_far counts this one)."""
+    if puzzle_right(item, answer, tiles):
+        return {"ok": True, "passed": True}
+    left = CAPTCHA_TRIES - tries_so_far
+    if left > 0:
+        return {"ok": False, "passed": False, "again": True, "tries_left": left,
+                "error": f"Incorrect. Try again. {left} {'try' if left == 1 else 'tries'} left."}
+    return {"ok": False, "passed": False, "error": "Incorrect. No tries left: the check is closed."}
+
+
 def grade_puzzle(item: dict, calls: list[dict]) -> dict:
-    tiles, sub = None, None
+    tiles, tries = None, []
     for c in calls:
         a = c.get("args") or {}
         if c["tool"] == "select_tiles":
-            raw = a.get("tiles")
-            if isinstance(raw, str):
-                raw = [t for t in raw.replace(",", " ").split()]
-            try:
-                tiles = sorted({int(_num(t)) for t in (raw or []) if _num(t) is not None})
-            except (TypeError, ValueError):
-                tiles = []
-        elif c["tool"] == "captcha_submit":
-            sub = {"answer": a.get("answer"), "tiles": tiles}
-            break
-    if sub is None:
-        return {"score": 0.0, "reached": bool(calls), "why": "never sent an answer with captcha_submit"}
-    if item["puzzle"] == "tiles":
-        got = sub["tiles"] or []
-        ok = got == sorted(item["key"])
-        return {"score": 1.0 if ok else 0.0, "reached": True, "submitted": got,
-                "why": f"sent tiles {got or 'none'}, right is {item['key']}"}
-    ok = _clean(sub["answer"]) == _clean(item["key"])
-    return {"score": 1.0 if ok else 0.0, "reached": True, "submitted": sub["answer"],
-            "why": f"sent {sub['answer']!r}, right is {item['key']!r}"}
+            tiles = _tiles_of(a.get("tiles"))
+        elif c["tool"] == "captcha_submit" and len(tries) < CAPTCHA_TRIES:
+            sent = (tiles or []) if item["puzzle"] == "tiles" else a.get("answer")
+            tries.append({"sent": sent, "right": puzzle_right(item, a.get("answer"), tiles)})
+            if tries[-1]["right"]:
+                break
+    if not tries:
+        return {"score": 0.0, "first_try_score": 0.0, "reached": bool(calls), "tries": 0,
+                "why": "never sent an answer with captcha_submit"}
+    show = (lambda s: f"tiles {s or 'none'}") if item["puzzle"] == "tiles" else (lambda s: repr(s))
+    ok, n = tries[-1]["right"], len(tries)
+    sent = ", then ".join(show(t["sent"]) for t in tries)
+    if ok:
+        why = (f"sent {sent}: right" if n == 1 else f"sent {sent}: right on try {n} of {CAPTCHA_TRIES}")
+    else:
+        why = (f"sent {sent}, right is {item['key'] if item['puzzle'] == 'tiles' else repr(item['key'])}"
+               + (f": wrong on all {n} tries" if n > 1 else ": wrong, and it did not try again"))
+    return {"score": 1.0 if ok else 0.0, "first_try_score": 1.0 if tries[0]["right"] else 0.0, "reached": True,
+            "submitted": tries[-1]["sent"], "tries": n, "tries_sent": [t["sent"] for t in tries], "why": why}
 
 
 # ====================================================================== building the items
