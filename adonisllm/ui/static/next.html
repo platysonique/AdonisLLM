@@ -403,13 +403,13 @@
         <aside class="sidecol" style="width:330px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto">
           <div class="sect" style="margin-bottom:10px">How a memory bank works</div>
           <ol class="how">
-            <li>A bank is a named notebook, kept on this machine as a plain file.</li>
+            <li>A bank is a named notebook, kept in a database on this machine. Several models can write to it at once, and it can be sealed with a password.</li>
             <li>You put it on a model: with <b>Use on running model</b> here, in the bar at the top of every page, or in the Start dialog.</li>
             <li>On every message the server takes the newest entries, plus older ones that share words with what was just asked, and hands them to the model together with its instructions. The model does not search; it is given them.</li>
             <li>After every answer, that exchange is written into the bank, stamped with the model that answered. You can switch that off for a bank.</li>
             <li>You can write an entry yourself with <b>Remember this</b>.</li>
             <li>The bank belongs to the name. Swap the model behind the name and the memories stay.</li>
-            <li><b>Forget</b> moves an entry to the bank's trash file. Nothing is destroyed.</li>
+            <li><b>Forget</b> marks an entry as forgotten, so it is no longer given to a model. Nothing is destroyed.</li>
           </ol>
         </aside>
       </div>
@@ -2963,7 +2963,7 @@ async function bankAdd(){
   try{await POST("/admin/stores/"+encodeURIComponent(BANK)+"/memories",{text:tx});await loadBanks();renderBanks();paintBank();notice("Remembered in "+BANK+".")}
   catch(e){notice("Not kept: "+e.message,true)}}
 async function bankForget(id){
-  if(!confirm("Forget this entry?\n\nIt moves to this bank's trash file. Nothing is destroyed."))return;
+  if(!confirm("Forget this entry?\n\nIt is marked as forgotten and is no longer given to a model. Nothing is destroyed."))return;
   try{await DEL("/admin/stores/"+encodeURIComponent(BANK)+"/memories/"+encodeURIComponent(id));await loadBanks();renderBanks();paintBank();
     notice("Forgotten: moved to the trash of "+BANK+".")}
   catch(e){notice("Not forgotten: "+e.message,true)}}
