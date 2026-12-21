@@ -699,6 +699,11 @@
     <div id="palist" style="max-height:52vh;overflow-y:auto;padding:6px"></div>
   </div></div>
 
+<div class="sheet" id="detsheet"><div class="sheetbox" style="padding:24px 28px;max-width:980px;width:94vw">
+  <div class="row"><h1 style="font-size:20px" id="dettitle">Details</h1><span id="detcan"></span>
+    <span style="margin-left:auto"></span><button class="sm" onclick="closeSheet('detsheet')">Close</button></div>
+  <div id="detbody" style="margin-top:14px"></div>
+</div></div>
 <div class="sheet" id="asksheet"><div class="sheetbox" style="padding:24px 28px;max-width:470px">
   <h1 id="asktitle" style="font-size:19px"></h1>
   <p id="asktext" class="dim" style="font-size:13.5px;margin-top:8px;line-height:1.55"></p>
@@ -835,6 +840,75 @@ function canIcons(c){
       :`${name}: ${no}`;
     return `<span class="${cls}" title="${h(tip)}"><svg viewBox="0 0 24 24" role="img" aria-label="${h(tip)}">${svg}</svg></span>`}).join("")+`</span>`}
 
+/* ---------- DETAILS: the inside view of a model (his order 2026-12-21) ---------- */
+let DET=null;
+const gb=b=>b>=1e9?(b/1e9).toFixed(2)+" GB":b>=1e6?(b/1e6).toFixed(1)+" MB":b>=1e3?(b/1e3).toFixed(1)+" KB":b+" bytes";
+const bigN=n=>n>=1e9?(n/1e9).toFixed(2)+" billion":n>=1e6?(n/1e6).toFixed(1)+" million":n>=1e3?(n/1e3).toFixed(1)+" thousand":String(n);
+function detBars(rows,unit){
+  return rows.map(r=>`<div class="row" style="gap:10px;margin-top:6px;align-items:center">
+    <span style="flex:0 0 150px;font-weight:600">${h(r.name)}</span>
+    <span style="flex:1 1 auto;height:10px;border-radius:5px;background:#182131;overflow:hidden"><span style="display:block;height:100%;width:${Math.max(0.6,r.share*100).toFixed(1)}%;background:var(--violet)"></span></span>
+    <span class="faint" style="flex:0 0 330px;text-align:right">${(r.share*100).toFixed(1)}% · ${gb(r.bytes)} · ${bigN(r.numbers)} numbers${unit?` · ${r.bits?r.bits.toFixed(1):"?"} bits each`:""}</span></div>
+    ${r.means?`<div class="faint" style="margin:1px 0 0 160px;font-size:12px">${h(r.means)}</div>`:""}`).join("")}
+async function openDetails(id){
+  if(!id)return;
+  $("dettitle").textContent=short(id);$("detcan").innerHTML="";$("detbody").innerHTML=`<div class="faint">reading the file…</div>`;openSheet("detsheet");
+  try{DET=await J("/admin/models/details?id="+encodeURIComponent(id))}
+  catch(e){$("detbody").innerHTML=`<div class="warn">✗ The details could not be read: ${h(e.message)}</div>`;return}
+  paintDetails()}
+function paintDetails(){
+  const d=DET,f=d.file||{},L=d.live;$("detcan").innerHTML=canIcons(d.can);
+  const sec=(title,what,body)=>`<div class="card" style="margin-top:14px;padding:14px 17px"><div class="sect">${title}</div>
+    ${what?`<div class="faint" style="margin-top:4px">${what}</div>`:""}<div style="margin-top:9px">${body}</div></div>`;
+  let out=d.note?`<div class="note caution">${h(d.note)}</div>`:"";
+  if(d.plain)out+=sec("In plain words","Worked out from the file itself. Nothing here is a guess.",
+    `<ul style="margin-left:18px;line-height:1.75">${d.plain.map(x=>`<li>${h(x)}</li>`).join("")}</ul>
+     <div class="faint" style="margin-top:8px">The file: ${gb(f.bytes||0)} at <code style="user-select:all">${h(f.path||"")}</code>, last changed ${f.modified?new Date(f.modified*1000).toLocaleString():"?"}. The header that describes it takes ${gb(f.header_bytes||0)}; the rest is the numbers.</div>`);
+  if(L)out+=sec("Right now, while it is running","What the engine holding it reports.",
+    `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 22px">${[
+      ["Engine",L.name],["Answers to",(L.serving_ids||[]).join(", ")],["Window it was started with",L.loaded_ctx?L.loaded_ctx.toLocaleString()+" tokens":null],
+      ["Window for one conversation",L.window_per_conversation?L.window_per_conversation.toLocaleString()+" tokens":null],
+      ["Conversations at once",L.at_once||L.slots],["On the graphics card",L.gpu_active===false?"no, on the processor":L.gpu_active===true?"yes":null],
+      ["Last measured speed",L.last_decode_tps?L.last_decode_tps.toFixed(1)+" tokens a second":null],
+      ["Takes pictures / sound",L.takes?`${L.takes.vision?"pictures":"no pictures"}, ${L.takes.audio?"sound":"no sound"}`:null],
+      ["ProSys",L.prosys||"none"],["Memory bank",L.memory_store||"none"],
+      ["Manages its own context",L.manage_context?`yes, ${(L.reserve_tokens||0).toLocaleString()} tokens pinned`:"no"],
+      ["Conversation format in use",L.format_in_use_chars?L.format_in_use_chars.toLocaleString()+" characters":null],
+      ["Engine build",L.engine_build]].filter(x=>x[1]!==null&&x[1]!==undefined&&x[1]!=="").map(([k,v])=>
+        `<div><span class="faint">${h(k)}</span><br><b>${h(String(v))}</b></div>`).join("")}</div>
+     ${L.engine_note?`<div style="color:var(--red);margin-top:8px">${h(L.engine_note)}</div>`:""}`);
+  if((d.beside||[]).length)out+=sec("Files beside it","A vision/audio file in the same folder is what lets a text model take pictures or sound.",
+    d.beside.map(b=>`<div class="row" style="gap:10px;margin-top:4px"><code>${h(b.file)}</code><span class="faint">${gb(b.bytes)}</span>
+      <span>${[b.vision?"pictures":"",b.audio?"sound":"",b.speech?"speech out":""].filter(Boolean).join(" · ")||"says nothing about what it handles"}</span></div>`).join(""));
+  if(d.storage)out+=sec("How its numbers are stored","A model is trained at full precision and then packed smaller. Fewer bits each means a smaller, faster file and a little less exactness.",detBars(d.storage,true));
+  if(d.parts)out+=sec("Where the size goes","The same file, split by what each part of the network does.",detBars(d.parts,false));
+  if(d.metadata)out+=sec(`Everything the file says about itself · ${d.metadata.length} fields`,"Every field, as written by whoever made the file.",
+    `<label for="detq" style="position:absolute;width:1px;height:1px;overflow:hidden">Find a field</label>
+     <input id="detq" placeholder="find a field…" style="width:260px;padding:5px 9px" oninput="paintDetMeta()"><div id="detmeta" style="margin-top:8px"></div>`);
+  if(d.pieces)out+=sec(`Every piece of the network · ${d.pieces.length.toLocaleString()}`,"Each piece is one block of numbers. The shape says how it is laid out.",
+    `<label for="detp" style="position:absolute;width:1px;height:1px;overflow:hidden">Find a piece</label>
+     <input id="detp" placeholder="find a piece… (try blk.0. for the first layer)" style="width:340px;padding:5px 9px" oninput="paintDetPieces()"><div id="detpieces" style="margin-top:8px"></div>`);
+  $("detbody").innerHTML=out;if(d.metadata)paintDetMeta();if(d.pieces)paintDetPieces()}
+function paintDetMeta(){
+  const q=($("detq").value||"").trim().toLowerCase();
+  const rows=DET.metadata.filter(m=>!q||(m.key+" "+m.means).toLowerCase().indexOf(q)>=0);
+  $("detmeta").innerHTML=rows.map(m=>{
+    let v;
+    if(m.list)v=`<span class="faint">a list of ${m.length.toLocaleString()}; it begins:</span> ${m.first.map(x=>`<code>${h(JSON.stringify(x))}</code>`).join(" ")}`;
+    else if(typeof m.value==="string"&&m.value.length>160)v=`<details><summary class="faint" style="cursor:pointer">${(m.length||m.value.length).toLocaleString()} characters · click to read${m.length>m.value.length?" the first "+m.value.length.toLocaleString():""}</summary>
+      <pre style="white-space:pre-wrap;word-break:break-word;font:12px var(--mono);margin-top:6px;max-height:320px;overflow:auto">${h(m.value)}</pre></details>`;
+    else v=`<b>${h(String(m.value))}</b>`;
+    return `<div class="lrow" style="align-items:flex-start;padding:7px 4px"><div style="flex:0 0 310px;min-width:0"><code style="word-break:break-all">${h(m.key)}</code>
+      ${m.means?`<div class="faint" style="font-size:12px">${h(m.means)}</div>`:""}</div><div style="flex:1 1 auto;min-width:0">${v}</div></div>`}).join("")
+    ||`<div class="faint">nothing matches</div>`}
+function paintDetPieces(){
+  const q=($("detp").value||"").trim().toLowerCase();
+  const all=DET.pieces.filter(p=>!q||p.name.toLowerCase().indexOf(q)>=0),rows=all.slice(0,300);
+  $("detpieces").innerHTML=`<div class="faint" style="margin-bottom:5px">showing ${rows.length.toLocaleString()} of ${all.length.toLocaleString()}</div>`+
+    rows.map(p=>`<div class="lrow" style="padding:5px 4px;gap:10px"><code style="flex:1 1 auto;min-width:0;word-break:break-all">${h(p.name)}</code>
+      <span class="faint" style="flex:0 0 110px">${h(p.part)}</span><span style="flex:0 0 150px">${h(p.shape.join(" × ")||"–")}</span>
+      <span style="flex:0 0 80px">${h(p.type)}</span><span class="faint" style="flex:0 0 150px;text-align:right">${bigN(p.numbers)} · ${gb(p.bytes)}</span></div>`).join("")}
+
 /* ---------- models ---------- */
 async function refreshModels(force){
   try{MODELS=(await J("/admin/models"+(force?"?refresh=true":""))).models||[]}catch(e){}
@@ -857,6 +931,7 @@ function renderModels(){
           ${e.reserve_note?`<div style="color:#E0A34A;margin-top:3px">${h(e.reserve_note)}</div>`:""}</div>`:""}
       </div>
       <span style="margin-left:auto"></span>
+      <button class="sm" onclick="openDetails('${a((MODELS.find(m=>m.loaded_on===e.name)||{}).id||"")}')" title="the inside view of this model, and what its engine reports right now">Details</button>
       <button class="sm" onclick="chatWith('${a(servingId(e))}')">Chat</button>
       <button class="sm" onclick="testModel('${a(e.name)}')" title="run the ProSysTest exam on this model">Test model</button>
       <button class="sm" onclick="clearContext('${a(e.name)}')">Clear context</button>
@@ -875,6 +950,7 @@ function renderModels(){
           ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingNames(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
       ${canIcons(m.can)}
+      <button class="sm" onclick="openDetails('${a(m.id)}')" title="the inside view: what this model is made of and what its file says about itself">Details</button>
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
       <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
         title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>

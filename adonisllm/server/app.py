@@ -517,6 +517,57 @@ def create_app() -> FastAPI:
             models.append(d)
         return {"models": models}
 
+    @app.get("/admin/models/details")
+    async def model_details(id: str):
+        """The inside view of one model (his order 2026-12-21: «a "Details" button that gives you the most
+        transparent yet easy to understand inside view of the model»): what its file says about itself and
+        is made of (models/inspect.py), the vision/audio files beside it, and, while it is running, what
+        the engine holding it reports."""
+        from ..models import inspect as model_inspect
+        m = await _get_model(id)
+        if not m:
+            raise HTTPException(status_code=404, detail=f"model {id!r} not found")
+        loaded_on = next((n for n, pth in _loaded_map().items() if pth == m.path), None)
+        out = {"id": m.id, "location": m.location, "loaded_on": loaded_on, "can": await _can_of(m, loaded_on)}
+        here = Path(m.path)
+        if not here.exists():
+            out["note"] = (f"This model's file is on {m.location}, not on this machine, so its inside "
+                           "cannot be read from here.")
+        else:
+            try:
+                out.update(await run_in_threadpool(model_inspect.inspect, m.path))
+            except (ValueError, OSError, model_inspect.struct.error) as ex:
+                out["note"] = f"The file could not be read as a model: {ex}"
+            beside = []
+            for f in sorted(here.parent.glob("*.gguf")):
+                if f.name.lower().startswith("mmproj"):
+                    flags = await run_in_threadpool(registry._mm_flags, f)
+                    beside.append({"file": f.name, "bytes": f.stat().st_size, **flags})
+            out["beside"] = beside
+        if loaded_on:
+            row = next((e for e in available_engines() if e.get("name") == loaded_on), {})
+            live = {k: row.get(k) for k in ("name", "loaded_ctx", "slots", "gpu_active", "last_decode_tps",
+                                            "manage_context", "reserve_tokens", "serving_ids", "prosys",
+                                            "memory_store", "context_shift") if row.get(k) is not None}
+            try:
+                eng = get_engine(loaded_on)
+                child = getattr(eng, "_prefill", None) or eng
+                port = getattr(child, "child_port", None) or getattr(child, "_port", None)
+                if port:
+                    import httpx
+                    async with httpx.AsyncClient(timeout=5) as client:
+                        pr = (await client.get(f"http://127.0.0.1:{port}/props")).json() or {}
+                    live["engine_build"] = pr.get("build_info")
+                    live["at_once"] = pr.get("total_slots")
+                    live["takes"] = pr.get("modalities")
+                    gen = pr.get("default_generation_settings") or {}
+                    live["window_per_conversation"] = gen.get("n_ctx")
+                    live["format_in_use_chars"] = len(pr.get("chat_template") or "")
+            except Exception as ex:
+                live["engine_note"] = f"the engine did not answer: {ex}"
+            out["live"] = live
+        return out
+
     @app.get("/admin/models/card")
     async def model_card_full(id: str):
         m = await _get_model(id)
