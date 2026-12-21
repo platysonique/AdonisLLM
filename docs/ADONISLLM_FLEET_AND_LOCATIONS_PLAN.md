@@ -33,31 +33,38 @@ account is Phase 0 and everything else depends on it.
 
 ---
 
-## Phase 0 — The Master account (the encryption root)
+## Phase 0 — The Master account (the encryption root) — REUSE WHAT EXISTS
 
-**What it is:** on first run AdonisLLM asks the user to create one Master
-account — a name and a passphrase. From the passphrase we derive a key
-(Argon2id) that unlocks a master key pair, generated once:
+**Correction (2026-12-21):** AdonisLLM ALREADY has this root of trust. The earlier
+draft described a fresh passphrase→keypair master; that would have been a second,
+competing master. It is dropped. The fleet reuses the existing one.
 
-- an **X25519** key for encryption (sealing models at rest, transfers, vault exports), and
-- an **Ed25519** key for signing (proving an instance and a peer are really yours).
+**What already exists in the repo (your 2026-12-21 build):**
+- **The master** = the first registered device; only the master adds devices, and
+  it can delete anything, even password-protected — `brain/devices.py`.
+- **Owner key pair + per-device + recovery-code sealing** of the private half; the
+  server never holds the owner private key (opened in the browser after a
+  fingerprint) — `brain/devices.py`, `brain/pubkey.py`.
+- **Seal to a public key**: `pubkey.seal_to(owner_spki, scope, key)` seals so only
+  the owner's private key opens it, needing no fingerprint (public key only).
+- **Sign / verify identity**: `pubkey.signed_by(spki, signature, message)`.
+- **At-rest sealing**: `vault.seal` / `vault.unseal` (AES-256-GCM), `key_from(
+  password, salt)`, in-memory `hold` / `drop`. Crypto rides the system OpenSSL, so
+  there is NO new dependency.
 
-The private keys live encrypted at rest; the passphrase is never stored. This is
-the single root of trust for the whole system.
+**How the fleet uses it (no new master):**
+- **Link this Server to Yourself / enroll a peer** → the master is present at the
+  console for that action (fingerprint or password), so enrollment is signed under
+  the existing owner identity; a peer joins only if the master vouches.
+- **Encrypted model transfer** → seal to the destination's owner public key with
+  `pubkey.seal_to`, opened only by that owner.
+- **Models at rest / vault exports / stored remote logins** → `vault.seal` under a
+  held key, matching the "exports leave encrypted" law.
 
-**What it secures, downstream:**
-- **Remote logins** for installing onto other machines are stored sealed under
-  the master key — never plaintext on disk.
-- **Fleet trust:** every AdonisLLM instance you install is *enrolled* by the
-  Master — signed into your fleet — so a machine can only join if your Master
-  approved it. No anonymous peer can appear.
-- **Models at rest** in the stash and **vault exports** are sealed with the
-  master key, matching your standing law that anything exported leaves encrypted.
-
-**Reuse / new:** new. No account or crypto exists in the repo today. Builds on
-the existing settings/secret-persistence path (same place the HF key is stored).
-
----
+**New, only where the existing system has a real gap:** a server-to-server *node*
+identity for UNATTENDED fleet actions (no browser present) — a per-node key the
+master signs once at enroll time, so nodes prove themselves to each other without a
+fingerprint every time. A node key under the master, NOT a second master.
 
 ## Phase 1 — Model locations + Import (local, one machine)
 
@@ -154,6 +161,35 @@ answer rather than a question:
 
 ---
 
+## Phase 3b — Tailscale path + the painless help document
+
+Tailscale is the second way to reach other machines; it must be **seamless if
+someone chooses it** — but most users are newbies who have not set it up.
+
+**Reuse:** `server/lan.py` already asks every switched-on Tailscale peer whether it
+is an AdonisLLM (`GET /health`) and already reports which networks were asked and
+what could not be. The Tailscale join drives that same discovery; the install step
+is the same SSH install as Phase 3.
+
+**When a prerequisite is missing (newbie) or anything fails**, AdonisLLM does not
+dump an error. It writes a **plain-text, copy-paste help document** with the exact
+step-by-step the user must follow — "as easy as copy-paste" — and **opens the
+system File Manager at that document** so the user can see where the file is and do
+what they need with it. The document is **NOT a .md file** (a `.txt` they can open
+and copy straight out of). A "Help" section in the console links the same doc.
+
+**Live "You are here >" marker.** For a long run (install, import, transfer) the
+document is not static: the installer **edits the file as it goes**, moving a
+`You are here >` marker to the line the user is on, so a newbie following the paper
+always sees their exact spot. The file IS the progress display.
+
+**What it covers (Tailscale newbie, copy-paste):** install Tailscale, `tailscale
+up`, sign in, confirm the machine is on the tailnet, find its tailnet IP, and — the
+two gotchas straight from the record — key expiry and app/subnet split-tunnelling,
+both of which have silently blocked peers before.
+
+---
+
 ## Phase 4 — Encrypted model send / retrieve across the fleet
 
 Rides on Phase 0. "Send a model to" / "Retrieve a model from" another machine as
@@ -199,6 +235,9 @@ API is one of those shared tools.
 3. Fleet install wizard (Debian/Linux) — link-to-Self + remote Scan/Import/Advanced.
 4. Encrypted model send/retrieve.
 5. Notifications bell + its open API, defined in the Starter ProSys and shared tools.
+   - Across 3 / 3b / 4: a plain-text (NOT .md) copy-paste help document, opened in
+     the system File Manager, with a live `You are here >` marker the installer edits
+     as it moves through steps; a Help section for missing prerequisites and failures.
 
 Each phase is presented in plain English before it is built, and nothing that
 could break an existing path (LM Studio, ollama, a running model) ships without
