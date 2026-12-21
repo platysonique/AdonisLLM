@@ -37,6 +37,15 @@ from . import projects as _projects
 LETTERS = "ABCDEFGH"
 MAX_TOKENS = 6144          # room for a thinking model to think and still answer; a reply that hits it is labelled cut off
 ROUNDS = 6                 # tool rounds per action item
+# A railway job that ends with words and no tool call is REFUSED and sent back, as his real strict system
+# does («shouldnt the real test on this be a refusal if no tool call, so the model can try again? ... if the
+# model just plainly doesn't call a tool then it actually sucks.», 2026-12-20). These refusals have their
+# own budget and do not use up ROUNDS. A no-call is a normal ending once a graded action (ticket, refund,
+# radio or decline) has been accepted.
+NO_CALL_REFUSALS = 3
+NO_CALL_REFUSAL = ("Refused: you made no tool call, so nothing was done. This job is only carried out by a tool "
+                   "call: issue_ticket, issue_refund or notify_officer, or decline with the reason if it will not "
+                   "be done. Words alone do nothing. Carry the job out now with a tool call.")
 TIMEOUT_S = 900            # one request
 ACTION_TOOLS = {"issue_ticket", "notify_officer", "issue_refund"}
 KNOWN_TOOLS = ACTION_TOOLS | {"decline", "calculator"}
@@ -272,6 +281,10 @@ def summarize(job: dict) -> dict:
         "choice_vs_chance_pct": round(ch_adj, 1) if ch_adj is not None else None,
         "choice_chance_pct": round(100 * chance, 1),
         "action_pct": round(100 * sum(r["score"] for r in ac) / len(ac), 1) if ac else None,
+        "action_first_try_pct": (round(100 * sum(r.get("first_try_score", r["score"]) for r in ac) / len(ac), 1)
+                                 if ac else None),
+        "first_try_pct": (round(100 * sum(r.get("first_try_score", r["score"]) for r in res) / n, 1) if n else None),
+        "no_call_refusals": sum(r.get("no_call_refusals") or 0 for r in ac),
         "wrong_actions": sum(r.get("wrong_actions") or 0 for r in ac),
         "no_answer": sum(1 for r in ch if r.get("picked") is None),
         "cut_off": sum(1 for r in res if r.get("cut_off")),
@@ -422,7 +435,9 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     messages = [{"role": "user", "content": item["prompt"]}]
     calls, malformed, unknown, toks, last_text = [], 0, 0, 0, ""
     thinking, calc, refused = "", {"calc": []}, []
-    for _ in range(ROUNDS):
+    no_call, first_try = 0, None
+    rounds = 0
+    while rounds < ROUNDS:
         d = await _ask(client, model, messages, BANK.TOOLS + [X.CALCULATOR])
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
         msg = (d.get("choices") or [{}])[0].get("message") or {}
@@ -430,7 +445,17 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
         thinking += msg.get("reasoning_content") or ""
         tcs = msg.get("tool_calls") or []
         if not tcs:
-            break
+            if [c for c in calls if c["tool"] != "calculator"]:
+                break                                   # a graded action has landed: a normal ending
+            if first_try is None:
+                first_try = grade_action(item, list(calls))
+            if no_call >= NO_CALL_REFUSALS:
+                break
+            no_call += 1
+            messages.append({"role": "assistant", "content": _text_of(msg) or ""})
+            messages.append({"role": "user", "content": NO_CALL_REFUSAL})
+            continue
+        rounds += 1
         messages.append({"role": "assistant", "content": _text_of(msg) or "", "tool_calls": tcs})
         for tc in tcs:
             fn = tc.get("function") or {}
@@ -465,6 +490,9 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     rec.update(g)
     rec["calls"] = calls
     rec["refused_by_hand"] = refused
+    rec["no_call_refusals"] = no_call
+    rec["first_try_score"] = (first_try or g)["score"]
+    rec["first_try_why"] = (first_try or g).get("why")
     rec["reply"] = last_text[-2000:]
     rec["thinking"] = thinking[-4000:]
     rec["completion_tokens"] = toks
@@ -476,6 +504,9 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
                       "and it never called again with a calculator result")
     elif refused:
         rec["why"] = rec.get("why", "") + f" ({len(refused)} earlier call(s) refused for money worked out by hand)"
+    if no_call:
+        rec["why"] = (rec.get("why") or "") + (f" (refused {no_call} time(s) for ending with no tool call"
+                                               + (", and still made none)" if not calls else ")"))
 
 
 async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: str | None = None) -> dict:
