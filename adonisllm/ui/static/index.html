@@ -183,6 +183,7 @@
   <div id="srv" class="dim">connecting…</div>
   <span style="margin-left:auto"></span>
   <button class="sm" onclick="openPalette()">⌘K</button>
+  <button class="sm" id="codeload" onclick="loadCode()" title="load code updates into the running server — models stay loaded, nothing restarts">⇪ Load updates</button>
   <button class="sm" onclick="restartServer()" title="restart the server — models unload, it comes back on its own">⟳ Restart</button>
   <button class="sm danger" onclick="shutdownServer()" title="stop the server — it STAYS down">⏻ Shut down</button>
 </header>
@@ -1618,6 +1619,20 @@ function runPal(i){const c=PALHIT[i];closeSheet("palette");if(c)c.f()}
 $("palq").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();runPal(0)}});
 
 /* ---------- server controls ---------- */
+async function loadCode(){
+  /* code updates into the running server: no restart, models stay loaded (server/hot.py) */
+  const b=$("codeload");
+  let st;try{st=await J("/admin/code")}catch(e){return notice("Load updates: "+e.message,true)}
+  if(!st.changed_files.length)return notice("No code updates to load: the server is running the code on disk.");
+  b.disabled=true;b.textContent="⇪ loading…";
+  notice(st.busy?`Waiting for a quiet moment (${st.busy}), then loading ${st.changed_files.length} changed file${st.changed_files.length>1?"s":""}…`
+                :`Loading ${st.changed_files.length} changed file${st.changed_files.length>1?"s":""}…`);
+  let r;try{r=await POST("/admin/code/load",{})}catch(e){r={ok:false,why:e.message}}
+  b.disabled=false;b.textContent="⇪ Load updates";
+  if(!r.ok)return notice("Code updates NOT loaded: "+(r.why||"unknown reason")+(r.undone?" Everything was put back; the server runs the code it had.":""),true);
+  const rs=(r.needs_restart||[]).length?` These still need a restart: ${r.needs_restart.join(", ")}.`:"";
+  notice(`Code updates loaded without a restart: ${r.modules.length} part${r.modules.length===1?"":"s"} of the server reloaded${r.routes_rebuilt?", routes rebuilt":""}. Models stayed loaded.`+rs);
+  try{await refreshEngines();renderInForce()}catch(e){}}
 async function restartServer(){
   if(!confirm("Restart the server?\n\nRunning models unload; it comes back on its own in a few seconds."))return;
   try{await POST("/admin/server/restart")}catch(e){}

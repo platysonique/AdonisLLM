@@ -33,6 +33,7 @@ from ..engines.router import (available_engines, get_engine, live_engines,
 from ..brain import projects as prompt_projects
 from ..models import vram_profile
 from . import logbuf
+from . import hot
 from ..brain import prompt_tools
 from ..brain import stores as memory_stores
 from ..brain import context_policy
@@ -253,6 +254,7 @@ def create_app() -> FastAPI:
         CORSMiddleware, allow_origins=s.cors_origins, allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(hot.InFlight)      # counts requests being answered: a code load waits for none
 
     async def _scan():
         return await run_in_threadpool(registry.scan, _EXTRA_MODEL_PATHS)
@@ -1054,6 +1056,29 @@ def create_app() -> FastAPI:
         from ..brain import modeltest as _mt
         return _mt.stop()
 
+    # ---- LOAD CODE UPDATES WITHOUT RESTARTING (his order 2026-12-20: «make adonisllm able to load code
+    # updates without actually restarting»). server/hot.py does it; the model stays loaded. A load waits
+    # for a quiet moment: no request being answered, no model test running, no fold being written.
+    def _test_running():
+        m = __import__("sys").modules.get("adonisllm.brain.modeltest")
+        return "a model test is running" if (m and m.status().get("running")) else None
+
+    def _fold_running():
+        if any(_CONDENSE_INFLIGHT.values()) or any(not t.done() for t in _CONDENSE_TASK.values()):
+            return "a conversation fold is being written"
+        return None
+    hot.busy_when("modeltest", _test_running)
+    hot.busy_when("fold", _fold_running)
+
+    @app.get("/admin/code")
+    async def code_status():
+        return hot.status()
+
+    @app.post("/admin/code/load")
+    async def code_load(body: dict = Body(default={})):
+        wait = float((body or {}).get("wait") or 600)
+        return await hot.load(wait=max(0.0, min(wait, 3600.0)))
+
     # ---- FILE INTAKE FOR CHAT (his order 2026-12-20: «build file intakes in chat with the proper
     # architecture to read any document but block images if the model doesnt support it. audio allowed
     # aswell but under the same circumstances»). brain/intake.py sorts the file by its bytes, holds a
@@ -1644,9 +1669,11 @@ def create_app() -> FastAPI:
     # the read gap was discarded almost every time and a synchronous one written
     # in its place. The read gap was working; the lookup could not match it.
     _KEEP_LAST = 3
-    _CONDENSE_INFLIGHT: dict[str, bool] = {}
-    _CONDENSE_SECONDS: dict[str, float] = {}
-    _CONDENSE_ALERTED: dict[str, bool] = {}
+    # hot.keep: these live between requests, so they must be the SAME objects after a code load builds
+    # the routes again (server/hot.py). A plain {} here would forget every fold at each load.
+    _CONDENSE_INFLIGHT: dict[str, bool] = hot.keep("condense_inflight", {})
+    _CONDENSE_SECONDS: dict[str, float] = hot.keep("condense_seconds", {})
+    _CONDENSE_ALERTED: dict[str, bool] = hot.keep("condense_alerted", {})
 
     async def _write_note(writer, eaten: str, budget: int = 200) -> str:
         """The note itself, folded in chunks that MEASURE under the writer's
@@ -1854,8 +1881,8 @@ def create_app() -> FastAPI:
                                   int(info.get("room") or 512),
                                   time.monotonic(), req_tpl=req))
 
-    _FOLD: dict[str, context_policy.FrozenFold] = {}
-    _CONDENSE_TASK: dict[str, asyncio.Task] = {}   # the gap's note/park, so a request can make it yield
+    _FOLD: dict[str, context_policy.FrozenFold] = hot.keep("fold", {})
+    _CONDENSE_TASK: dict[str, asyncio.Task] = hot.keep("condense_task", {})   # the gap's note/park, so a request can make it yield
 
     def _yield_condense(engine) -> bool:
         """HER WORDS WIN (his law 2026-09-21: a slow task never holds her). A note
@@ -1872,11 +1899,11 @@ def create_app() -> FastAPI:
             return True
         return False
     # fold-and-flip: the last gap pre-read per engine (slot, tokens, seconds, read)
-    _PREREAD: dict[str, dict] = {}
+    _PREREAD: dict[str, dict] = hot.keep("preread", {})
     # The last UNFOLDED message list seen per engine. The background fold must
     # extend from the originals or its signature describes a thread the client
     # never sends.
-    _ARRIVED: dict[str, list] = {}
+    _ARRIVED: dict[str, list] = hot.keep("arrived", {})
 
     def _as_messages(items) -> list:
         """apply_frozen/apply_note hand back plain dicts for what they replaced;
@@ -2865,4 +2892,4 @@ def create_app() -> FastAPI:
             "usage": {"prompt_tokens": 0, "total_tokens": 0},
         }
 
-    return app
+    return hot.adopt(app)
