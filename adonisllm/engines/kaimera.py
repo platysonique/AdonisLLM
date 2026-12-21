@@ -1149,8 +1149,54 @@ class KaimeraEngine(Engine):
         else:
             self.last_decision = (self.last_decision or "handoff engaged") + f" — decode evaluated {n} prompt token(s)"
 
+    # ---- a request with a picture --------------------------------------------------------------
+    # Seen live 2026-12-20 21:01 (his Test Model vision run: 17 of 17 "request failed" in 0.05 s,
+    # "image input is not supported"): Kaimera turns the chat into text on the DECODE child and
+    # prefills from that text, and the decode child is started without the vision file, so no
+    # picture ever reached the child that has it. A picture request is answered whole by the
+    # PREFILL child, the one that holds the vision file. It takes its own slot and cells, so in the
+    # shared pool every slot is forgotten on both children before and after (as embed and rerank
+    # do); the next chat reads its prompt again. Requests without a picture are untouched.
+
+    def _picture_child(self, req: GenerationRequest):
+        if not req.has_images:
+            return None
+        if not getattr(self._prefill, "_is_vision", False):
+            raise EngineError("kaimera: this model was started without a vision file, so it cannot take a picture")
+        return self._prefill
+
+    async def _picture_generate(self, child, req: GenerationRequest) -> GenerationResult:
+        if not self._shared_kv:
+            async with self._prefill_lock:
+                return await child.generate(req)
+        async with self._decode_lock:                # it writes the one shared KV
+            async with httpx.AsyncClient(timeout=None) as client:
+                await self._forget_all_slots(client)
+                try:
+                    return await child.generate(req)
+                finally:
+                    await asyncio.shield(self._forget_all_slots(client))
+
+    async def _picture_stream(self, child, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
+        if not self._shared_kv:
+            async with self._prefill_lock:
+                async for d in child.stream(req):
+                    yield d
+            return
+        async with self._decode_lock:                # it writes the one shared KV
+            async with httpx.AsyncClient(timeout=None) as client:
+                await self._forget_all_slots(client)
+                try:
+                    async for d in child.stream(req):
+                        yield d
+                finally:
+                    await asyncio.shield(self._forget_all_slots(client))
+
     async def generate(self, req: GenerationRequest) -> GenerationResult:
         self.ensure_supports(req)
+        child = self._picture_child(req)
+        if child is not None:
+            return await self._picture_generate(child, req)
         if self._shared_kv:
             async with httpx.AsyncClient(timeout=None) as client:
                 await self._decode_lock.acquire()
@@ -1175,6 +1221,11 @@ class KaimeraEngine(Engine):
 
     async def stream(self, req: GenerationRequest) -> AsyncIterator[StreamDelta]:
         self.ensure_supports(req)
+        child = self._picture_child(req)
+        if child is not None:
+            async for d in self._picture_stream(child, req):
+                yield d
+            return
         if self._shared_kv:
             async with httpx.AsyncClient(timeout=None) as client:
                 await self._decode_lock.acquire()

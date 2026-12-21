@@ -292,8 +292,8 @@ TOOLS = [
                             "the price as ONE whole number of pence (12 pence = 1 crown). Example: 8 crowns "
                             "5 pence = 8x12+5 = 101. Never write crowns and pence side by side (not 85). The "
                             "notes' \"N crowns M pence\" rule is for your written answer, not this number. "
-                            "It must be a calculator result (or that result rounded to a whole penny), or the "
-                            "ticket is refused. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."}},
+                            "It must be exactly a calculator result, rounding included, or the ticket is "
+                            "refused. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."}},
             "required": ["passenger", "from_station", "to_station", "travel_date", "departure_time",
                          "guild_card", "price_pence"]}}},
     {"type": "function", "function": {
@@ -311,8 +311,8 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {
             "amount_pence": {"type": "integer", "description":
                              "the refund itself as ONE whole number of pence (12 pence = 1 crown), worked out "
-                             "from refunds-delays. Example: half of an 80-pence fare = 40. It must be a calculator "
-                             "result (or that result rounded to a whole penny), or the refund is refused. "
+                             "from refunds-delays. Example: half of an 80-pence fare = 40. It must be exactly a "
+                             "calculator result, rounding included, or the refund is refused. "
                              "Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up)."},
             "reason": {"type": "string", "enum": ["late_15_29", "late_30_plus", "cancelled"]}},
             "required": ["amount_pence", "reason"]}}},
@@ -331,8 +331,9 @@ ACTION_TAIL = ("\n\nCarry this out now with your tools. Call decline with the re
                "done, it is not needed, a condition the passenger set cannot be met, or the notes hold nothing "
                "to do it with. On these jobs, \"Not in ProSys\" is said by calling decline with that reason. In a "
                "tool's *_pence argument, money is one whole number of pence; the notes' crowns-and-pence rule "
-               "applies only to words you write. Work every fare and money sum with the calculator: a price or refund "
-               "amount that is not a calculator result (or that result rounded to a whole penny) is refused, as "
+               "applies only to words you write. Work every fare and money sum with the calculator, step by step "
+               "from the figures in the notes. The calculator refuses a number you worked out yourself, and a price "
+               "or refund amount that is not exactly a calculator result, rounding included, is refused, as "
                "the real system refuses a figure worked out by hand. Round a fare to a whole penny the way the notes say for that step (down, up, or to the nearest penny), in the calculator: floor(x) rounds down, ceil(x) rounds up, round(x) rounds to the nearest (an exact half rounds up). Do not only describe what you would do.")
 
 
