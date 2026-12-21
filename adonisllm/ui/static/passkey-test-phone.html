@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AdonisLLM · phone fingerprint test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0f1420; color: #dfe6f3; font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 22px 16px 60px; }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  p { margin: 8px 0; color: #aeb9cc; }
+  .card { background: #171e2e; border: 1px solid #27314a; border-radius: 12px; padding: 16px; margin: 14px 0; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; color: #dfe6f3; }
+  button { font: inherit; width: 100%; padding: 14px 18px; border-radius: 10px; border: 1px solid #3a4a72;
+           background: #2b3a63; color: #fff; margin-top: 10px; }
+  button:disabled { opacity: .45; }
+  ul { margin: 10px 0 0; padding: 0; list-style: none; }
+  li { padding: 7px 0 7px 30px; position: relative; border-top: 1px solid #222b41; }
+  li:first-child { border-top: 0; }
+  li::before { position: absolute; left: 2px; top: 7px; font-weight: 700; }
+  li.yes::before { content: "✓"; color: #58d68d; }
+  li.no::before { content: "✕"; color: #ff7676; }
+  li.note::before { content: "•"; color: #8aa0c8; }
+  .bad { color: #ff9c9c; }
+  .wait { color: #f2c66d; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Phone fingerprint test</h1>
+  <p>This phone opened your computer directly. Everything you see here is also shown on the computer's page.</p>
+
+  <div class="card">
+    <h2>This address</h2>
+    <ul id="r0"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Step 1 · Register this phone</h2>
+    <button id="b1" disabled>Register with my fingerprint</button>
+    <p id="s1"></p>
+    <ul id="r1"></ul>
+  </div>
+
+  <div class="card">
+    <h2>Step 2 · Unlock</h2>
+    <p>Do it twice: the second time shows whether the phone hands back the same secret every time.</p>
+    <button id="b2" disabled>Unlock with my fingerprint</button>
+    <p id="s2"></p>
+    <ul id="r2"></ul>
+  </div>
+</main>
+
+<script>
+"use strict";
+const KEY = "adonis.passkeytest.phone";
+const SALT = new TextEncoder().encode("adonisllm passkey test, salt 1");
+const TICKET = new URLSearchParams(location.search).get("t") || "";
+const $ = (id) => document.getElementById(id);
+
+function toText(buf) {
+  let s = "";
+  for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s);
+}
+function toBytes(text) {
+  const raw = atob(text);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function mark(buf) {
+  return toText(await crypto.subtle.digest("SHA-256", buf));
+}
+function saved() {
+  try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; }
+}
+function status(el, kind, text) {
+  el.className = kind;
+  el.textContent = text;
+}
+function why(e) {
+  if (e && e.name === "NotAllowedError") return "It was cancelled, it timed out, or the phone refused.";
+  if (e && e.name === "SecurityError") return "The phone's browser refused this address: " + e.message;
+  if (e && e.name === "InvalidStateError") return "This phone already holds the test passkey.";
+  return (e && e.name ? e.name + ": " : "") + (e && e.message ? e.message : String(e));
+}
+// The flags byte sits after the 32-byte site mark at the start of what the device signs.
+function flags(data) {
+  const f = new Uint8Array(data)[32];
+  return { finger: !!(f & 4), synced: !!(f & 8) };
+}
+
+// Show the lines here AND send the same lines to the computer's page. Only these sentences are sent.
+async function tell(list, title, lines) {
+  list.textContent = "";
+  for (const l of lines) {
+    const li = document.createElement("li");
+    li.className = l.kind;
+    li.textContent = l.text;
+    list.appendChild(li);
+  }
+  try {
+    const r = await fetch("/admin/passkey-test/report", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ticket: TICKET, title, lines }) });
+    if (!r.ok) throw new Error(r.status === 404 ? "the test code has run out; show a new one on the computer" : "answer " + r.status);
+  } catch (e) {
+    const li = document.createElement("li");
+    li.className = "no";
+    li.textContent = "This could not be passed to the computer's page: " + e.message;
+    list.appendChild(li);
+  }
+}
+
+async function opened() {
+  const lines = [{ kind: "yes", text: "The phone opened this machine directly at " + location.origin + ", with no relay and no Bluetooth." }];
+  let can = true;
+  if (!window.isSecureContext) {
+    can = false;
+    lines.push({ kind: "no", text: "The phone's browser will NOT use the fingerprint at this address. Browsers only allow it at an https address with a real name and a valid certificate." });
+  } else if (!window.PublicKeyCredential) {
+    can = false;
+    lines.push({ kind: "no", text: "This phone's browser has no passkey support." });
+  } else {
+    lines.push({ kind: "yes", text: "The phone's browser allows the fingerprint at this address." });
+    let reader = false;
+    try { reader = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { reader = false; }
+    lines.push(reader ? { kind: "yes", text: "The phone has a fingerprint, face or screen lock it can use." }
+                      : { kind: "no", text: "The phone says it has no fingerprint, face or screen lock it can use." });
+    can = reader;
+  }
+  await tell($("r0"), "The phone scanned the code", lines);
+  $("b1").disabled = !can;
+  $("b2").disabled = !can || !saved();
+}
+
+async function register() {
+  status($("s1"), "wait", "Waiting for your fingerprint…");
+  let c;
+  try {
+    c = await navigator.credentials.create({ publicKey: {
+      rp: { name: "AdonisLLM test", id: location.hostname },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "adonisllm-test", displayName: "AdonisLLM test" },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
+      timeout: 180000,
+      extensions: { prf: { eval: { first: SALT } } },
+    } });
+  } catch (e) {
+    status($("s1"), "bad", "Not registered.");
+    await tell($("r1"), "Step 1 · Register the phone", [{ kind: "no", text: why(e) }]);
+    return;
+  }
+  const prf = c.getClientExtensionResults().prf || {};
+  const f = c.response.getAuthenticatorData ? flags(c.response.getAuthenticatorData()) : null;
+  const first = prf.results && prf.results.first ? await mark(prf.results.first) : null;
+  localStorage.setItem(KEY, JSON.stringify({ id: toText(c.rawId), site: location.hostname, mark: first }));
+
+  const lines = [{ kind: "yes", text: "The phone made a passkey for " + location.hostname + "." }];
+  if (f) lines.push(f.finger ? { kind: "yes", text: "The phone checked your fingerprint, face or screen lock." }
+                             : { kind: "no", text: "The phone did NOT check who you are." });
+  if (f) lines.push({ kind: "note", text: f.synced ? "This passkey is the kind that follows your account to a new phone."
+                                                    : "This passkey lives on this one phone only." });
+  if (first) lines.push({ kind: "yes", text: "The phone handed back a secret right away." });
+  else if (prf.enabled) lines.push({ kind: "yes", text: "The phone says it can hand back a secret. Step 2 shows whether it does." });
+  else lines.push({ kind: "no", text: "The phone did not say it can hand back a secret. Step 2 is the real check." });
+  status($("s1"), "", "Registered.");
+  await tell($("r1"), "Step 1 · Register the phone", lines);
+  $("b2").disabled = false;
+}
+
+async function unlock() {
+  const s = saved();
+  if (!s) return;
+  status($("s2"), "wait", "Waiting for your fingerprint…");
+  let a;
+  try {
+    a = await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rpId: location.hostname,
+      allowCredentials: [{ type: "public-key", id: toBytes(s.id), transports: ["internal"] }],
+      userVerification: "required",
+      timeout: 180000,
+      extensions: { prf: { eval: { first: SALT } } },
+    } });
+  } catch (e) {
+    status($("s2"), "bad", "Not unlocked.");
+    await tell($("r2"), "Step 2 · Unlock", [{ kind: "no", text: why(e) }]);
+    return;
+  }
+  const f = flags(a.response.authenticatorData);
+  const prf = a.getClientExtensionResults().prf || {};
+  const got = prf.results && prf.results.first ? await mark(prf.results.first) : null;
+
+  const lines = [{ kind: "yes", text: "The phone proved it holds the passkey." }];
+  lines.push(f.finger ? { kind: "yes", text: "The phone checked your fingerprint, face or screen lock." }
+                      : { kind: "no", text: "The phone did NOT check who you are." });
+  if (!got) {
+    lines.push({ kind: "no", text: "The phone did NOT hand back a secret. The fingerprint could prove it is you, but could not open encrypted data." });
+  } else {
+    lines.push({ kind: "yes", text: "The phone handed back a secret (" + (prf.results.first.byteLength * 8) + " bits). It stays on the phone: it is not shown and not sent." });
+    if (s.mark) lines.push(got === s.mark ? { kind: "yes", text: "It is the same secret as last time, so it can work as a key." }
+                                          : { kind: "no", text: "It is a DIFFERENT secret from last time, so it cannot work as a key." });
+    else lines.push({ kind: "note", text: "First secret seen. Press the button once more to see whether it comes back the same." });
+    s.mark = s.mark || got;
+    localStorage.setItem(KEY, JSON.stringify(s));
+  }
+  status($("s2"), "", "The phone answered.");
+  await tell($("r2"), "Step 2 · Unlock", lines);
+}
+
+$("b1").onclick = register;
+$("b2").onclick = unlock;
+opened();
+</script>
+</body>
+</html>
