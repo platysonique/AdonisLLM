@@ -144,6 +144,31 @@ The flow you described, as a step-by-step wizard. Linux/Debian focus.
    the new install and the new install sees this one — their models cross-surface
    on each other's Models page with no further setup.
 
+**The remote needs SSH — the step people miss.** The install reaches the other
+machine over SSH, so before anything can happen the remote must have it. The
+wizard checks each of these and, if one is missing, writes it into the copy-paste
+help document (NOT .md) and opens the File Manager at it — these exact items, drawn
+from the record of your own tailnet:
+
+1. **openssh-server installed and running** on the remote (`sudo apt install
+   openssh-server`; `sudo systemctl enable --now ssh`). Without it there is nothing
+   to log in to.
+2. **A way in** — either a password the user types in the wizard, or the
+   controlling machine's public key already in the remote's
+   `~/.ssh/authorized_keys` (so it logs in with no password).
+3. **Reachable on the chosen network.** If the user has locked sshd to the tailnet
+   (`AllowUsers youruser@100.64.0.0/10` in `sshd_config.d`), then the controller must
+   connect FROM a tailnet address or it gets "Permission denied" from a plain LAN
+   IP — a silent, confusing block the help-doc calls out by name.
+4. **sudo on the remote** for the install step (apt, systemd unit). Over SSH,
+   non-interactive sudo needs its session bus (`DBUS_SESSION_BUS_ADDRESS=unix:path=
+   /run/user/<uid>/bus`) and must not be fed the password on stdin — the installer
+   handles this, it is not the user's problem, but it is why a naive `ssh … sudo`
+   hangs.
+
+The wizard proves 1–4 at the **Connect** step (before Install), so a missing piece
+is caught early with its copy-paste fix, not halfway through an install.
+
 **Reuse / new:** the SSH-drives-a-remote-machine pattern already exists in the
 remote engine (start a child over SSH, copy files over the home network,
 [remote.py]). New: the network scan, the install script/wizard, the peer
