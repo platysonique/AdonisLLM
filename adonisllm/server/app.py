@@ -2702,6 +2702,44 @@ def create_app() -> FastAPI:
     async def threads_unprotect(tid: str, body: dict = Body(...)):
         return await run_in_threadpool(_locks, chat_threads.unprotect, tid, _pw(body))
 
+    # --- delete / duplicate a whole ProSys; duplicate / copy / move one note (his order 2026-12-21) ---
+    def _prosys_do(fn, *args):
+        try:
+            return fn(*args)
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        except ValueError as ex:
+            raise HTTPException(status_code=409, detail=str(ex)) from ex
+
+    @app.delete("/admin/projects/{name}")
+    async def projects_delete(name: str):
+        """To the trash, never destroyed. Refused while a running model is using it."""
+        users = [e["name"] for e in available_engines() if e.get("loaded_model") and (
+            e.get("prosys") == name or name in (e.get("prosys_by_name") or {}).values())]
+        if users:
+            raise HTTPException(status_code=409, detail=f"{name} is in use by the model running on "
+                                + ", ".join(users) + ": give that model another ProSys first")
+        return await run_in_threadpool(_prosys_do, prompt_projects.delete_project, name)
+
+    @app.post("/admin/projects/{name}/duplicate")
+    async def projects_duplicate(name: str, body: dict = Body(default={})):
+        return await run_in_threadpool(_prosys_do, prompt_projects.duplicate_project, name,
+                                       str((body or {}).get("to") or ""))
+
+    @app.post("/admin/projects/{name}/refs/{ref}/duplicate")
+    async def projects_ref_duplicate(name: str, ref: str):
+        return await run_in_threadpool(_prosys_do, prompt_projects.duplicate_ref, name, ref)
+
+    @app.post("/admin/projects/{name}/refs/{ref}/copy_to")
+    async def projects_ref_copy(name: str, ref: str, body: dict = Body(...)):
+        return await run_in_threadpool(_prosys_do, prompt_projects.copy_ref, name, ref,
+                                       str((body or {}).get("project") or ""), str((body or {}).get("as") or ""))
+
+    @app.post("/admin/projects/{name}/refs/{ref}/move_to")
+    async def projects_ref_move(name: str, ref: str, body: dict = Body(...)):
+        return await run_in_threadpool(_prosys_do, prompt_projects.move_ref_out, name, ref,
+                                       str((body or {}).get("project") or ""), str((body or {}).get("as") or ""))
+
     @app.get("/admin/projects/{name}/locks")
     async def projects_note_locks(name: str):
         """Which notes of this ProSys carry a password, and which are locked right now."""

@@ -58,7 +58,7 @@ class Expansion:
 def list_projects() -> list[dict]:
     out = []
     for d in sorted(_root().iterdir()):
-        if not d.is_dir():
+        if not d.is_dir() or d.name.startswith("."):        # .trash holds deleted ProSys projects
             continue
         refs = sorted(p.stem for p in (d / "refs").glob("*.md")) if (d / "refs").exists() else []
         out.append({"name": d.name, "refs": refs,
@@ -218,7 +218,7 @@ def note_unprotect(project: str, note: str, password: str) -> dict:
 
 def get_project(name: str) -> dict | None:
     d = _root() / _safe(name)
-    if not d.is_dir():
+    if not d.is_dir() or d.name.startswith("."):
         return None
     refs, sealed = {}, {}
     if (d / "refs").exists():
@@ -537,6 +537,126 @@ def save_layout(project: str, layout: dict) -> dict:
     tmp.write_text(json.dumps(out))
     tmp.replace(path)
     return out
+
+
+# WHOLE WEBS AND SINGLE NOTES: delete, duplicate, copy to, move to (his order 2026-12-21: «we need delete,
+# we need duplicate (for entire webs), same for the notes individually by way of right click menu item when
+# you click on the note itself plus "copy to..." and "move to" to send it to another project. If its
+# password protected, user must unlock it if not already unlocked.»)
+# A sealed note travels sealed, under the same password, and is open in the copy exactly as it is open in
+# the original. Nothing here reads past a lock: a locked note stops the action with vault.Locked, which
+# names what to unlock.
+def _new_name(taken, base: str) -> str:
+    name, n = f"{base}-copy", 1
+    while name in taken:
+        n += 1
+        name = f"{base}-copy-{n}"
+    return name
+
+
+def _carry_key(project: str, note: str, to_project: str, to_note: str) -> None:
+    key = vault.held(_note_scope(project, note))
+    if key is not None:
+        vault.hold(_note_scope(to_project, to_note), key)
+
+
+def _project_dir(name: str) -> Path:
+    d = _root() / _safe(name)
+    if not d.is_dir() or d.name.startswith("."):
+        raise FileNotFoundError(f"there is no ProSys named {name!r}")
+    return d
+
+
+def delete_project(name: str) -> dict:
+    """Delete a whole ProSys: the folder goes to projects/.trash (never destroyed), with its map."""
+    import shutil
+    d = _project_dir(name)
+    _need_open(name)
+    trash = _root() / ".trash"
+    trash.mkdir(exist_ok=True)
+    dst = trash / f"{d.name}.{time.strftime('%Y%m%d-%H%M%S')}"
+    n = 0
+    while dst.exists():
+        n += 1
+        dst = trash / f"{d.name}.{time.strftime('%Y%m%d-%H%M%S')}.{n}"
+    for page in _pages(name):
+        vault.drop(_note_scope(name, _note_name(page)))
+    shutil.move(str(d), str(dst))
+    lay = _layout_path(name)
+    if lay.exists():
+        shutil.move(str(lay), str(dst / "map-layout.json"))
+    b = get_bindings()
+    return {"deleted": d.name, "to_trash": f"projects/.trash/{dst.name}",
+            "still_named_by": sorted(k for k, v in b.items() if v == d.name)}
+
+
+def duplicate_project(name: str, to: str = "") -> dict:
+    """Copy a whole ProSys under a new name: starter, every note, its settings, its lazy-load choice, its map."""
+    import shutil
+    d = _project_dir(name)
+    _need_open(name)
+    taken = {x.name for x in _root().iterdir()}
+    new = _safe(to) if (to or "").strip() else _new_name(taken, d.name)
+    if new.startswith("."):
+        raise ValueError("a ProSys name cannot start with a dot")
+    if new in taken or new.lower() in {x.lower() for x in taken}:
+        raise ValueError(f"there is already a ProSys named {new!r}")
+    shutil.copytree(d, _root() / new, ignore=shutil.ignore_patterns(".trash"))
+    for page in _pages(name):
+        _carry_key(name, _note_name(page), new, _note_name(page))
+    lay = _layout_path(name)
+    if lay.exists():
+        shutil.copyfile(lay, _layout_path(new))
+    return {"duplicated": d.name, "as": new, "notes": len(_pages(new)) - 1}
+
+
+def _ref_file(project: str, ref: str) -> Path:
+    page = _project_dir(project) / "refs" / f"{_safe(ref)}.md"
+    if not page.exists():
+        raise FileNotFoundError(f"there is no note called {ref!r} in {project}")
+    if _page_state(project, page) == "locked":
+        raise vault.Locked(f"the note {page.stem!r} is locked: unlock it first")
+    return page
+
+
+def duplicate_ref(project: str, ref: str) -> dict:
+    """A second copy of one note in the same ProSys, under a new name. Nothing links to it yet."""
+    import shutil
+    src = _ref_file(project, ref)
+    new = _new_name({x.stem for x in src.parent.glob("*.md")}, src.stem)
+    shutil.copyfile(src, src.parent / f"{new}.md")
+    _carry_key(project, src.stem, project, new)
+    return {"duplicated": src.stem, "as": new}
+
+
+def copy_ref(project: str, ref: str, to_project: str, as_name: str = "") -> dict:
+    """Copy one note into another ProSys. What it links to is left as written; nothing there links to it yet."""
+    import shutil
+    src = _ref_file(project, ref)
+    dst_dir = _project_dir(to_project) / "refs"
+    if dst_dir.parent.resolve() == src.parent.parent.resolve():
+        raise ValueError("that is the ProSys it is already in: use Duplicate")
+    dst_dir.mkdir(exist_ok=True)
+    new = _safe(as_name) if (as_name or "").strip() else src.stem
+    if (dst_dir / f"{new}.md").exists():
+        raise ValueError(f"{to_project} already has a note called {new!r}")
+    shutil.copyfile(src, dst_dir / f"{new}.md")
+    _carry_key(project, src.stem, to_project, new)
+    text = _page_text(project, src)
+    have = {x.stem for x in dst_dir.glob("*.md")}
+    return {"copied": src.stem, "to": dst_dir.parent.name, "as": new,
+            "links_not_there": sorted(set(n for n in links(text) if n not in have))}
+
+
+def move_ref_out(project: str, ref: str, to_project: str, as_name: str = "") -> dict:
+    """Send one note to another ProSys: copied there first, then retired here (to the trash, and every link
+    to it here taken out, so nothing is left pointing at nothing)."""
+    _need_open(project)                       # retiring follows the links in every note: check BEFORE copying
+    out = copy_ref(project, ref, to_project, as_name)
+    gone = retire_ref(project, ref)
+    vault.drop(_note_scope(project, _safe(ref)))
+    return {"moved": out["copied"], "to": out["to"], "as": out["as"],
+            "links_not_there": out["links_not_there"], "unlinked_from": gone.get("unlinked_from") or []}
 
 
 def delete_ref(project: str, ref: str) -> bool:
