@@ -366,10 +366,12 @@
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
             <button class="sm" onclick="netArrange()" title="lay every note out under the note that leads to it">⤢ Auto arrange</button>
             <button class="sm" id="netundo" onclick="netUndoArrange()" style="display:none" title="put the notes back where they were before Auto arrange">Undo arrange</button>
+            <button class="sm" onclick="proDuplicate()" title="copy this whole ProSys, every note with it, under a new name">Duplicate</button>
+            <button class="sm danger" onclick="proDelete()" title="delete this whole ProSys; it goes to the trash and can be brought back">Delete</button>
           </div>
           <div id="lazyline" class="faint" style="display:none;flex:0 0 auto;padding:7px 18px 0;line-height:1.5"></div>
           <div class="faint" style="flex:0 0 auto;padding:7px 18px">
-            drag a note anywhere · click it to edit · right-click it for rename, delete, replace ·
+            drag a note anywhere · click it to edit · right-click it for rename, delete, replace, duplicate, copy to, move to ·
             Alt + scroll zooms (<span id="netzoom">100%</span>) · Shift + scroll moves left and right ·
             <span style="color:#E98A9C">red dashed = linked but never written</span></div>
           <div id="netwrap" style="flex:1 1 auto;min-height:0;overflow:auto;background:
@@ -1824,7 +1826,72 @@ function nodeMenu(ev,k,n){
   ctxOpen(...CTXXY,`<div class="hd">${h(k)}${n.ghost?" · linked but never written":""}</div>`+
     (n.ghost?"":`<div class="it" onclick="ctxRename()">Rename</div>
        <div class="it" onclick="ctxClose();delRef(CTXK)">Delete</div>`)+
-    `<div class="it" onclick="ctxReplace()">Replace</div>`+lockItems)}
+    `<div class="it" onclick="ctxReplace()">Replace</div>`+
+    (n.ghost?"":`<div class="it" onclick="ctxClose();noteDup(CTXK)">Duplicate</div>
+       <div class="it" onclick="noteSendForm('copy')">Copy to…</div>
+       <div class="it" onclick="noteSendForm('move')">Move to…</div>`)+lockItems)}
+/* ---------- delete / duplicate a whole ProSys; duplicate / copy / move one note (his order 2026-12-21:
+   «we need delete, we need duplicate (for entire webs), same for the notes individually by way of right
+   click menu item when you click on the note itself plus "copy to..." and "move to" to send it to another
+   project. If its password protected, user must unlock it if not already unlocked.») ---------- */
+const proUrl=()=>"/admin/projects/"+encodeURIComponent(CURPRO);
+const lockedNotes=()=>Object.keys((DOC&&DOC.sealed)||{}).filter(k=>DOC.sealed[k]==="locked");
+async function unlockFirst(names){
+  for(const k of names){
+    const pw=await ask({title:`Unlock ${k}`,text:`${k} has a password and is locked. It has to be unlocked before this can be done.`,
+      label:"Password",password:true,ok:"Unlock"});
+    if(!pw)return false;
+    try{await POST(proUrl()+"/notes/"+encodeURIComponent(k)+"/unlock",{password:pw})}
+    catch(e){notice("Not unlocked: "+e.message,true);return false}}
+  if(names.length){DOC=await J(proUrl());paintNet();paintLockWarn()}
+  return true}
+async function proDuplicate(){
+  if(!CURPRO)return notice("Open a ProSys first.",true);
+  if(!await unlockFirst(lockedNotes()))return;
+  const to=await ask({title:`Duplicate ${CURPRO}`,text:"Everything is copied: the starter, every note, its settings, its lazy-load choice and its map. A note with a password keeps that password in the copy.",
+    label:"Name of the copy",value:CURPRO+"-copy",ok:"Duplicate"});if(!to)return;
+  try{const r=await POST(proUrl()+"/duplicate",{to:to.trim()});await refreshProSys();await openProSys(r.as);
+    notice(`${r.duplicated} was duplicated as ${r.as}, with ${r.notes} note${r.notes===1?"":"s"}.`)}
+  catch(e){notice("Not duplicated: "+e.message,true)}}
+async function proDelete(){
+  if(!CURPRO)return notice("Open a ProSys first.",true);
+  if(!await unlockFirst(lockedNotes()))return;
+  const n=Object.keys((DOC&&DOC.refs)||{}).length,name=CURPRO;
+  if(!confirm(`Delete the whole ProSys “${name}” with its ${n} note${n===1?"":"s"}?\n\nIt moves to projects/.trash and can be brought back from there.`))return;
+  clearTimeout(LAYT);LAYT=null;            // no late save of the map of a ProSys that is about to go
+  try{const r=await DEL(proUrl());CURPRO=null;DOC=null;NET.sel=null;await refreshProSys();renderProList();
+    if(PROS[0])await openProSys(PROS[0].name);
+    notice(`${name} was deleted. It is kept in ${r.to_trash}.`+((r.still_named_by||[]).length?` These names were set to use it and now have no ProSys: ${r.still_named_by.join(", ")}.`:""))}
+  catch(e){notice("Not deleted: "+e.message,true)}}
+async function noteDup(k){
+  if(DOC.sealed&&DOC.sealed[k]==="locked"&&!await unlockFirst([k]))return;
+  try{const r=await POST(proUrl()+"/refs/"+encodeURIComponent(k)+"/duplicate",{});
+    const at=NET.pos[k];if(at)NET.pos[r.as]={x:at.x+36,y:at.y+36};
+    DOC=await J(proUrl());await refreshProSys();NET.sel=r.as;NET.hi=null;paintNet();saveLayoutSoon();
+    notice(`${k} was duplicated as ${r.as}. Nothing links to the copy yet.`)}
+  catch(e){notice("Not duplicated: "+e.message,true)}}
+function noteSendForm(kind){
+  const others=PROS.map(p=>p.name).filter(n=>n!==CURPRO);
+  if(!others.length)return ctxOpen(...CTXXY,`<div class="hd">There is no other ProSys to send it to.</div>`);
+  ctxOpen(...CTXXY,`<div class="hd">${kind==="move"?"Move":"Copy"} ${h(CTXK)} to</div><div class="form">
+    <label for="ctxproj" style="position:absolute;width:1px;height:1px;overflow:hidden">The ProSys to send it to</label>
+    <select id="ctxproj">${others.map(n=>`<option value="${h(n)}">${h(n)}</option>`).join("")}</select>
+    <label for="ctxas" class="faint" style="display:block;margin:8px 0 4px">Its name there</label>
+    <input id="ctxas" value="${h(CTXK)}">
+    <div style="margin-top:9px"><button class="sm primary" onclick="noteSend('${kind}')">${kind==="move"?"Move":"Copy"}</button> <button class="sm" onclick="ctxClose()">Cancel</button></div>
+    <div class="faint" style="margin-top:8px;line-height:1.45;max-width:260px">${kind==="move"
+      ?`It leaves this ProSys (kept in its trash), and every link to it here is taken out. A note with a password keeps it.`
+      :`This ProSys keeps its own. A note with a password keeps it in the copy.`}</div></div>`)}
+async function noteSend(kind){
+  const k=CTXK,to=$("ctxproj").value,as=($("ctxas").value||"").trim();ctxClose();
+  const must=kind==="move"?lockedNotes():(DOC.sealed&&DOC.sealed[k]==="locked"?[k]:[]);   // a move follows the links in every note
+  if(!await unlockFirst(must))return;
+  try{const r=await POST(proUrl()+"/refs/"+encodeURIComponent(k)+(kind==="move"?"/move_to":"/copy_to"),{project:to,as});
+    if(kind==="move"){if(NET.sel===k)NET.sel=null;delete NET.pos[k];NET.hi=null;saveLayoutSoon()}
+    DOC=await J(proUrl());await refreshProSys();paintNet();
+    notice(`${k} was ${kind==="move"?"moved":"copied"} to ${r.to}${r.as!==k?" as "+r.as:""}.`+
+      ((r.links_not_there||[]).length?` It links to ${r.links_not_there.join(", ")}, which ${r.to} does not have.`:""))}
+  catch(e){notice(`Not ${kind==="move"?"moved":"copied"}: `+e.message,true)}}
 /* ---------- a password on a ProSys note (his order 2026-12-21: «i want prosys notes able to be locked and
    encrypted as well») ---------- */
 async function noteDo(k,what,body,said){
