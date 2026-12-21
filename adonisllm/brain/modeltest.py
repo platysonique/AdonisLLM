@@ -33,6 +33,7 @@ from ..config import ROOT, get_settings
 from . import modeltest_bank as BANK
 from . import modeltest_extra as X
 from . import projects as _projects
+from . import prompt_tools as _notes
 
 LETTERS = "ABCDEFGH"
 MAX_TOKENS = 6144          # room for a thinking model to think and still answer; a reply that hits it is labelled cut off
@@ -48,7 +49,13 @@ NO_CALL_REFUSAL = ("Refused: you made no tool call, so nothing was done. This jo
                    "be done. Words alone do nothing. Carry the job out now with a tool call.")
 TIMEOUT_S = 900            # one request
 ACTION_TOOLS = {"issue_ticket", "notify_officer", "issue_refund"}
-KNOWN_TOOLS = ACTION_TOOLS | {"decline", "calculator"}
+# Helper tools: the calculator and the two note-reading tools. They are really carried out, they are never
+# a graded action, and a round made only of them does not use up ROUNDS. Seen 2026-12-20 19:31-20:13 in his
+# log: a return ticket needed six calculator sums and the six rounds were gone before a ticket could be
+# issued; and read_prompt_ref was answered {"done"} with no note, so the model guessed a callsign.
+HELPERS = {"calculator"} | set(_notes.TOOL_NAMES)
+HELPER_ROUNDS = 24         # rounds made only of helper calls, per item, before the item is stopped
+KNOWN_TOOLS = ACTION_TOOLS | {"decline"} | HELPERS
 OFFICE_ROUNDS = 8          # tool rounds for the office, marker and puzzle items
 LIVE_CHARS = 12000         # how much of the live thinking/words the page is sent
 
@@ -425,9 +432,25 @@ def _text_of(msg: dict) -> str:
 
 
 async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
-    d = await _ask(client, model, [{"role": "user", "content": item["prompt"]}])
-    ch0 = (d.get("choices") or [{}])[0]
-    msg = ch0.get("message") or {}
+    messages = [{"role": "user", "content": item["prompt"]}]
+    for _ in range(HELPER_ROUNDS + 1):
+        d = await _ask(client, model, messages)
+        ch0 = (d.get("choices") or [{}])[0]
+        msg = ch0.get("message") or {}
+        tcs = [tc for tc in (msg.get("tool_calls") or [])
+               if ((tc.get("function") or {}).get("name") or "") in _notes.TOOL_NAMES]
+        if not tcs:
+            break
+        # A note read that reaches the tester is really read, and the question is asked again with the note.
+        messages.append({"role": "assistant", "content": _text_of(msg) or "", "tool_calls": tcs})
+        for tc in tcs:
+            fn = tc.get("function") or {}
+            try:
+                args = json.loads(fn.get("arguments") or "{}") if isinstance(fn.get("arguments"), str) else (fn.get("arguments") or {})
+            except Exception:
+                args = {}
+            messages.append({"role": "tool", "tool_call_id": tc.get("id") or fn.get("name"), "name": fn.get("name"),
+                             "content": json.dumps(_notes.run(BANK.PROSYS, fn.get("name"), args))})
     rec["cut_off"] = ch0.get("finish_reason") == "length"
     text = _text_of(msg)
     if not text.strip():
@@ -453,8 +476,8 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     calls, malformed, unknown, toks, last_text = [], 0, 0, 0, ""
     thinking, calc, refused = "", {"calc": []}, []
     no_call, first_try = 0, None
-    rounds = 0
-    while rounds < ROUNDS:
+    rounds = helper_rounds = 0
+    while rounds < ROUNDS and helper_rounds < HELPER_ROUNDS:
         d = await _ask(client, model, messages, BANK.TOOLS + [X.CALCULATOR])
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
         msg = (d.get("choices") or [{}])[0].get("message") or {}
@@ -462,7 +485,7 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
         thinking += msg.get("reasoning_content") or ""
         tcs = msg.get("tool_calls") or []
         if not tcs:
-            if [c for c in calls if c["tool"] != "calculator"]:
+            if [c for c in calls if c["tool"] not in HELPERS]:
                 break                                   # a graded action has landed: a normal ending
             if first_try is None:
                 first_try = grade_action(item, list(calls))
@@ -472,7 +495,10 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
             messages.append({"role": "assistant", "content": _text_of(msg) or ""})
             messages.append({"role": "user", "content": NO_CALL_REFUSAL})
             continue
-        rounds += 1
+        if all(((tc.get("function") or {}).get("name") or "") in HELPERS for tc in tcs):
+            helper_rounds += 1                          # sums and note reads do not use up ROUNDS
+        else:
+            rounds += 1
         messages.append({"role": "assistant", "content": _text_of(msg) or "", "tool_calls": tcs})
         for tc in tcs:
             fn = tc.get("function") or {}
@@ -493,6 +519,8 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
             money = {"issue_ticket": "price_pence", "issue_refund": "amount_pence"}.get(name)
             if name == "calculator":
                 out = X.run_office_tool(calc, "calculator", args)
+            elif name in _notes.TOOL_NAMES:             # the note is really read, as the server reads it
+                out = _notes.run(BANK.PROSYS, name, args)
             elif money and not X.from_calculator(args.get(money), calc["calc"]):
                 out = X.refused_by_hand(money, args.get(money))
             else:
@@ -516,7 +544,10 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
     rec["format"] = 1.0 if (calls and not malformed and not unknown) else 0.0
     if not calls:
         rec["why"] = _text_call(last_text) or "made no tool call"
-    if refused and not [c for c in calls if c["tool"] != "calculator"]:
+    elif not [c for c in calls if c["tool"] not in HELPERS] and not refused:
+        rec["why"] = (f"used the calculator or read notes {len(calls)} time(s) and never issued, paid, radioed "
+                      "or declined")
+    if refused and not [c for c in calls if c["tool"] not in HELPERS]:
         rec["why"] = (f"{len(refused)} call(s) refused: the money was worked out by hand, not with the calculator, "
                       "and it never called again with a calculator result")
     elif refused:
