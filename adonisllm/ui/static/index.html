@@ -50,6 +50,22 @@
   .pill.on{background:var(--green);color:var(--onGreen,#071019)}
   .pill.off{background:#1C2836;color:var(--dim)}
   .sect{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+  /* ---- locked console treatment: one card + one action bar everywhere (Direction A) ---- */
+  .nowtag{font-size:10.5px;font-weight:700;letter-spacing:.08em;color:var(--green);margin-bottom:2px}
+  .abar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:13px;padding-top:13px;border-top:1px solid var(--edge)}
+  .abar .spacer{margin-left:auto}
+  .mm{position:relative;display:inline-block}
+  .mm>summary{list-style:none;padding:6px 12px;font-size:12.5px;border:1px solid var(--edge2);border-radius:8px;
+    color:var(--dim2);font-weight:600;cursor:pointer}
+  .mm>summary::-webkit-details-marker{display:none}
+  .mm>summary::marker{content:""}
+  .mm>summary:hover{color:var(--red);border-color:var(--blue)}
+  .mm[open]>summary{color:var(--fg);border-color:var(--blue)}
+  .mm .mmpop{position:absolute;z-index:40;top:calc(100% + 5px);left:0;min-width:168px;background:var(--panel);
+    border:1px solid var(--edge);border-radius:10px;padding:5px;display:flex;flex-direction:column;gap:3px;
+    box-shadow:0 10px 30px rgba(0,0,0,.45)}
+  .mm .mmpop button{width:100%;text-align:left;border:none;border-radius:7px;padding:8px 10px;color:var(--dim2)}
+  .mm .mmpop button:hover{background:#141B26;color:var(--fg);border-color:transparent}
 
   header{flex:0 0 auto;border-bottom:1px solid var(--edge);padding:10px 18px;display:flex;align-items:center;gap:14px}
   header .brand{font-family:var(--disp);font-size:16px;font-weight:600}
@@ -971,24 +987,34 @@ function renderModels(){
   const q=($("modelq").value||"").trim().toLowerCase();
   $("diskcount").textContent=MODELS.length+" on disk";
   $("engines").innerHTML=loadedEngines().map(e=>{
-    const gpu=e.gpu_active===false?`<span class="pill off" style="color:#E98A9C">on the processor</span>`:"";
-    return `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:13px;border-left:3px solid var(--green)">
-      <span class="dot up"></span>
-      <div style="min-width:0">
-        <div style="font-weight:600;display:flex;align-items:center;gap:10px">${h(servingNames(e))}
-          ${canIcons((MODELS.find(m=>m.loaded_on===e.name)||{}).can)}</div>
-        <div class="faint">${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()} ${gpu}</div>
-        ${e.manage_context?`<div class="faint" style="margin-top:3px">
-          Managing its own context · ${(e.reserve_tokens||0).toLocaleString()} tokens pinned for its
-          instructions · rolling: ${h(e.context_shift||"unknown")}${e.slots>1?" · "+e.slots+" at once":""}
-          ${e.reserve_note?`<div style="color:#E0A34A;margin-top:3px">${h(e.reserve_note)}</div>`:""}</div>`:""}
+    const m0=MODELS.find(m=>m.loaded_on===e.name)||{},mid=m0.id||"";
+    const gpu=e.gpu_active===false?`<span class="pill off" style="color:#E98A9C;margin-left:6px">on the processor</span>`:"";
+    return `<div class="card" style="margin-bottom:10px;border-left:3px solid var(--green)">
+      <div style="display:flex;align-items:flex-start;gap:12px">
+        <span class="dot up" style="margin-top:7px"></span>
+        <div style="min-width:0;flex:1 1 auto">
+          <div class="nowtag">NOW RUNNING</div>
+          <div style="font-weight:600;display:flex;align-items:center;gap:10px;flex-wrap:wrap">${h(servingNames(e))}
+            ${canIcons(m0.can)}</div>
+          <div class="faint">${h(short(e.loaded_model))} · ${h(e.name)} · remembers ${(e.loaded_ctx||0).toLocaleString()}${gpu}</div>
+          ${e.manage_context?`<div class="faint" style="margin-top:3px">
+            Managing its own context · ${(e.reserve_tokens||0).toLocaleString()} tokens pinned for its
+            instructions · rolling: ${h(e.context_shift||"unknown")}${e.slots>1?" · "+e.slots+" at once":""}
+            ${e.reserve_note?`<div style="color:#E0A34A;margin-top:3px">${h(e.reserve_note)}</div>`:""}</div>`:""}
+        </div>
       </div>
-      <span style="margin-left:auto"></span>
-      <button class="sm" onclick="openDetails('${a((MODELS.find(m=>m.loaded_on===e.name)||{}).id||"")}')" title="the inside view of this model, and what its engine reports right now">Details</button>
-      <button class="sm" onclick="chatWith('${a(servingId(e))}')">Chat</button>
-      <button class="sm" onclick="testModel('${a(e.name)}')" title="run the ProSysTest exam on this model">Test model</button>
-      <button class="sm" onclick="clearContext('${a(e.name)}')">Clear context</button>
-      <button class="sm danger" onclick="unload('${a(e.name)}')">Stop</button></div>`}).join("")
+      <div class="abar">
+        <button class="sm primary" onclick="openLoad('${a(mid)}')" title="restart this model, choosing its settings again">⟳ Reload</button>
+        <button class="sm" onclick="chatWith('${a(servingId(e))}')">Chat</button>
+        <button class="sm" onclick="clearContext('${a(e.name)}')" title="forget the conversation, keep the model loaded">Clear context</button>
+        <details class="mm"><summary>More ▾</summary><div class="mmpop">
+          <button onclick="this.closest('details').removeAttribute('open');openSettings('${a(mid)}')" title="this model's settings">Settings</button>
+          <button onclick="this.closest('details').removeAttribute('open');openDetails('${a(mid)}')" title="the inside view of this model, and what its engine reports right now">Details</button>
+          <button onclick="this.closest('details').removeAttribute('open');testModel('${a(e.name)}')" title="run the ProSysTest exam on this model">Test model</button>
+        </div></details>
+        <span class="spacer"></span>
+        <button class="sm danger" onclick="unload('${a(e.name)}')">Stop</button>
+      </div></div>`}).join("")
     ||`<div class="note caution" style="margin-bottom:10px">Nothing is running. Pick a model below and press Start.</div>`;
 
   const matched=MODELS.filter(m=>!q||m.id.toLowerCase().indexOf(q)>=0);
@@ -1005,11 +1031,8 @@ function renderModels(){
       ${canIcons(m.can)}
       ${m.remote_peer
         ? `<span class="faint" title="this model is on ${a(m.from_peer||m.location||"a peer")}; starting it from here comes with remote load">on ${h(m.from_peer||m.location||"a peer")} · view only for now</span>`
-        : `<button class="sm" onclick="openDetails('${a(m.id)}')" title="the inside view: what this model is made of and what its file says about itself">Details</button>
-      ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
-      <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
-        title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>
-      <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')">${m.loaded_on?"Reload":"Start"}</button>`}
+        : `<button class="sm" onclick="openDetails('${a(m.id)}')" title="the inside view: what this model is made of and what its file says about itself">Inspect</button>
+      <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')" title="${m.loaded_on?"this model is running — reload it with fresh settings (its live controls are on the card above)":"load this model"}">${m.loaded_on?"Reload":"Start"}</button>`}
     </div>`;
   const groups={};
   matched.forEach(m=>{const loc=m.location||"this machine";(groups[loc]=groups[loc]||[]).push(m)});
