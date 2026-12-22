@@ -59,6 +59,9 @@ adonis.db-*
 # ships separately).
 /patent_search_results/
 ADONISLLM_PATENT_EVIDENCE_AUDIT_*.md
+# Internal IP / strategy docs — his disclosure call, never auto-ship
+/docs/INVENTION_INVENTORY.md
+/docs/ADONISLLM_COPYRIGHT_PROTECTION_DESIGN.md
 /branding/
 /Media/
 /run-adonisllm.sh

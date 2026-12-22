@@ -1,6 +1,6 @@
 # AdonisLLM — project conventions (for AI collaborators)
 
-Proprietary © Adonis Carcamo. Private, local-only repo (no remote by design).
+Proprietary © Adonis Carcamo. Private GitHub remote.
 
 ## Non-negotiable laws
 - **No regex anywhere in product code.** Identify models by their GGUF typed
