@@ -522,8 +522,10 @@
         </select>
         <label for="logwho" style="position:absolute;width:1px;height:1px;overflow:hidden">Which model</label>
         <select id="logwho" onchange="logRender()" style="padding:6px 9px;display:none" title="several models are running: show one of them, or all"></select>
-        <button class="sm" onclick="logToggle()"><span id="logpause">pause</span></button>
-        <button class="sm" onclick="logClear()">clear</button>
+        <details class="mm"><summary>More ▾</summary><div class="mmpop">
+          <button onclick="this.closest('details').removeAttribute('open');logToggle()"><span id="logpause">pause</span></button>
+          <button onclick="this.closest('details').removeAttribute('open');logClear()">clear</button>
+        </div></details>
         <button class="sm" onclick="logSave()" title="download what this source holds as a text file">Save as file</button>
       </div>
       <div id="logbody"></div>
