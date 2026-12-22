@@ -66,6 +66,7 @@
     box-shadow:0 10px 30px rgba(0,0,0,.45)}
   .mm .mmpop button{width:100%;text-align:left;border:none;border-radius:7px;padding:8px 10px;color:var(--dim2)}
   .mm .mmpop button:hover{background:#141B26;color:var(--fg);border-color:transparent}
+  .mm.up .mmpop{top:auto;bottom:calc(100% + 5px)}  /* fold opens upward (for bars at the bottom, e.g. the chat composer) */
 
   header{flex:0 0 auto;border-bottom:1px solid var(--edge);padding:10px 18px;display:flex;align-items:center;gap:14px}
   header .brand{font-family:var(--disp);font-size:16px;font-weight:600}
@@ -321,11 +322,13 @@
               <textarea id="prompt" rows="2" placeholder="Write a message…"
                         style="width:100%;border:none;background:transparent;padding:0"></textarea>
               <div class="row" style="margin-top:10px">
-                <span id="ctxuse" class="faint"></span>
-                <button class="sm" onclick="newChat()">New conversation</button>
-                <button class="sm" onclick="clearContext()" title="forget the conversation without reloading the model">Clear context</button>
                 <button class="sm" onclick="$('attpick').click()" title="any document; a picture or audio only when this model takes it. You can also drop files here or paste them.">Attach files</button>
                 <input type="file" id="attpick" multiple style="display:none" onchange="attTake(this.files);this.value=''">
+                <details class="mm up"><summary>More ▾</summary><div class="mmpop">
+                  <button onclick="this.closest('details').removeAttribute('open');newChat()">New conversation</button>
+                  <button onclick="this.closest('details').removeAttribute('open');clearContext()" title="forget the conversation without reloading the model">Clear context</button>
+                </div></details>
+                <span id="ctxuse" class="faint"></span>
                 <span style="margin-left:auto"></span>
                 <button id="send" class="primary" onclick="send()">Send</button>
                 <button id="stop" class="danger" onclick="stopGen()" style="display:none">Stop</button>
