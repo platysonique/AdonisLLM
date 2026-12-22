@@ -776,6 +776,8 @@
   <div class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">Close every memory bank and chat thread that has a password and is open right now.
     They stay sealed on disk either way; this only throws the keys out of the server's memory.</div>
   <div class="row" style="margin-top:10px"><button class="sm" onclick="lockAll()">Lock everything now</button><span id="coglocks" class="faint"></span></div>
+  <div class="sect" style="margin-top:22px">About &amp; credits</div>
+  <div id="cogabout" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">loading…</div>
 </div></div>
 <div id="tip"></div>
 <div id="ctx"></div>
@@ -1796,7 +1798,22 @@ function themeEditDelete(){
   try{localStorage.setItem(THEME_MINE,JSON.stringify(all))}catch(e){}
   THEME_EDIT=null;themesMineLoad();themeEditPaint();applyTheme("midnight");notice(`Deleted “${name}”. Back to Midnight.`)}
 applyTheme(themeNow());
-async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations();paintRemote()}
+async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations();paintRemote();paintAbout()}
+async function paintAbout(){
+  const el=$("cogabout");if(!el)return;
+  let a;try{a=await J("/admin/about")}catch(e){el.innerHTML=`Not available yet (${h(e.message)}).`;return}
+  const row=(n,v,lic,url)=>`<div class="row" style="gap:8px;align-items:baseline">
+      <span style="flex:1 1 auto;min-width:0">${url?`<a href="${a2(url)}" target="_blank" rel="noopener" style="color:var(--fg)">${h(n)}</a>`:h(n)}${v?` <span class="faint">${h(v)}</span>`:""}</span>
+      <span class="faint">${h(lic||"")}</span></div>`;
+  el.innerHTML=`<div>${h(a.made_by||"")}</div>
+    <div style="margin-top:6px">${h(a.note||"")}</div>
+    <div style="margin-top:6px">${h(a.crypto||"")}</div>
+    <div class="sect" style="margin-top:12px;font-size:13px">Python libraries</div>
+    <div style="margin-top:5px">${(a.deps||[]).map(d=>row(d.name,d.version,d.license,d.url)).join("")}</div>
+    <div class="sect" style="margin-top:12px;font-size:13px">Inference engines</div>
+    <div style="margin-top:5px">${(a.engines||[]).map(e=>row(e.name,"",e.license+" · "+(e.what||""),"")).join("")}</div>`;
+}
+function a2(s){return String(s).split('"').join("&quot;")}
 async function paintDoor(){
   const el=$("cogdoor");let d;
   try{d=await J("/admin/network/secure")}catch(e){el.innerHTML=`Not available on this server yet (${h(e.message)}).`;return}

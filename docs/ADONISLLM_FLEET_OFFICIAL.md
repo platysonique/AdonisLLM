@@ -126,11 +126,17 @@ person's network.
    user and the local model can both use, defined in the Starter ProSys and shared
    tools.
 
-### Also committed to (not yet built)
-- An **About section** crediting the open-source software used (built from the
-  pinned permissive deps in `requirements.txt`).
+### Also committed to
+- **About & credits — DONE.** A section in Settings crediting the open-source software
+  AdonisLLM is built on. Each Python library's version and licence are read **live from
+  its installed metadata** (not a hand-kept table that could drift), so the credit is
+  always accurate for whatever ships; the inference engines (llama.cpp MIT, OpenVINO
+  Apache-2.0, vLLM Apache-2.0) are credited by upstream. Carries the made-by line and
+  notes the system-OpenSSL crypto. Code: [server/credits.py](../adonisllm/server/credits.py),
+  `/admin/about`, UI in the Settings cog. Proven live: all 13 deps show permissive
+  licences (MIT / BSD / Apache).
 - A later **batch pass** appending a licensing comment at the end of each file that
-  is OURS (not vendored/third-party).
+  is OURS (not vendored/third-party). *(Not yet built.)*
 
 ---
 

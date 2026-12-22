@@ -1595,6 +1595,13 @@ def create_app() -> FastAPI:
         from ..models import peers as _peers
         return {"peers": _peers.remove_peer((body or {}).get("name", ""))}
 
+    @app.get("/admin/about")
+    async def about():
+        """About & credits: the open-source software AdonisLLM is built on, with each
+        dependency's licence read live from its installed metadata."""
+        from .credits import about as _about
+        return await run_in_threadpool(_about)
+
     # --- Remote Setup (Phase 3): reach-check and link a machine into the fleet ----
     @app.post("/admin/remote/preflight")
     async def remote_preflight(body: dict):
