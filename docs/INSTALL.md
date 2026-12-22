@@ -60,7 +60,14 @@ property is what makes the Kaimera cross-backend KV handoff byte-compatible).
 ```bash
 scripts/build_llama_vulkan.sh    # g++ + Vulkan — no oneAPI needed (~5 min)
 scripts/build_llama_sycl.sh      # icpx + SYCL/XMX (~10 min)
+scripts/build_kaimera_v3.sh      # Kaimera v3 children (shared weights + shared KV)
 ```
+
+`build_kaimera_v3.sh` applies the Kaimera port (`kaimera_v3/kaimera-on-547208dca.mbox`)
+onto upstream llama.cpp `547208dca` and builds `build-v3-sycl` + `build-v3-vulkan` —
+the two children the `kaimera` engine runs. v3 is the default Kaimera (one weight
+copy + one KV cache on the card); without this build the `vulkan` and `sycl` engines
+still work, but `kaimera` will not come up.
 
 The SYCL script automatically works around two environment landmines we
 diagnosed on real hardware (see RESEARCH_FINDINGS):
