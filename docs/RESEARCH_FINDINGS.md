@@ -1,6 +1,6 @@
 # AdonisLLM — Research Findings (locked)
 
-Distilled from three deep-research passes (2026-08-31): earlier-project brain reuse-map,
+Distilled from three deep-research passes (2026-08-31): an earlier private project's brain reuse-map,
 reference-app + OpenAI endpoint/parameter spec, and Intel Arc optimization.
 This is the durable decision record so we never re-research the basics.
 
@@ -85,7 +85,7 @@ llama-server -m MODEL.gguf -ngl 99 -sm none -mg 0 -fa auto \
   abandon MTP below ~50% draft acceptance.
 - KV cache: keep `q8_0` (KV is small here anyway).
 
-## E. earlier-project brain — what to lift (repo: /home/youruser/earlier-project)
+## E. An earlier private project's brain — what to lift (repo: <project-root>)
 
 **Lift directly:**
 - `services/ai_providers/*` — provider abstraction + `ProviderCapabilities`
@@ -107,7 +107,7 @@ llama-server -m MODEL.gguf -ngl 99 -sm none -mg 0 -fa auto \
   reads → `None` = span all scopes; without it the split-brain returns).
 - `infra/config_key_meta.py` + `config_live_reload.py` — settings hotload w/ owner-confirmed status.
 
-**Correction:** earlier-project memory is **Postgres/pgvector**, not sqlite_vec. For AdonisLLM
+**Correction:** that project's memory is **Postgres/pgvector**, not sqlite_vec. For AdonisLLM
 reuse the *design* (role/content/embedding/scope + cosine recall) but implement on
 **sqlite-vec** (embeddable, no external DB — server-first).
 

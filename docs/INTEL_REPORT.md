@@ -145,9 +145,9 @@ tool dialect (e.g. Qwen = Hermes-XML) and reasoning tags. Uncertified families
 have tools withheld rather than mis-dialected (fail-closed).
 
 **Adopted from the sibling estate, upgraded.** Two components were carried
-over from earlier-project (the operator's other engine) rather than reinvented: the
+over from an earlier private project (the operator's other engine) rather than reinvented: the
 family reasoning-control convention and the live streaming tool/prose scanner.
-One is a strict improvement on the source: earlier-project documents that it *could not*
+One is a strict improvement on the source: that project's own docs note it *could not*
 flip Qwen's `enable_thinking` template switch (llama-cpp-python exposes no
 passthrough) and fell back to a model-trained `/no_think` prompt suffix kept
 opt-in for honesty. AdonisLLM drives raw `llama-server`, which accepts

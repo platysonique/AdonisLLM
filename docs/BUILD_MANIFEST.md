@@ -193,11 +193,11 @@ clear and keep the rest of the context rolling"
       (upstream validates against 2025.x). NEXT: gdb backtrace; try llama.cpp
       release tag; consider oneAPI 2025.x pin. No blind patching.
 
-## earlier-project integration (2026-08-31)
+## Earlier private project integration (2026-08-31)
 - [x] `MAIN`/`auto` alias in /v1/chat/completions: resolves to the SOLE loaded
       model (explicit-load law intact — never loads, honest 409 when zero or
-      several are loaded, naming them). Purpose: earlier-project's house convention is
-      model_id=MAIN; she is now backend #7 in earlier-project (`ai.backend=adonisllm`,
+      several are loaded, naming them). Purpose: that project's house convention is
+      model_id=MAIN; it is now backend #7 there (`ai.backend=adonisllm`,
       Switchboard tile + Configure page, family_hint=openai, keyless). Verified:
       live /v1/models probe + chat probe returned the honest unloaded-409
       end-to-end. Alias goes live on next server restart.
@@ -227,9 +227,9 @@ clear and keep the rest of the context rolling"
 
 - [x] Model-correctness layer: reasoning separation (--reasoning-format), chat-template override + kwargs, /admin/models/template inspection, family tool-dialect gate
 
-- [x] System-prompt preset library (earlier-project prompt_modules pattern, original content): /admin/prompts GET+POST, UI preset picker + "Save as…"
+- [x] System-prompt preset library (an earlier private project's prompt_modules pattern, original content): /admin/prompts GET+POST, UI preset picker + "Save as…"
 
-- [x] Chat-template library: **70 templates** (69 canonical per-family vendored from llama.cpp MIT + CSM multimodal from earlier-project + chatml); GET /admin/chat_templates?q= reports validates/tools/thinking; bare-name resolution on load — fixes models with missing/broken embedded templates
+- [x] Chat-template library: **70 templates** (69 canonical per-family vendored from llama.cpp MIT + CSM multimodal from that earlier private project + chatml); GET /admin/chat_templates?q= reports validates/tools/thinking; bare-name resolution on load — fixes models with missing/broken embedded templates
 
 - [x] **Automatic chat-template selection, vocabulary-validated**: registry detects missing embedded templates (4/22); candidates emitting tokens absent from the model's GGUF vocabulary are rejected as impossible (33/70 eliminated on a Qwen model); survivors rank by control-token agreement + real-EOS bonus, name overlap only as tiebreaker; ties return AMBIGUOUS not a silent pick; citable template_reason; explicit override always wins
 
@@ -290,7 +290,7 @@ tell the operator what exists, which is the only job it has.)*
 - [x] Deliverables: INTEL_REPORT.md, README, INSTALL.md, MATRIX_BENCH_REPORT.md
 
 ## Research feeding this manifest (archived)
-- earlier-project brain reuse-map (provider abstraction, template translator, streaming, memory)
+- An earlier private project's brain reuse-map (provider abstraction, template translator, streaming, memory)
 - Reference-app + OpenAI endpoint/parameter spec (LM Studio / Ollama / AnythingLLM / llama-server)
 - Intel Arc optimization playbook (SYCL/Vulkan/OpenVINO/IPEX build + dispatch mitigation)
 

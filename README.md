@@ -133,3 +133,11 @@ The UI teaches itself: every knob hovers a nerd-truth → plain-language →
 example card, and HELP carries HOW-TO/WHEN-TO guides (forcing output shape,
 embeddings + the RAG recipe, chat vs raw completion, knob recipes by job,
 tool calling, logprobs/tokenize).
+
+## Third-party software
+
+AdonisLLM is built on open-source software under permissive licences (MIT /
+BSD / Apache / OFL) — every dependency, its version, and its licence are
+listed live in the console's **About & credits** section (`/admin/about`,
+reachable from Settings), read from each package's own installed metadata so
+it never goes stale.

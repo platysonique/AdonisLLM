@@ -45,7 +45,7 @@ knobs. That leaves three things on the table, and those three things are our moa
                        └───────────────┬───────────────────────────┘
                                        │
                     ┌──────────────────▼──────────────────┐
-                    │            THE BRAIN                 │  (ported/adapted from earlier-project)
+                    │            THE BRAIN                 │  (ported/adapted from an earlier private project)
                     │  chat-template translator ·          │
                     │  system-prompt assembly ·            │
                     │  memory + embeddings substrate ·     │
