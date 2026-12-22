@@ -164,7 +164,7 @@ engine of your choice, chat, build a ProSys, and watch it run.
 |---|---|---|
 | `llamacpp_vulkan` | speed lane (dense models) | ✅ verified on A770 |
 | `llamacpp_sycl` | capability + prefill lane | ✅ verified on A770 |
-| `kaimera` | cross-backend prefill/decode split | ✅ v0 working (research) |
+| `kaimera` | cross-backend split — shared weights + shared KV, one model copy + one KV cache on the card | ✅ v3 working (verified on A770) |
 | `openvino_ir`, `vllm_xpu` | serving/training lanes | planned |
 
 `auto` walks the preference chain with capability rules first, VRAM guard
