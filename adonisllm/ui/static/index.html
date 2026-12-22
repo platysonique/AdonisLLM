@@ -67,6 +67,9 @@
   .mm .mmpop button{width:100%;text-align:left;border:none;border-radius:7px;padding:8px 10px;color:var(--dim2)}
   .mm .mmpop button:hover{background:#141B26;color:var(--fg);border-color:transparent}
   .mm.up .mmpop{top:auto;bottom:calc(100% + 5px)}  /* fold opens upward (for bars at the bottom, e.g. the chat composer) */
+  .cognav{text-align:left;border:none;border-radius:8px;padding:9px 11px;font-size:13.5px;color:var(--dim2);background:transparent;font-weight:600}
+  .cognav:hover{background:#141B26;color:var(--fg)}
+  .cognav.on{background:#17202E;color:var(--fg)}
 
   header{flex:0 0 auto;border-bottom:1px solid var(--edge);padding:10px 18px;display:flex;align-items:center;gap:14px}
   header .brand{font-family:var(--disp);font-size:16px;font-weight:600}
@@ -784,25 +787,43 @@
     <button id="askfp" style="display:none" onclick="askFp()" title="open it with a registered device's fingerprint instead of the password">Use fingerprint</button>
     <button onclick="askDone(false)">Cancel</button><button class="primary" id="askok" onclick="askDone(true)">OK</button></div>
 </div></div>
-<div class="sheet" id="cogsheet"><div class="sheetbox" style="padding:24px 28px;max-width:640px">
-  <div class="row"><h1 style="font-size:20px">Settings</h1><span style="margin-left:auto"></span><button class="sm" onclick="themeEditCancel();closeSheet('cogsheet')">Close</button></div>
-  <div class="sect" style="margin-top:18px">Theme</div>
-  <div id="themes" class="row" style="margin-top:10px;flex-wrap:wrap;gap:10px"></div>
-  <div id="themeedit" style="margin-top:12px"></div>
-  <div class="sect" style="margin-top:22px">Model locations</div>
-  <div id="coglocs" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
-  <div class="sect" style="margin-top:22px">Remote Setup</div>
-  <div id="cogremote" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
-  <div class="sect" style="margin-top:22px">Encrypted network door</div>
-  <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
-  <div class="sect" style="margin-top:22px">Devices and fingerprint</div>
-  <div id="cogdev" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
-  <div class="sect" style="margin-top:22px">Locks</div>
-  <div class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">Close every memory bank and chat thread that has a password and is open right now.
-    They stay sealed on disk either way; this only throws the keys out of the server's memory.</div>
-  <div class="row" style="margin-top:10px"><button class="sm" onclick="lockAll()">Lock everything now</button><span id="coglocks" class="faint"></span></div>
-  <div class="sect" style="margin-top:22px">About &amp; credits</div>
-  <div id="cogabout" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">loading…</div>
+<div class="sheet" id="cogsheet"><div class="sheetbox" style="padding:0;max-width:788px;width:94vw">
+  <div class="row" style="padding:18px 24px 14px;border-bottom:1px solid var(--edge)"><h1 style="font-size:20px">Settings</h1><span style="margin-left:auto"></span><button class="sm" onclick="themeEditCancel();closeSheet('cogsheet')">Close</button></div>
+  <div style="display:flex;min-height:430px">
+    <div class="sidecol" style="width:170px;flex:0 0 auto;border-right:1px solid var(--edge);padding:12px 10px;display:flex;flex-direction:column;gap:3px">
+      <button class="cognav on" data-cog="appearance" onclick="cogTab('appearance')">Appearance</button>
+      <button class="cognav" data-cog="setup" onclick="cogTab('setup')">Setup</button>
+      <button class="cognav" data-cog="maint" onclick="cogTab('maint')">Maintenance</button>
+      <button class="cognav" data-cog="about" onclick="cogTab('about')">About</button>
+    </div>
+    <div style="flex:1 1 auto;min-width:0;padding:18px 24px;overflow-y:auto;max-height:72vh">
+      <div class="cogpanel" data-cogp="appearance">
+        <div class="sect">Theme</div>
+        <div id="themes" class="row" style="margin-top:10px;flex-wrap:wrap;gap:10px"></div>
+        <div id="themeedit" style="margin-top:12px"></div>
+      </div>
+      <div class="cogpanel" data-cogp="setup" style="display:none">
+        <div class="sect">Model locations</div>
+        <div id="coglocs" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+        <div class="sect" style="margin-top:22px">Remote Setup</div>
+        <div id="cogremote" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+        <div class="sect" style="margin-top:22px">Encrypted network door</div>
+        <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+        <div class="sect" style="margin-top:22px">Devices and fingerprint</div>
+        <div id="cogdev" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+      </div>
+      <div class="cogpanel" data-cogp="maint" style="display:none">
+        <div class="sect">Locks</div>
+        <div class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">Close every memory bank and chat thread that has a password and is open right now.
+          They stay sealed on disk either way; this only throws the keys out of the server's memory.</div>
+        <div class="row" style="margin-top:10px"><button class="sm" onclick="lockAll()">Lock everything now</button><span id="coglocks" class="faint"></span></div>
+      </div>
+      <div class="cogpanel" data-cogp="about" style="display:none">
+        <div class="sect">About &amp; credits</div>
+        <div id="cogabout" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6">loading…</div>
+      </div>
+    </div>
+  </div>
 </div></div>
 <div id="tip"></div>
 <div id="ctx"></div>
@@ -1830,7 +1851,10 @@ function themeEditDelete(){
   try{localStorage.setItem(THEME_MINE,JSON.stringify(all))}catch(e){}
   THEME_EDIT=null;themesMineLoad();themeEditPaint();applyTheme("midnight");notice(`Deleted “${name}”. Back to Midnight.`)}
 applyTheme(themeNow());
-async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations();paintRemote();paintAbout()}
+function cogTab(name){const s=$("cogsheet");
+  s.querySelectorAll(".cognav").forEach(b=>b.classList.toggle("on",b.dataset.cog===name));
+  s.querySelectorAll(".cogpanel").forEach(p=>p.style.display=p.dataset.cogp===name?"":"none")}
+async function openCog(){themeEditCancel();cogTab("appearance");paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations();paintRemote();paintAbout()}
 async function paintAbout(){
   const el=$("cogabout");if(!el)return;
   let a;try{a=await J("/admin/about")}catch(e){el.innerHTML=`Not available yet (${h(e.message)}).`;return}
