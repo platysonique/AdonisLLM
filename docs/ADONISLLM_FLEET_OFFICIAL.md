@@ -63,14 +63,38 @@ the ticked ones into this app's own `models/` folder.
 
 ---
 
+### Peer model auto-surface — DONE (Phase 2)
+Any AdonisLLM you enrol shows its models on this one's Models page, grouped under that
+machine's name — generalising how remote appears, with nothing hardwired to one
+person's network.
+
+- The peer list lives in `run/peers.json` and **starts empty**, so a fresh install
+  behaves exactly as before until the owner enrols a peer (proven: empty list → model
+  count and page unchanged). No IP, host, or user is baked into the code.
+- Peers are read through a new light `/admin/models/brief` (static fields + cheap
+  capability flags, no engine planning or `/props` calls) — fast (~0.16 s) and it does
+  no side work on the peer. The heavy `/admin/models` is never the peer target.
+- Peer models are **console view only**: they carry `remote_peer`/`loadable:false`,
+  are tagged with the peer's name as their location, and are **not** added to
+  `/v1/models` (which routes and loads), because a peer's file cannot be loaded here
+  yet — remote load is Phase 4. The UI shows them with their capabilities and
+  "on <machine> · view only for now", no Start button that would fail.
+- A slow or down peer is skipped (short timeout, caught per peer); it never breaks the
+  Models page.
+- Code: [models/peers.py](../adonisllm/models/peers.py); `/admin/peers`,
+  `/admin/peers/remove`, `/admin/models/brief` in [server/app.py](../adonisllm/server/app.py);
+  UI guard in [ui/static/index.html](../adonisllm/ui/static/index.html).
+- Proven live: a peer pointing at this server surfaced its 48 models grouped under its
+  name, all marked view-only with no Start; `/v1/models` unchanged; empty list = no change.
+
+---
+
 ## PLANNED (designed, not built — in dependency order)
 
 0. **Master account = the EXISTING root of trust, reused.** AdonisLLM already has
    it (first-registered-device master, `pubkey.seal_to` / `signed_by`, `vault.seal`).
    No second master; the fleet signs/seals with the existing owner identity. Only a
    per-node key for unattended machine-to-machine auth is new.
-2. **Peer model auto-surface.** Any enrolled server's models show on the Models
-   page under that machine's name (generalising how remote already appears).
 3. **Remote Setup** (its own Settings section) — a friendly three-way SSH gate
    (Have SSH? / here's the checklist / not sure, try anyway), then scan the subnet,
    pick an IP, log in over SSH, install AdonisLLM (Debian/Linux), link-to-Self to

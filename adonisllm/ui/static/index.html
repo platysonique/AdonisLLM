@@ -999,11 +999,13 @@ function renderModels(){
           ${m.loaded_on?`· <span style="color:var(--greenLt)">running as ${h(servingNames(engineOf(m.loaded_on)||{}))}</span>`:""}</div>
       </div>
       ${canIcons(m.can)}
-      <button class="sm" onclick="openDetails('${a(m.id)}')" title="the inside view: what this model is made of and what its file says about itself">Details</button>
+      ${m.remote_peer
+        ? `<span class="faint" title="this model is on ${a(m.from_peer||m.location||"a peer")}; starting it from here comes with remote load">on ${h(m.from_peer||m.location||"a peer")} · view only for now</span>`
+        : `<button class="sm" onclick="openDetails('${a(m.id)}')" title="the inside view: what this model is made of and what its file says about itself">Details</button>
       ${m.loaded_on?`<button class="sm" onclick="openSettings('${a(m.id)}')">Settings</button>`:""}
       <button class="sm" ${m.loaded_on?`onclick="testModel('${a(m.loaded_on)}')"`:"disabled"}
         title="${m.loaded_on?"run the ProSysTest exam on this model":"start it first: the test runs on a running model"}">Test model</button>
-      <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')">${m.loaded_on?"Reload":"Start"}</button>
+      <button class="${m.loaded_on?"sm":"sm primary"}" onclick="openLoad('${a(m.id)}')">${m.loaded_on?"Reload":"Start"}</button>`}
     </div>`;
   const groups={};
   matched.forEach(m=>{const loc=m.location||"this machine";(groups[loc]=groups[loc]||[]).push(m)});
