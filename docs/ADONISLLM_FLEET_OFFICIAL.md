@@ -9,6 +9,19 @@ Started 2026-12-21. Author: Claude (Opus 4.8), building to Adonis's design.
 
 ---
 
+## Who this is for, and what runs where
+
+AdonisLLM is made by an Intel/Linux enthusiast, for an underserved community —
+people running local inference on Intel Arc and on Linux, who rarely get
+first-class tools. That is the heart of the project.
+
+But it is not Intel-only. The engines run on non-Intel hardware too — the one
+exception is **Kaimera**, which was designed specifically for the Intel Arc chipset
+because of how unique that chip is (cross-backend prefill/decode disaggregation on a
+single Arc GPU). Everything else is portable; Kaimera is the Arc-native piece.
+
+---
+
 ## The ethos: SEAMLESS SEPARATION
 
 Every server is self-contained — its own models, its own ProSys notes — so a model
