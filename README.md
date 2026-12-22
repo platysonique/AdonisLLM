@@ -133,6 +133,7 @@ built on that fact:
 ```bash
 uv venv .venv && source .venv/bin/activate && uv pip install -e .
 scripts/build_llama_vulkan.sh && scripts/build_llama_sycl.sh
+scripts/build_kaimera_v3.sh     # the kaimera engine (shared weights + shared KV)
 adonisllm serve                 # http://127.0.0.1:11500
 ```
 
