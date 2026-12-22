@@ -531,7 +531,7 @@
       <div class="phead"><h1>Server and network</h1>
         <span class="what">This install, how other devices reach it, and the other installs it can find.</span></div>
       <div class="scroll">
-        <div class="card"><div class="sect">This install</div>
+        <div class="card" style="border-left:3px solid var(--blue)"><div class="sect">This install</div>
           <div id="srv" class="dim" style="margin-top:9px">connecting…</div>
           <div id="hwbox" class="faint" style="margin-top:8px"></div></div>
 
@@ -553,18 +553,18 @@
         <div class="card" style="margin-top:14px"><div class="sect">Alerts</div>
           <div id="alertbox" style="margin-top:9px" class="faint"></div></div>
 
-        <div class="sect" style="margin:18px 0 8px">Server controls</div>
-        <div class="list">
-          <div class="lrow"><div style="flex:1 1 auto"><b>Load code updates</b>
-            <div class="faint">Loads changed code into the running server. Models stay loaded; nothing restarts.</div></div>
-            <button class="sm" id="codeload" onclick="loadCode()">⇪ Load updates</button></div>
-          <div class="lrow"><div style="flex:1 1 auto"><b>Restart</b>
-            <div class="faint">Every running model unloads. The server comes back on its own in a few seconds.</div></div>
-            <button class="sm" onclick="restartServer()">⟳ Restart…</button></div>
-          <div class="lrow"><div style="flex:1 1 auto"><b>Shut down</b>
-            <div class="faint">It stays down until you start it again.</div></div>
-            <button class="sm danger" onclick="shutdownServer()">⏻ Shut down…</button></div>
-        </div>
+        <div class="card" style="margin-top:14px"><div class="sect">Server controls</div>
+          <div class="list" style="margin-top:4px">
+            <div class="lrow"><div style="flex:1 1 auto"><b>Load code updates</b>
+              <div class="faint">Loads changed code into the running server. Models stay loaded; nothing restarts.</div></div>
+              <button class="sm" id="codeload" onclick="loadCode()">⇪ Load updates</button></div>
+            <div class="lrow"><div style="flex:1 1 auto"><b>Restart</b>
+              <div class="faint">Every running model unloads. The server comes back on its own in a few seconds.</div></div>
+              <button class="sm danger" onclick="restartServer()">⟳ Restart…</button></div>
+            <div class="lrow" style="border-bottom:none"><div style="flex:1 1 auto"><b>Shut down</b>
+              <div class="faint">It stays down until you start it again.</div></div>
+              <button class="sm danger" onclick="shutdownServer()">⏻ Shut down…</button></div>
+          </div></div>
       </div>
     </div>
   </main>
