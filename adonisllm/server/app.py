@@ -1538,6 +1538,15 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="no such import to cancel")
         return job
 
+    # --- Probability drive: read its live output for the Tests page ------
+    @app.get("/admin/probdrive")
+    async def probdrive_live():
+        """The probability drive's live leaderboard and headline numbers, read from
+        its output file. available=False (with a reason) when it is not on this
+        machine — AdonisLLM only reads it, never runs it."""
+        from .probdrive import read_live
+        return await run_in_threadpool(read_live)
+
     @app.get("/admin/models/template")
     async def model_template():
         """What chat template and tool dialect is actually in force."""
