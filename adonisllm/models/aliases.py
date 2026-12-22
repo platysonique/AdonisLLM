@@ -24,7 +24,7 @@ _LOCK = threading.Lock()
 # whatever app is looking for that model id, so a model wears as many as the
 # operator wants and NO name is withheld. The old reserved set refused MAIN,
 # auto and the three engine names outright -- which meant an app hardcoded to
-# ask for "MAIN" (the earlier-project house convention) could never be pointed at a
+# ask for "MAIN" (an earlier private project's house convention) could never be pointed at a
 # chosen model: MAIN only ever meant "whichever model happens to be the only
 # one loaded", and with two loaded it was a 409. Nothing is reserved now.
 #

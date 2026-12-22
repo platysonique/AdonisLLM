@@ -41,7 +41,7 @@ class Settings(BaseSettings):
         default_factory=lambda: ["llamacpp_sycl", "llamacpp_vulkan", "openvino_ir", "vllm_xpu"]
     )
     # Paths to external engine binaries (auto-probed if empty).
-    llama_server_bin: str = ""              # e.g. ~/earlier-project build output
+    llama_server_bin: str = ""              # e.g. ~/llama.cpp/build/bin/llama-server
     # 8192 was smaller than the prompt this server injects itself: a project
     # bound in projects/bindings.json is prepended to every request, and the
     # 'sdnext' project alone is ~21.5k chars (~13k tokens). Every chat call
