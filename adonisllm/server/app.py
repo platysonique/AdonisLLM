@@ -299,6 +299,8 @@ def create_app() -> FastAPI:
         resumed = await run_in_threadpool(downloader.restore_and_resume)
         if resumed:
             print(f"downloads resumed from last run: {resumed}")
+        from ..models import locations as _loc
+        await run_in_threadpool(_loc.restore)   # mark imports interrupted mid-copy as errors
 
     @app.on_event("shutdown")
     async def _reap_children():
@@ -1481,6 +1483,60 @@ def create_app() -> FastAPI:
     @app.get("/admin/models/downloads")
     async def downloads():
         return {"jobs": [j.__dict__ for j in downloader.all_jobs()]}
+
+    # --- Model locations + Import (models/locations.py, Phase 1) ----------
+    @app.get("/admin/models/locations")
+    async def locations_get():
+        """The directories the user added, plus this computer's known model homes
+        (only the ones that exist)."""
+        from ..models import locations as loc
+        return {"locations": loc.get_locations(), "known_homes": loc.known_homes()}
+
+    @app.post("/admin/models/locations")
+    async def locations_set(body: dict):
+        """Change the saved directory list. {"op":"add","path":...},
+        {"op":"remove","path":...}, or {"op":"set","dirs":[...]}."""
+        from ..models import locations as loc
+        b = body or {}
+        op = b.get("op", "set")
+        if op == "add":
+            dirs = loc.add_location(b.get("path", ""))
+        elif op == "remove":
+            dirs = loc.remove_location(b.get("path", ""))
+        else:
+            dirs = loc.set_locations(b.get("dirs", []))
+        return {"locations": dirs, "known_homes": loc.known_homes()}
+
+    @app.post("/admin/models/locations/scan")
+    async def locations_scan(body: dict | None = None):
+        """Itemise the importable models. {"dirs":[...]} scans those; omit or {} to
+        scan the saved locations, or — when none are saved — the known homes."""
+        from ..models import locations as loc
+        dirs = (body or {}).get("dirs")
+        return loc.candidates(dirs if dirs else None)
+
+    @app.post("/admin/models/locations/import")
+    async def locations_import(body: dict):
+        """Copy the chosen models into models/. {"paths":[...], "move":false}.
+        move=true reclaims space (breaks LM Studio/ollama for those files) and is
+        never the default."""
+        from ..models import locations as loc
+        b = body or {}
+        keys = loc.start_import(b.get("paths", []), bool(b.get("move", False)))
+        return {"jobs": keys}
+
+    @app.get("/admin/models/locations/imports")
+    async def locations_imports():
+        from ..models import locations as loc
+        return {"jobs": loc.list_imports()}
+
+    @app.post("/admin/models/locations/import/cancel")
+    async def locations_import_cancel(body: dict):
+        from ..models import locations as loc
+        job = loc.cancel_import((body or {}).get("path", ""))
+        if job is None:
+            raise HTTPException(status_code=404, detail="no such import to cancel")
+        return job
 
     @app.get("/admin/models/template")
     async def model_template():
