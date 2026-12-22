@@ -450,8 +450,10 @@
         <span class="what" id="mttitle"></span>
         <span style="margin-left:auto"></span>
         <span id="mtctl" class="row">
-          <label class="faint" style="font-size:12.5px;display:flex;align-items:center;gap:5px" title="also put the model's thinking for every item in the PDF (many more pages)"><input type="checkbox" id="mtpdfthink">with thinking</label>
           <button class="sm" id="mtpdf" onclick="mtPdf()" title="download these results as a PDF: the scores, the skills and every item with its question, the key and what the model did">Export PDF</button>
+          <details class="mm"><summary>More ▾</summary><div class="mmpop">
+            <label class="row" style="cursor:pointer;gap:6px;padding:6px 8px" title="also put the model's thinking for every item in the PDF (many more pages)"><input type="checkbox" id="mtpdfthink"> with thinking</label>
+          </div></details>
           <button class="sm danger" id="mtstop" onclick="mtStop()" style="display:none">Stop test</button>
           <button class="sm primary" onclick="mtNew()" title="pick a test for the running model">Start a test</button></span>
       </div>
