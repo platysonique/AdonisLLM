@@ -9,6 +9,46 @@ Multi-engine, fully parameterized, any-model — built for Arc from the first li
 
 > **The canonical reference is [docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md](docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md)** — operate, integrate, troubleshoot. This README is the front door.
 
+## Requirements / reference system
+
+**GPU — Intel-first.** Built for and tested on **Intel Arc** discrete GPUs
+(Alchemist A-series — A770/A750/A580/A380/A310 and their mobile variants).
+Battlemage (Arc B-series) is in the hardware-detection table but **expected to
+work, not verified** on real silicon yet. There is no CUDA engine (see
+[docs/ADONISLLM_FLEET_OFFICIAL.md](docs/ADONISLLM_FLEET_OFFICIAL.md) for what
+runs where) — an Nvidia or AMD card still works through the portable Vulkan
+and CPU engines, just not at Arc-native speed. A CPU-only fallback engine
+exists for machines with no supported GPU at all.
+
+**OS.** Linux, Ubuntu/Debian-family (developed and verified on Ubuntu
+24.04-family; other distros with a current kernel + Mesa/oneAPI packaging
+should work but aren't verified).
+
+**Python.** `>=3.11` ([pyproject.toml](pyproject.toml) — this is the real
+floor the package enforces, not a suggestion).
+
+**Per-engine toolchain** (install only what you'll use — see
+[docs/INSTALL.md §1](docs/INSTALL.md#1-gpu-prerequisites) for the exact
+packages):
+| Engine | Needs |
+|---|---|
+| `llamacpp_vulkan` | Vulkan loader + a Vulkan-capable GPU driver — no oneAPI. Portable to any vendor. |
+| `llamacpp_sycl` | Intel oneAPI Base Toolkit (SYCL/Level-Zero) — Intel Arc only. |
+| `llamacpp_cpu` | Nothing beyond the Vulkan build tools — runs on the processor, no GPU needed. |
+| `kaimera` | Both of the above (it drives a SYCL child and a Vulkan child together) — Intel Arc only. |
+| `openvino_ir`, `vllm_xpu` | Intel OpenVINO / IPEX-XPU runtimes — **planned lanes, not yet wired** (see Engines table below). |
+
+**RAM / VRAM / disk.** Sized by the model you load, not a fixed number:
+your Arc card's VRAM must hold the model's weights plus its context window —
+the server's load guard computes this from the model's own GGUF metadata
+before loading and refuses (with the arithmetic shown) rather than crashing.
+As a real, measured reference point: a 16GB Arc A770 has co-served a 20B MoE
+model **and** a 1B assistant at once. System RAM beyond a few GB is mainly for
+the OS, Python, and model-file caching, not inference itself. Disk: plan for
+each GGUF model file's own size (quantized 7–8B models commonly run
+4–8GB; larger/less-quantized models scale up accordingly) plus headroom for
+downloads-in-progress.
+
 ## Why it exists
 
 Every desktop LLM tool treats an Intel Arc GPU as "a GPU with one backend."
