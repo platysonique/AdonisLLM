@@ -3522,10 +3522,12 @@ async function paintBank(){
       <span class="faint">${(d.count||0).toLocaleString()} remembered</span>
       ${users.length?`<span class="pill on">on ${h(users.map(servingNames).join(", "))}</span>`:`<span class="pill off">not on a running model</span>`}
       <span style="margin-left:auto"></span>
-      <button class="sm" onclick="useBank()" title="put this bank on the running model now, without restarting it">Use on running model</button>
-      ${d.protected===undefined?"":d.protected?`<button class="sm" onclick="bankLock()" title="close it; its password is needed to open it again">Lock now</button>
-        <button class="sm" onclick="bankUnprotect()">Take the password off</button>`
-        :`<button class="sm" onclick="bankProtect()" title="seal every memory in this bank with a password">Put a password on it</button>`}
+      <button class="sm primary" onclick="useBank()" title="put this bank on the running model now, without restarting it">Use on running model</button>
+      ${d.protected===undefined?"":`<details class="mm"><summary>More ▾</summary><div class="mmpop">`+(d.protected
+        ?`<button onclick="this.closest('details').removeAttribute('open');bankLock()" title="close it; its password is needed to open it again">Lock now</button>
+          <button onclick="this.closest('details').removeAttribute('open');bankUnprotect()">Take the password off</button>`
+        :`<button onclick="this.closest('details').removeAttribute('open');bankProtect()" title="seal every memory in this bank with a password">Put a password on it</button>`)+`</div></details>`}
+      <span class="spacer"></span>
       <button class="sm danger" onclick="bankDelete()" title="delete the whole bank. Nothing is destroyed: it is kept, marked as deleted">Delete bank</button></div>
     ${(d.models||[]).length?`<div class="faint" style="margin-top:7px">Written here by ${d.models.length} model${d.models.length===1?"":"s"}: ${d.models.map(x=>h(short(x.model))+" ("+x.memories.toLocaleString()+")").join(" · ")}${d.protected?" · 🔓 has a password, open right now":""}</div>`:""}
     ${d.missed?`<div style="color:var(--red);margin-top:7px">${d.missed} exchange${d.missed===1?"":"s"} could not be recorded while this bank was locked.</div>`:""}
