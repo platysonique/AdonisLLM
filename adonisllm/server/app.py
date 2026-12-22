@@ -1595,6 +1595,28 @@ def create_app() -> FastAPI:
         from ..models import peers as _peers
         return {"peers": _peers.remove_peer((body or {}).get("name", ""))}
 
+    # --- Remote Setup (Phase 3): reach-check and link a machine into the fleet ----
+    @app.post("/admin/remote/preflight")
+    async def remote_preflight(body: dict):
+        """Read-only: can we reach the remote and is SSH open? Never logs in."""
+        from .remote_setup import preflight
+        b = body or {}
+        try:
+            port = int(b.get("port") or 22)
+        except (TypeError, ValueError):
+            port = 22
+        return await preflight(b.get("host", ""), port)
+
+    @app.post("/admin/remote/link")
+    async def remote_link(body: dict):
+        """Link a remote that already runs AdonisLLM as a peer, so its models surface."""
+        from .remote_setup import link_to_self
+        b = body or {}
+        try:
+            return {"peers": link_to_self(b.get("name", ""), b.get("base_url", ""))}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     @app.get("/admin/models/template")
     async def model_template():
         """What chat template and tool dialect is actually in force."""

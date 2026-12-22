@@ -35,7 +35,7 @@
   textarea{resize:vertical;line-height:1.6}
   select{cursor:pointer}
   button{cursor:pointer;background:transparent;border:1px solid var(--edge2);color:var(--dim2);font-weight:600}
-  button:hover:not(:disabled){color:var(--fg);border-color:var(--blue)}
+  button:hover:not(:disabled){color:var(--red);border-color:var(--blue)}
   button.primary{background:var(--blue);border:none;color:var(--onBlue,#071019)}
   button.primary:hover{filter:brightness(1.08)}
   button.danger{border-color:#4A2F35;color:#E0A8A8}
@@ -766,6 +766,8 @@
   <div id="themeedit" style="margin-top:12px"></div>
   <div class="sect" style="margin-top:22px">Model locations</div>
   <div id="coglocs" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
+  <div class="sect" style="margin-top:22px">Remote Setup</div>
+  <div id="cogremote" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
   <div class="sect" style="margin-top:22px">Encrypted network door</div>
   <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
   <div class="sect" style="margin-top:22px">Devices and fingerprint</div>
@@ -1794,7 +1796,7 @@ function themeEditDelete(){
   try{localStorage.setItem(THEME_MINE,JSON.stringify(all))}catch(e){}
   THEME_EDIT=null;themesMineLoad();themeEditPaint();applyTheme("midnight");notice(`Deleted “${name}”. Back to Midnight.`)}
 applyTheme(themeNow());
-async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations()}
+async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations();paintRemote()}
 async function paintDoor(){
   const el=$("cogdoor");let d;
   try{d=await J("/admin/network/secure")}catch(e){el.innerHTML=`Not available on this server yet (${h(e.message)}).`;return}
@@ -1914,6 +1916,67 @@ async function paintImportJobs(){
 }
 async function locCancel(src){try{await POST("/admin/models/locations/import/cancel",{path:src});paintImportJobs()}
   catch(e){notice("Not cancelled: "+e.message,true)}}
+
+/* ---------- Remote Setup (Phase 3): put AdonisLLM on another machine and link it.
+   A friendly three-way SSH gate, then a read-only reach-check. The install step
+   itself waits on the code-transport decision (see the official fleet doc). ---------- */
+let RSSSH=null;                                   // which SSH gate the person picked
+function rsGate(k){RSSSH=k;paintRemote()}
+function paintRemote(){
+  const el=$("cogremote");if(!el)return;
+  const gate=`<div class="dim">Put AdonisLLM on another computer on your network and link it to this one.
+      First, the one thing the other machine needs: <b>SSH</b> (a secure way for this machine to reach it).</div>
+    <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap">
+      <button class="sm ${RSSSH==="have"?"primary":""}" onclick="rsGate('have')">I have SSH — next</button>
+      <button class="sm ${RSSSH==="dont"?"primary":""}" onclick="rsGate('dont')">I don't — show me</button>
+      <button class="sm ${RSSSH==="unsure"?"primary":""}" onclick="rsGate('unsure')">Not sure — try anyway</button>
+    </div>`;
+  let body="";
+  if(RSSSH==="dont"){
+    body=`<div class="card" style="margin-top:12px;padding:13px 16px"><div class="sect">Getting SSH on the other machine</div>
+      <div class="dim" style="margin-top:7px">On the computer you want to add (most Linux boxes), open its terminal and run:</div>
+      <pre style="white-space:pre-wrap;background:var(--edge);padding:9px 11px;border-radius:7px;margin-top:7px;font-size:12.5px">sudo apt update
+sudo apt install -y openssh-server
+sudo systemctl enable --now ssh</pre>
+      <div class="dim" style="margin-top:7px">Then find that machine's address with <code>ip addr</code> (look for 192.168.x.x), and come back here with it.</div></div>`;
+  }
+  if(RSSSH==="have"||RSSSH==="unsure"||RSSSH==="dont"){
+    body+=`<div class="card" style="margin-top:12px;padding:13px 16px"><div class="sect">Check the connection</div>
+      <div class="dim" style="margin-top:7px">${RSSSH==="unsure"?"We'll just look — nothing is changed on the other machine.":"Enter the other machine's address. This only checks it can be reached; it does not log in."}</div>
+      <div class="row" style="margin-top:9px;gap:8px;flex-wrap:wrap">
+        <input id="rshost" placeholder="192.168.1.50" style="padding:6px 9px;flex:1 1 160px">
+        <input id="rsport" placeholder="22" value="22" style="padding:6px 9px;width:70px">
+        <button class="sm primary" onclick="rsPreflight()">Check</button></div>
+      <div id="rsresult" class="dim" style="margin-top:9px"></div></div>
+    <div class="card" style="margin-top:12px;padding:13px 16px"><div class="sect">Already running AdonisLLM there?</div>
+      <div class="dim" style="margin-top:7px">If that machine already runs AdonisLLM, link it now and its models show up on your Models page under its name.</div>
+      <div class="row" style="margin-top:9px;gap:8px;flex-wrap:wrap">
+        <input id="rslname" placeholder="name, e.g. studio-box" style="padding:6px 9px;flex:1 1 140px">
+        <input id="rslurl" placeholder="http://192.168.1.50:11500" style="padding:6px 9px;flex:1 1 180px">
+        <button class="sm" onclick="rsLink()">Link it</button></div>
+      <div id="rslinkmsg" class="dim" style="margin-top:9px"></div></div>
+    <div class="faint" style="margin-top:10px;font-size:12px">Installing AdonisLLM onto a fresh machine over SSH is the next step — it waits on how the code is delivered to a new box. For now, install it there yourself and use “Link it”.</div>`;
+  }
+  el.innerHTML=gate+body;
+}
+async function rsPreflight(){
+  const host=($("rshost").value||"").trim(),port=($("rsport").value||"22").trim();
+  const out=$("rsresult");if(!host){out.innerHTML="Enter the machine's address first.";return}
+  out.innerHTML="Checking…";
+  try{const r=await POST("/admin/remote/preflight",{host,port});
+    const ok=r.reachable&&r.ssh;
+    out.innerHTML=`<span style="color:${ok?"var(--greenLt)":"#F2A65A"}">${ok?"✓":"•"} ${h(r.note||"")}</span>`
+      +(r.banner?`<div class="faint" style="font-size:11.5px;margin-top:3px">${h(r.banner)}</div>`:"");
+  }catch(e){out.innerHTML=`<span style="color:#F2A65A">Could not check: ${h(e.message)}</span>`}
+}
+async function rsLink(){
+  const name=($("rslname").value||"").trim(),base_url=($("rslurl").value||"").trim();
+  const out=$("rslinkmsg");if(!name||!base_url){out.innerHTML="Give it a name and its address.";return}
+  out.innerHTML="Linking…";
+  try{const r=await POST("/admin/remote/link",{name,base_url});
+    out.innerHTML=`<span style="color:var(--greenLt)">✓ Linked. ${r.peers.length} machine${r.peers.length===1?"":"s"} linked. Its models will show on the Models page.</span>`;
+  }catch(e){out.innerHTML=`<span style="color:#F2A65A">Not linked: ${h(e.message)}</span>`}
+}
 
 /* ---------- Activity with several models running: every engine's own log can be picked, and what the
    models think and say can be narrowed to one of them ---------- */
