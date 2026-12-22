@@ -12,6 +12,43 @@ Proprietary. © Adonis Carcamo. Private GitHub remote.
 
 ---
 
+## What this is
+
+AdonisLLM is a server you run on your own computer that lets you use local AI
+models — the kind you download and run yourself, with nothing sent to anyone
+else's cloud. It's built specifically for **Intel Arc graphics cards**, so it
+runs the model efficiently on hardware most tools treat as an afterthought.
+
+**Bring any model you've got.** Models come as downloadable files (the common
+`GGUF` format); point AdonisLLM at one, load it, and see what it actually is
+and what it can do — its size, what it's good at, how much it remembers at
+once. Try a few, find the one that fits what you're trying to do, and get to
+work. One server handles any of them; you don't reinstall a different app for
+every model family.
+
+**How it runs your model.** Under the hood, AdonisLLM can drive the same Arc
+card two different ways — one engine built for raw speed, one built for
+handling the trickiest model formats — and picks whichever fits the model and
+the job. There's also a CPU-only mode for machines without a supported GPU,
+and an experimental engine (Kaimera) that splits the work across both Arc
+engines at once for an extra edge. You don't have to understand any of this to
+use it — it's explained in full, with the measurements behind it, later in
+this document.
+
+**Give a model standing instructions.** A **ProSys** is a saved setup: one
+main instruction (a "system prompt") plus a library of reusable text blocks
+you can pull into it by name. Write it once — how you want a model to behave,
+what it should know, what it should never do — and reuse it across sessions
+instead of retyping it every time.
+
+**The console.** Everything above has a point-and-click home at `/ui` in your
+browser: browse and download models, load one, chat with it, build a ProSys,
+and watch it run. (The console's exact page layout is being redesigned; see
+the note under *The console* below — this section describes what it DOES, not
+what it currently looks like.)
+
+---
+
 ## Part I — Orientation
 
 ### What it is
