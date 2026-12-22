@@ -4,7 +4,7 @@ Every inference backend (llama.cpp SYCL/Vulkan, OpenVINO IR, vLLM XPU, ...) is a
 `Engine`. The router selects one per (model, workload, hardware). This is the
 single seam the rest of the server talks to.
 
-Design borrows earlier-project's proven pattern: an engine DECLARES its capabilities up
+Design borrows an earlier private project's proven pattern: an engine DECLARES its capabilities up
 front (`EngineCapabilities`) so the server can gate requests and pick fallbacks
 without trial-and-error TypeErrors. Unsupported features surface as explicit
 `EngineCapabilityError`, never a silent wrong answer.

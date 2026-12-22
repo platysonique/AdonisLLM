@@ -1679,7 +1679,7 @@ def create_app() -> FastAPI:
         """Alias → embedder check → explicit-load gate. Shared by every
         generation endpoint so they cannot drift on the house laws."""
         req.extra["asked_name"] = req.model   # the name as asked: picks that name's slot
-        # Alias ids ("MAIN" — the earlier-project house convention — and "auto") resolve
+        # Alias ids ("MAIN" — an earlier private project's house convention — and "auto") resolve
         # to the model that is ALREADY loaded, LM-Studio-style. The explicit-
         # load law is untouched: nothing loads here, and with zero or multiple
         # models loaded the alias is ambiguous → the honest 409 below names it.

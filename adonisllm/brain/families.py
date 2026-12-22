@@ -1,9 +1,9 @@
-"""Model-Family Translator — ported from earlier-project's proven design.
+"""Model-Family Translator — ported from an earlier private project's proven design.
 
 Each model family speaks a different tool-call dialect and has different
 defaults. The family is detected from the model's OWN typed GGUF architecture
 field (strongest evidence), never from name patterns. Unknown families get NO
-tools (fail-closed, earlier-project certification-gate pattern) — chat still works.
+tools (fail-closed, that project's certification-gate pattern) — chat still works.
 
 LAW: no regex anywhere. Tool-call extraction is a single-pass scanner using
 str.find + brace counting (the _LiveToolScanner approach), fail-open on prose:
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class FamilyCaps:
-    """Capability descriptor per family (earlier-project FamilyCaps pattern)."""
+    """Capability descriptor per family (that project's FamilyCaps pattern)."""
     name: str
     tool_dialect: str = "openai-json"      # openai-json | hermes-xml
     default_temperature: float = 0.7
@@ -62,7 +62,7 @@ def caps_for(family: str) -> FamilyCaps:
 
 
 def gate_tools(family: str, tools: list[dict] | None) -> list[dict]:
-    """earlier-project certification gate: uncertified family → no tools, chat only."""
+    """That project's certification gate: uncertified family → no tools, chat only."""
     if not tools:
         return []
     return list(tools) if caps_for(family).tool_certified else []
@@ -175,7 +175,7 @@ def translate_tools_for_family(family: str, tools: list[dict]) -> list[dict]:
 
 # ---------------------------------------------------------------------------
 # ADOPTED FROM ROZIX (services/ai_models/qwen.py), UPGRADED.
-# earlier-project had to fake this: llama-cpp-python exposes no `enable_thinking`
+# That project had to fake this: llama-cpp-python exposes no `enable_thinking`
 # passthrough, so it used the model-trained "/no_think" prompt suffix and
 # kept it opt-in for honesty. AdonisLLM drives raw llama-server, which DOES
 # accept --chat-template-kwargs — so we can flip the real template switch.
@@ -203,7 +203,7 @@ def reasoning_template_kwargs(family: str, mode: str) -> str | None:
 
 
 class LiveToolScanner:
-    """Streaming prose/tool-call splitter — adopted from earlier-project's
+    """Streaming prose/tool-call splitter — adopted from that project's
     _LiveToolScanner (operator design, 2026-08-17).
 
     Prose is released the instant it arrives; the moment a tool-call signature
