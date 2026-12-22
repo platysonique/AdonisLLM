@@ -20,12 +20,12 @@ i learned how to create along my journey to somewhere. The Intel community has
 been well underserved for a long time but today is the day when all that changes.
 Just read the docs, get yourself familiar, I tried to make it as simple yet
 powerful as possible. Plus i make a new engine hybrid called Kaimera you'll
-probably love! There may be some bugs here and ther but fear not - i'll get to
+probably love! There may be some bugs here and there but fear not - i'll get to
 them. This has been a passion project of mine over the course of this last year.
 Have fun. I really cannot wait to see what good this will do for many of you.
 
-P.s. I'm not kidding about being broke. I'll always be working on tis for the
-"little guy" but as we all know - good deed don't pay the bills. If you could
+P.s. I'm not kidding about being broke. I'll always be working on this for the
+"little guy" but as we all know - good deeds don't pay the bills. If you could
 please help support me and my family through this hardship - i promise you this
 thing is only going to get cooler. Cashapp **$thereisnofork** - seriously,
 anything helps. Thank you all for taking a look. I'll see you all around.
