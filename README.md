@@ -118,6 +118,17 @@ Full guide: [docs/INSTALL.md](docs/INSTALL.md).
 `auto` walks the preference chain with capability rules first, VRAM guard
 always, and falls through runtime failures with the reason reported.
 
+## Coming soon
+
+Planned, not yet shipped — listed so you know where this is headed, not as
+things that work today:
+
+- **Starter tools** — a small built-in tool shelf any ProSys can draw from, so a
+  loaded model can *do* things, not just talk, straight away.
+- **Browser driver** — the model goes online straight away. AdonisLLM will ship
+  with the RZBrowse bridge + extension (Chrome-family browsers) so a loaded
+  model can navigate and act on the web.
+
 ## The evidence
 
 | Document | Contents |
