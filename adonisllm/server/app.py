@@ -568,7 +568,32 @@ def create_app() -> FastAPI:
                 rec, why = "remote", "kept on remote: its file is not on this machine"
             d["recommended_engine"], d["recommended_reason"] = rec, why
             models.append(d)
+        # Enrolled peers' models, grouped under each machine's name (Phase 2). Empty
+        # unless peers are enrolled; a down peer is skipped. Console view only — these
+        # are NOT added to /v1/models, since this machine cannot load a peer's file yet.
+        try:
+            from ..models import peers as _peers
+            models.extend(await _peers.peer_models())
+        except Exception:
+            pass
         return {"models": models}
+
+    @app.get("/admin/models/brief")
+    async def admin_models_brief():
+        """A light model list for peers to read: the static display fields and cheap
+        capability flags only — no engine planning, capability probes, or /props calls,
+        so a remote server can surface this machine's models fast and without side work.
+        This is what fleet peers query (not the heavy /admin/models)."""
+        out = []
+        for m in await _scan():
+            d = m.to_dict()
+            vision, listen, voice = bool(m.mm_vision), bool(m.mm_audio), bool(m.mm_speech)
+            d["can"] = {"text": not (m.is_embedder or m.is_reranker), "vision": vision,
+                        "listen": listen, "voice": voice,
+                        "multimodal": vision or listen or voice, "from": "files",
+                        "known": "this machine" in (m.location or "")}
+            out.append(d)
+        return {"models": out}
 
     @app.get("/admin/models/details")
     async def model_details(id: str):
@@ -1546,6 +1571,29 @@ def create_app() -> FastAPI:
         machine — AdonisLLM only reads it, never runs it."""
         from .probdrive import read_live
         return await run_in_threadpool(read_live)
+
+    # --- Fleet peers: enrolled servers whose models surface on the Models page ----
+    @app.get("/admin/peers")
+    async def peers_list():
+        """The enrolled peer servers (empty on a fresh install)."""
+        from ..models import peers as _peers
+        return {"peers": _peers.get_peers()}
+
+    @app.post("/admin/peers")
+    async def peers_add(body: dict):
+        """Enrol a peer: {name, base_url}. Replaces a same-named one. The peer's models
+        then show on the Models page under its name."""
+        from ..models import peers as _peers
+        try:
+            peers = _peers.add_peer((body or {}).get("name", ""), (body or {}).get("base_url", ""))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"peers": peers}
+
+    @app.post("/admin/peers/remove")
+    async def peers_remove(body: dict):
+        from ..models import peers as _peers
+        return {"peers": _peers.remove_peer((body or {}).get("name", ""))}
 
     @app.get("/admin/models/template")
     async def model_template():
