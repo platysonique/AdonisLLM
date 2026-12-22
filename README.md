@@ -5,6 +5,11 @@ Multi-engine, fully parameterized, any-model — built for Arc from the first li
 
 © 2026 Adonis Carcamo. Proprietary — see [LICENSE](LICENSE).
 
+Bring any model you've got. Drop it in, see what it actually is and what it
+can do, and find the one that fits what you're trying to do — then get to
+work. No separate app per model family, no reinstalling a different stack to
+try the next one: one server, any model, hit the ground running.
+
 ---
 
 > **The canonical reference is [docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md](docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md)** — operate, integrate, troubleshoot. This README is the front door.
