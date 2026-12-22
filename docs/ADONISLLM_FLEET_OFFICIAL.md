@@ -15,10 +15,19 @@ AdonisLLM is made by an Intel/Linux enthusiast, for an underserved community —
 people running local inference on Intel Arc and on Linux, who rarely get
 first-class tools. That is the heart of the project.
 
-But it is not Intel-only. The engines run on non-Intel hardware too — the one
-exception is **Kaimera**, which was designed specifically for the Intel Arc chipset
-because of how unique that chip is (cross-backend prefill/decode disaggregation on a
-single Arc GPU). Everything else is portable; Kaimera is the Arc-native piece.
+But it is not Intel-only, where it can help it. Precisely which engine runs where:
+
+- **Portable (Intel, AMD, Nvidia):** the **Vulkan** engine (`llamacpp_vulkan`, no
+  oneAPI dependency) and the **CPU** engine. An Nvidia box joins the fleet and
+  serves models through Vulkan.
+- **Intel-only:** `llamacpp_sycl`, `openvino_ir`, `vllm_xpu` (oneAPI / Level-Zero /
+  XPU), and **Kaimera** — the Arc-specific invention (cross-backend prefill/decode
+  disaggregation on a single Arc GPU).
+- **No CUDA engine yet:** AdonisLLM builds SYCL + Vulkan, so on Nvidia you get
+  Vulkan speed, not native CUDA. A `llamacpp_cuda` engine is a possible future add
+  for full Nvidia performance.
+
+Kaimera is the Arc-native heart; the Vulkan and CPU lanes are the portable ones.
 
 ---
 
