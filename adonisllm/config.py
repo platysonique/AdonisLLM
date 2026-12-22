@@ -92,9 +92,10 @@ class Settings(BaseSettings):
     # KAIMERA v3 — shared weights: the SYCL prefill child exports its weight
     # VRAM (dma-buf) and the Vulkan decode child imports it as its OWN weight
     # storage — one resident copy instead of two, so Kaimera fits at a model's
-    # full context on a 16GB card. Gated OFF until the v3 gates pass (also
-    # switchable per run with KAIMERA_V3=1 in the server environment).
-    kaimera_shared_weights: bool = False
+    # full context on a 16GB card. ON by default: v3 is the verified Kaimera
+    # (gates passed, proven on A770). Set ADONIS_KAIMERA_SHARED_WEIGHTS=0 to
+    # fall back to the two-copy path.
+    kaimera_shared_weights: bool = True
 
     # --- Arc tuning defaults (overridden by dispatch profile at runtime) ---
     oneapi_setvars: str = "/opt/intel/oneapi/setvars.sh"
