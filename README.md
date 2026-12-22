@@ -105,6 +105,28 @@ hardware/engines/models, HF search + per-file quant download, explicit
 load/unload/cancel, nicknames CRUD + rename/hot-swap (`/admin/aliases`),
 chat-template browser (`/admin/chat_templates`), server info. Swagger at `/docs`.
 
+**Try it** — with a model already loaded (console `/ui`, or `POST /admin/models/load`):
+
+```bash
+curl http://127.0.0.1:11500/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Say hi in one word."}]}'
+```
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:11500/v1", api_key="not-needed")
+resp = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": "Say hi in one word."}],
+)
+print(resp.choices[0].message.content)
+```
+
+`model` takes a model id, a nickname (`/admin/aliases`), or `auto` for the sole
+loaded model. Any OpenAI SDK works the same way — just point `base_url` here.
+
 Model correctness: a 70-template chat-format library; models shipping without
 an embedded template get one selected automatically by **vocabulary
 validation** — candidates whose control tokens the model's GGUF vocabulary
