@@ -420,7 +420,7 @@
     <!-- ============ TESTS ============ -->
     <div class="pane" id="pane-tests">
       <div class="phead"><h1>Tests</h1>
-        <div class="tabs"><button id="tt-model" class="on" onclick="testTab('model')">Model test</button><button id="tt-speed" onclick="testTab('speed')">Speed test</button></div>
+        <div class="tabs"><button id="tt-model" class="on" onclick="testTab('model')">Model test</button><button id="tt-speed" onclick="testTab('speed')">Speed test</button><button id="tt-probdrive" onclick="testTab('probdrive')" title="the probability drive: predicted speeds for Kaimera on this Arc card">Probability drive</button></div>
         <span class="what" id="mttitle"></span>
         <span style="margin-left:auto"></span>
         <span id="mtctl" class="row">
@@ -472,6 +472,9 @@
         <div id="bruns_out" style="margin-top:14px"></div>
         <div id="bgrade" style="margin-top:14px"></div>
       </div>
+      </div>
+      <div id="tests-probdrive" style="flex:1 1 auto;min-height:0;display:none;flex-direction:column">
+        <div class="scroll" style="padding:20px 24px"><div id="pdbody">loading…</div></div>
       </div>
     </div>
 
@@ -3274,10 +3277,59 @@ let TTAB="model",MTWATCH=true,MTWAS=false;
 function paintTestTab(){
   $("tests-model").style.display=TTAB==="model"?"flex":"none";
   $("tests-speed").style.display=TTAB==="speed"?"flex":"none";
+  $("tests-probdrive").style.display=TTAB==="probdrive"?"flex":"none";
   $("tt-model").classList.toggle("on",TTAB==="model");$("tt-speed").classList.toggle("on",TTAB==="speed");
+  $("tt-probdrive").classList.toggle("on",TTAB==="probdrive");
+  if(TTAB!=="probdrive")stopProbdrive();
   $("mtctl").style.display=TTAB==="model"?"":"none";$("mttitle").style.display=TTAB==="model"?"":"none"}
-function testTab(k){TTAB=k;paintTestTab();k==="speed"?boxLoad():enterTests()}
+function testTab(k){TTAB=k;paintTestTab();
+  if(k==="speed")boxLoad();else if(k==="probdrive")startProbdrive();else enterTests()}
 function showTests(){go("tests",true);TTAB="model";paintTestTab();$("mtback").innerHTML="";mtPast()}
+let PDPOLL=null;
+function stopProbdrive(){clearInterval(PDPOLL);PDPOLL=null}
+function startProbdrive(){paintProbdrive();clearInterval(PDPOLL);PDPOLL=setInterval(paintProbdrive,8000)}
+function pdNum(x,d){return (x==null)?"—":Number(x).toFixed(d==null?1:d)}
+function pdTagColor(t){return t==="MEASURED"?"var(--green)":t==="PAPER"?"#F2A65A":"var(--faint)"}
+function pdRows(rows){return (rows||[]).map(r=>{
+  const meas=r.measured_on_card&&r.measured_tok_s!=null;
+  const err=(r.error_vs_card!=null)?` · model was ${(r.error_vs_card*100).toFixed(1)}% ${r.error_vs_card>=0?"high":"low"}`:"";
+  return `<div class="row" style="gap:10px;margin-top:5px;align-items:baseline">
+    <span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">${h(r.label||"")}</span>
+    <span style="min-width:150px;text-align:right">
+      <b>${pdNum(r.tok_s)}</b> <span class="faint" style="font-size:11px">tok/s model</span>
+      ${r.card_corrected_tok_s!=null?` · ${pdNum(r.card_corrected_tok_s)} corrected`:""}</span>
+    <span style="min-width:120px;text-align:right">${meas?`<span style="color:var(--green)">${pdNum(r.measured_tok_s)} measured</span>`:`<span class="faint">not measured</span>`}</span>
+    <span class="pill" style="color:${pdTagColor(r.rests_on)}">${h(r.rests_on||"")}</span>
+  </div><div class="faint" style="font-size:11px;margin-left:2px">${pdNum(r.words_a_pass,3)} words a pass${err}</div>`}).join("")}
+async function paintProbdrive(){
+  const el=$("pdbody");if(!el){stopProbdrive();return}
+  let d;try{d=await J("/admin/probdrive")}catch(e){el.innerHTML=`Could not load: ${h(e.message)}`;return}
+  if(!d.available){el.innerHTML=`<div class="card"><div class="sect">Probability drive</div>
+    <div class="dim" style="margin-top:8px">${h(d.note||"not connected")}</div>
+    <div class="faint" style="margin-top:6px;font-size:12px;word-break:break-all">${h(d.path||"")}</div></div>`;stopProbdrive();return}
+  const kinds={machine:"Her machine text",prose:"Prose",note:"Notes",plan:"Plans"};
+  const best=d.best_so_far||{},lb=d.leaderboard||{};
+  el.innerHTML=`<div class="card"><div class="row"><div class="sect">Probability drive</div>
+      <span class="pill on" style="margin-left:10px">round ${d.round??"—"}</span>
+      <span class="faint" style="margin-left:auto;font-size:12px">updated ${h((d.updated||"").split("T").pop().slice(0,8))}</span></div>
+    <div class="faint" style="margin-top:8px;font-size:12.5px;line-height:1.7">
+      A calculator model of Kaimera on this Arc A770 — it rotates formulas and settings and ranks them by predicted
+      speed. Every number is tagged <span style="color:var(--green)">MEASURED</span>,
+      <span class="faint">MODEL</span>, or <span style="color:#F2A65A">PAPER</span>. AdonisLLM only reads it.</div>
+    <div style="margin-top:8px;font-size:12px;border-top:1px solid var(--edge);padding-top:8px">The probability drive is the <b>invention of Adonis&nbsp;Carcamo</b> and belongs to him. <span class="faint">© 2026 Adonis Carcamo. All rights reserved.</span></div>
+    <div class="row" style="margin-top:10px;gap:18px;flex-wrap:wrap;font-size:12.5px">
+      <span><b>${(d.variants_tried||0).toLocaleString()}</b> <span class="faint">formula variants</span></span>
+      <span><b>${(d.settings_tried||0).toLocaleString()}</b> <span class="faint">settings scored</span></span>
+      <span><b>${pdNum(d.round_seconds)}s</b> <span class="faint">a round</span></span>
+      <span><b>${d.card_measured||0}</b> <span class="faint">measured on the card</span></span>
+      <span title="how the model is scaled to match the card">card factor <b>×${pdNum(d.card_factor&&d.card_factor.median,3)}</b></span>
+      <span title="back-test error of the best formula variant on held-out tests">best fit <b>${d.backtest&&d.backtest.mean_err!=null?(d.backtest.mean_err*100).toFixed(1)+"%":"—"}</b> <span class="faint">mean</span></span>
+    </div></div>`+
+    Object.keys(kinds).map(k=>`<div class="card" style="margin-top:14px">
+      <div class="row"><div class="sect">${kinds[k]}</div>
+        ${best[k]&&best[k].label?`<span class="faint" style="margin-left:auto;font-size:12px">best so far: ${h(best[k].label)} · ${pdNum(best[k].tok_s)} tok/s</span>`:""}</div>
+      <div style="margin-top:8px">${pdRows(lb[k])||'<span class="faint">no rows</span>'}</div></div>`).join("");
+}
 async function enterTests(){
   mtPast();
   let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
