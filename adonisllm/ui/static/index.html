@@ -373,18 +373,22 @@
         </div>
         <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column">
           <div class="row" style="flex:0 0 auto;padding:12px 18px;border-bottom:1px solid var(--edge)">
-            <b id="prostitle" style="font-family:var(--disp);font-size:16px">no ProSys</b>
-            <span id="prossub" class="faint"></span>
-            <span id="prostoks" class="faint"></span>
-            <label id="lazywrap" class="faint" style="display:none;cursor:pointer;align-items:center;gap:6px;margin-left:10px"
-              title="how this ProSys's notes reach a model: on = opened when needed, off = all at once">
-              <input type="checkbox" id="lazybox" style="width:15px;height:15px;accent-color:var(--blue)" onchange="lazySet(this.checked)"> Lazy load</label>
-            <span style="margin-left:auto"></span>
-            <button class="sm" onclick="useProSys()" title="put this ProSys on the running model now, without restarting it">Use on running model</button>
+            <div style="flex:1 1 auto;min-width:0">
+              <b id="prostitle" style="font-family:var(--disp);font-size:16px">no ProSys</b>
+              <span id="prossub" class="faint"></span>
+              <span id="prostoks" class="faint"></span>
+            </div>
+            <button class="sm primary" onclick="useProSys()" title="put this ProSys on the running model now, without restarting it">Use on running model</button>
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
-            <button class="sm" onclick="netArrange()" title="lay every note out under the note that leads to it">⤢ Auto arrange</button>
-            <button class="sm" id="netundo" onclick="netUndoArrange()" style="display:none" title="put the notes back where they were before Auto arrange">Undo arrange</button>
-            <button class="sm" onclick="proDuplicate()" title="copy this whole ProSys, every note with it, under a new name">Duplicate</button>
+            <details class="mm"><summary>More ▾</summary><div class="mmpop">
+              <button onclick="this.closest('details').removeAttribute('open');netArrange()" title="lay every note out under the note that leads to it">⤢ Auto arrange</button>
+              <button class="sm" id="netundo" onclick="this.closest('details').removeAttribute('open');netUndoArrange()" style="display:none" title="put the notes back where they were before Auto arrange">Undo arrange</button>
+              <label id="lazywrap" class="faint" style="display:none;cursor:pointer;align-items:center;gap:6px"
+                title="how this ProSys's notes reach a model: on = opened when needed, off = all at once">
+                <input type="checkbox" id="lazybox" style="width:15px;height:15px;accent-color:var(--blue)" onchange="lazySet(this.checked)"> Lazy load</label>
+              <button onclick="this.closest('details').removeAttribute('open');proDuplicate()" title="copy this whole ProSys, every note with it, under a new name">Duplicate</button>
+            </div></details>
+            <span class="spacer"></span>
             <button class="sm danger" onclick="proDelete()" title="delete this whole ProSys; it goes to the trash and can be brought back">Delete</button>
           </div>
           <div id="lazyline" class="faint" style="display:none;flex:0 0 auto;padding:7px 18px 0;line-height:1.5"></div>
