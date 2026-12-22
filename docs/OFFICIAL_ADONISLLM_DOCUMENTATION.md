@@ -8,7 +8,7 @@ engine. One server process orchestrates specialized backend engines on a single
 Arc GPU and exposes everything through the standard OpenAI API plus an admin
 surface and a self-teaching web console.
 
-Proprietary. © Adonis Carcamo. Private repository, no remote.
+Proprietary. © Adonis Carcamo. Private GitHub remote.
 
 ---
 
@@ -48,24 +48,29 @@ Kaimera's pair 11512/11513, and the CPU lane 11514.
 
 ### Start / stop
 ```bash
-adonisllm                    # the launcher; ./run-adonisllm.sh in the repo is the same
+adonisllm serve               # foreground -> http://127.0.0.1:11500
 ```
-The launcher runs the server as a **transient systemd user unit** named
-`adonisllm` (`Restart=always`, `Nice=15`) and then follows its journal, so the
-log is live in that terminal — Ctrl+C closes the log view, not the server.
-`adonisllm --foreground` keeps the old terminal-bound behaviour.
-
 Console: **http://127.0.0.1:11500/ui** · Swagger: `/docs` · Health: `/health`.
 Shutdown reaps every child process — no orphans. On boot, interrupted
 downloads resume automatically.
 
+**As a real service.** `packaging/adonisllm.service` is a systemd **user** unit
+(`Restart=always`); install it per [docs/INSTALL.md §9](INSTALL.md#9-run-as-a-real-service-systemd)
+and manage it the normal way: `systemctl --user start|stop|restart adonisllm`,
+`journalctl --user -u adonisllm -f` for the live log. The server also shows in
+ps/top as `adonisllm-server` (never a generic process name).
+
 **Stopping it.** Use the console's **Restart** and **Shut down**, or
-`systemctl --user restart adonisllm`. Shut down is final: the unit is created
-with `--collect`, so stopping it *removes* it, and `systemctl --user start
-adonisllm` afterwards has nothing to start — run `adonisllm` again. For the
-same reason, never use `systemctl --user stop` when you mean restart.
+`systemctl --user restart adonisllm` / `stop adonisllm` under the systemd unit
+above.
 
 ### The console
+> **PENDING — a UI redesign is in progress (card+bar layout across all pages).
+> The page list and layout below are from before that redesign and are known
+> stale; this section is held, not refreshed, until the new console ships, so
+> fixing it now would only make it stale again. Treat everything under this
+> heading as historical until that note is removed.**
+
 A side rail of five pages. This replaced the 2026-09-15 tab layout when
 bindings were retired (see *Model ID and preferences*):
 

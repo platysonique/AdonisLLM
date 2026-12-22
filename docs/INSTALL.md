@@ -34,9 +34,13 @@ vulkaninfo --summary   # expect the Arc as a Vulkan physical device
 
 ```bash
 cd ~/Projects
-git clone <private-repo-url> AdonisLLM     # proprietary — access by permission
+git clone https://github.com/platysonique/AdonisLLM.git
 cd AdonisLLM
 ```
+
+AdonisLLM is proprietary, source-visible software (see [LICENSE](../LICENSE)) —
+you may read and run it, but copying, modifying, or redistributing the source
+needs a separate written agreement with the owner.
 
 ## 3. Python environment
 
