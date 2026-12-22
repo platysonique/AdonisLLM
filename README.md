@@ -1,14 +1,30 @@
+<div align="center">
+
+<img src="docs/screenshots/adonisllm-icon.png" alt="AdonisLLM" width="170">
+
 # AdonisLLM
 
-**A server-first, Intel Arc-native, OpenAI-compatible LLM inference engine.**
-Multi-engine, fully parameterized, any-model — built for Arc from the first line.
+### A server-first, Intel Arc-native, OpenAI-compatible LLM inference engine
 
-© 2026 Adonis Carcamo. Proprietary — see [LICENSE](LICENSE).
+*Multi-engine, fully parameterized, any-model — built for Arc from the first line.*
+
+![Platform](https://img.shields.io/badge/platform-Intel%20Arc-0071C5?style=for-the-badge)
+&nbsp;![API](https://img.shields.io/badge/API-OpenAI--compatible-412991?style=for-the-badge)
+&nbsp;![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge)
+&nbsp;![License](https://img.shields.io/badge/license-Proprietary-6e7781?style=for-the-badge)
+
+<br>
+
+<img src="docs/screenshots/console-models.jpg" alt="The AdonisLLM console — a model loaded and running on an Intel Arc A770" width="840">
+
+</div>
 
 Bring any model you've got. Drop it in, see what it actually is and what it
 can do, and find the one that fits what you're trying to do — then get to
 work. No separate app per model family, no reinstalling a different stack to
 try the next one: one server, any model, hit the ground running.
+
+© 2026 Adonis Carcamo. Proprietary — see [LICENSE](LICENSE).
 
 ---
 
@@ -125,6 +141,22 @@ load with engine choice, playground with the full parameter panel). Any OpenAI
 SDK works against `http://127.0.0.1:11500/v1`.
 
 Full guide: [docs/INSTALL.md](docs/INSTALL.md).
+
+## The console
+
+A self-teaching web console at `/ui` — browse and download models, load one with the
+engine of your choice, chat, build a ProSys, and watch it run.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-models.jpg" alt="Models page"><br><b>Models</b> — load, nickname, hot-swap; the running model owns the controls.</td>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-chat.jpg" alt="Chat page"><br><b>Chat</b> — the full sampler panel one click away.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-prosys.png" alt="ProSys page"><br><b>ProSys</b> — standing instructions for a model: one starter plus reusable blocks that link to each other.</td>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-tests.jpg" alt="Tests page"><br><b>Tests</b> — a graded model test, a speed bench, and the Kaimera probability drive.</td>
+  </tr>
+</table>
 
 ## Engines
 
