@@ -48,6 +48,7 @@ adonis.db-*
 # per-model prefs and name aliases, and the memory stores.
 /projects/*
 !/projects/ProSysTest/
+!/projects/Getting Started/
 /data/
 /model_prefs.json
 /aliases.json
