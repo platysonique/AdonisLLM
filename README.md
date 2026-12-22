@@ -12,6 +12,26 @@ try the next one: one server, any model, hit the ground running.
 
 ---
 
+## A note from Adonis
+
+In these hard times where I can't even afford to get groceries most of the time,
+I still felt compelled to give. Here is my gift you all - a compilation of things
+i learned how to create along my journey to somewhere. The Intel community has
+been well underserved for a long time but today is the day when all that changes.
+Just read the docs, get yourself familiar, I tried to make it as simple yet
+powerful as possible. Plus i make a new engine hybrid called Kaimera you'll
+probably love! There may be some bugs here and ther but fear not - i'll get to
+them. This has been a passion project of mine over the course of this last year.
+Have fun. I really cannot wait to see what good this will do for many of you.
+
+P.s. I'm not kidding about being broke. I'll always be working on tis for the
+"little guy" but as we all know - good deed don't pay the bills. If you could
+please help support me and my family through this hardship - i promise you this
+thing is only going to get cooler. Cashapp **$thereisnofork** - seriously,
+anything helps. Thank you all for taking a look. I'll see you all around.
+
+---
+
 > **The canonical reference is [docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md](docs/OFFICIAL_ADONISLLM_DOCUMENTATION.md)** — operate, integrate, troubleshoot. This README is the front door.
 
 ## Requirements / reference system
