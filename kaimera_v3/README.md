@@ -459,4 +459,4 @@ Proven live 2026-10-18 08:35: her tagger reloaded on `kaimera`, both children's 
 completion answered, dmesg clean; same commit earlier loaded Bonsai-27B-Q1_0 at ctx 32768 with the slot handoff in both
 children's logs, 10,547 MiB on the card vs 10,531 on the September pair, identical greedy answer. NOT checked: the
 "kaimera v3: imported/exported" lines — neither build prints them at the server's child log level. Full record in his
-memory database (tags kaimera, 2026-10-18) and in earlier-project `docs/offline-lane/2026-10-18/`.
+memory database (tags kaimera, 2026-10-18) and in an earlier private project's `docs/offline-lane/2026-10-18/`.
