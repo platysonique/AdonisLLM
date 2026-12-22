@@ -95,12 +95,21 @@ person's network.
    it (first-registered-device master, `pubkey.seal_to` / `signed_by`, `vault.seal`).
    No second master; the fleet signs/seals with the existing owner identity. Only a
    per-node key for unattended machine-to-machine auth is new.
-3. **Remote Setup** (its own Settings section) — a friendly three-way SSH gate
-   (Have SSH? / here's the checklist / not sure, try anyway), then scan the subnet,
-   pick an IP, log in over SSH, install AdonisLLM (Debian/Linux), link-to-Self to
-   enroll, and both machines auto-see each other. The remote needs SSH; the four
-   steps people miss (openssh-server, a way in, reachable on the chosen network,
-   sudo-over-SSH done right) are checked at Connect.
+3. **Remote Setup** — PARTLY BUILT. Its own Settings section with the friendly
+   three-way SSH gate (Have SSH? / here's the checklist / not sure, try anyway) is
+   built, plus a **read-only reach-check** (`/admin/remote/preflight`) that confirms a
+   named host is reachable and speaking SSH without logging in, and **link-to-Self**
+   (`/admin/remote/link`) that enrols a remote already running AdonisLLM as a peer
+   (Phase 2). Proven live: preflight against a real SSH host returns its banner; an
+   unreachable port returns a plain "is SSH open?" note.
+   - **STILL OPEN — one real definition gap:** how the AdonisLLM code reaches a fresh
+     remote (copied from this machine over the encrypted channel, pulled from a public
+     release, or an installer URL) is an owner decision that sets the security root, so
+     the install-over-SSH step is deliberately NOT guessed. Once that transport is
+     decided, the installer (with the subnet scan, SSH login, Debian/Linux install, and
+     the live `You are here >` step marker) is added on top of the preflight.
+   - Code: [server/remote_setup.py](../adonisllm/server/remote_setup.py); endpoints
+     `/admin/remote/preflight`, `/admin/remote/link`; UI in the Settings cog.
 3b. **Tailscale path + the help document.** Tailscale join reuses `server/lan.py`
    discovery; on any missing prerequisite or failure, a plain-text (NOT .md)
    copy-paste help document opens in the system File Manager, carrying a live
