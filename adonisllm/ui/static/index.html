@@ -761,6 +761,8 @@
   <div class="sect" style="margin-top:18px">Theme</div>
   <div id="themes" class="row" style="margin-top:10px;flex-wrap:wrap;gap:10px"></div>
   <div id="themeedit" style="margin-top:12px"></div>
+  <div class="sect" style="margin-top:22px">Model locations</div>
+  <div id="coglocs" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
   <div class="sect" style="margin-top:22px">Encrypted network door</div>
   <div id="cogdoor" class="dim" style="margin-top:9px;font-size:13.5px;line-height:1.6"></div>
   <div class="sect" style="margin-top:22px">Devices and fingerprint</div>
@@ -1787,7 +1789,7 @@ function themeEditDelete(){
   try{localStorage.setItem(THEME_MINE,JSON.stringify(all))}catch(e){}
   THEME_EDIT=null;themesMineLoad();themeEditPaint();applyTheme("midnight");notice(`Deleted “${name}”. Back to Midnight.`)}
 applyTheme(themeNow());
-async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices()}
+async function openCog(){themeEditCancel();paintThemes();openSheet("cogsheet");$("coglocks").textContent="";paintDoor();paintDevices();paintLocations()}
 async function paintDoor(){
   const el=$("cogdoor");let d;
   try{d=await J("/admin/network/secure")}catch(e){el.innerHTML=`Not available on this server yet (${h(e.message)}).`;return}
@@ -1812,6 +1814,101 @@ async function lockAll(){
     if(THREAD&&(THREADS||[]).some(t=>t.id===THREAD&&t.protected))newChat();
     await loadThreads();if(typeof loadBanks==="function"){await loadBanks();if(TAB==="memory"){renderBanks();paintBank()}}paintLockWarn()}
   catch(e){notice("Not locked: "+e.message,true)}}
+
+/* ---------- Model locations + Import (models/locations.py). Scan the computer or
+   chosen folders, tick models, Import copies them into this repo's models/ folder.
+   Copy not move by default; move reclaims space but breaks LM Studio/ollama. ---------- */
+let LOC_CANDS=[],LOC_SEL={},LOC_MOVE=false,LOC_POLL=null;
+async function paintLocations(){
+  const el=$("coglocs");if(!el)return;
+  let d;try{d=await J("/admin/models/locations")}catch(e){el.innerHTML=`Not available yet (${h(e.message)}).`;return}
+  const dirs=d.locations||[],homes=d.known_homes||[];
+  const rows=dirs.map(x=>`<div class="row" style="margin-top:5px;gap:8px">
+      <code style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;user-select:all">${h(x)}</code>
+      <button class="sm" onclick="locRemove('${a(x)}')" title="stop scanning this folder">✕</button></div>`).join("");
+  el.innerHTML=`Bring models scattered across your computer into one place. Add folders, or just Scan — with no
+      folders added it looks in the model homes it knows (${homes.length} found here). Importing <b>copies</b> into
+      this app's own <code>models/</code> folder; nothing is moved unless you ask.
+    <div id="locdirs" style="margin-top:10px">${rows}</div>
+    <div class="row" style="margin-top:8px;gap:8px">
+      <input id="locadd" placeholder="/path/to/a/models/folder" style="flex:1 1 auto"
+             onkeydown="if(event.key==='Enter')locAdd()">
+      <button class="sm" onclick="locAdd()" title="add another folder">+ Add</button></div>
+    <div class="row" style="margin-top:12px;gap:8px">
+      <button class="sm primary" onclick="locScan()">Scan</button>
+      <label class="faint" style="display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="locmove" ${LOC_MOVE?"checked":""} onchange="LOC_MOVE=this.checked">
+        move &amp; reclaim space (breaks LM&nbsp;Studio/ollama for those files)</label></div>
+    <div id="loccands" style="margin-top:12px"></div>
+    <div id="locjobs" style="margin-top:12px"></div>`;
+  renderCands();paintImportJobs();
+}
+async function locAdd(){
+  const v=($("locadd").value||"").trim();if(!v)return;
+  try{await POST("/admin/models/locations",{op:"add",path:v});notice("Folder added");paintLocations()}
+  catch(e){notice("Not added: "+e.message,true)}}
+async function locRemove(path){
+  try{await POST("/admin/models/locations",{op:"remove",path});paintLocations()}
+  catch(e){notice("Not removed: "+e.message,true)}}
+async function locScan(){
+  const box=$("loccands");if(box)box.innerHTML="Scanning…";
+  try{const r=await J("/admin/models/locations/scan",{method:"POST",
+        headers:{"Content-Type":"application/json"},body:"{}"});
+    LOC_CANDS=r.candidates||[];LOC_SEL={};
+  }catch(e){if(box)box.innerHTML=`Scan failed: ${h(e.message)}`;return}
+  renderCands();
+}
+function fmtGB(b){return b>=1073741824?(b/1073741824).toFixed(1)+" GB":Math.max(1,Math.round(b/1048576))+" MB"}
+function renderCands(){
+  const box=$("loccands");if(!box)return;
+  if(!LOC_CANDS.length){box.innerHTML=`<span class="faint">No models found to import yet — add a folder or Scan.</span>`;return}
+  const picked=LOC_CANDS.filter(c=>LOC_SEL[c.path]);
+  const total=picked.reduce((n,c)=>n+(c.size_bytes||0),0);
+  const list=LOC_CANDS.map(c=>`<div class="row" style="margin-top:4px;gap:8px;align-items:center">
+      <input type="checkbox" ${LOC_SEL[c.path]?"checked":""} onchange="LOC_SEL['${a(c.path)}']=this.checked;renderCands()">
+      <div style="flex:1 1 auto;min-width:0">
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(c.name)}
+          ${c.has_mmproj?`<span class="pill">vision</span>`:""}</div>
+        <div class="faint" style="font-size:12px">${h(c.family||"?")} · ${fmtGB(c.size_bytes||0)} · ${h(c.from_dir||"")}</div>
+      </div></div>`).join("");
+  box.innerHTML=`<div class="row" style="gap:10px"><b>${LOC_CANDS.length} found</b>
+      <button class="sm" onclick="locAll(true)">Select all</button>
+      <button class="sm" onclick="locAll(false)">None</button><span style="margin-left:auto"></span></div>
+    <div style="max-height:230px;overflow:auto;margin-top:6px">${list}</div>
+    <div class="row" style="margin-top:10px">
+      <button class="sm primary" ${picked.length?"":"disabled"} onclick="locImport()">
+        Import ${picked.length||""} ${picked.length?"· "+fmtGB(total):""}</button></div>`;
+}
+function locAll(on){LOC_CANDS.forEach(c=>LOC_SEL[c.path]=on);renderCands()}
+async function locImport(){
+  const paths=LOC_CANDS.filter(c=>LOC_SEL[c.path]).map(c=>c.path);
+  if(!paths.length)return;
+  try{await POST("/admin/models/locations/import",{paths,move:LOC_MOVE});
+    notice(LOC_MOVE?"Moving "+paths.length+" into models/…":"Copying "+paths.length+" into models/…")}
+  catch(e){notice("Import did not start: "+e.message,true);return}
+  startImportPoll();
+}
+function startImportPoll(){clearInterval(LOC_POLL);LOC_POLL=setInterval(paintImportJobs,700);paintImportJobs()}
+async function paintImportJobs(){
+  const box=$("locjobs");if(!box){clearInterval(LOC_POLL);return}
+  let jobs=[];try{jobs=(await J("/admin/models/locations/imports")).jobs||[]}catch(e){return}
+  if(!jobs.length){box.innerHTML="";return}
+  const live=jobs.some(j=>j.status==="queued"||j.status==="copying");
+  if(!live)clearInterval(LOC_POLL);
+  box.innerHTML=`<div class="sect" style="margin-top:4px;font-size:12px">Imports</div>`+jobs.map(j=>{
+    const pct=j.total_bytes?Math.min(100,Math.round(100*j.done_bytes/j.total_bytes)):0;
+    const name=(j.dest||j.src).split("/").slice(-1)[0];
+    const bar=j.status==="copying"?`<div style="height:6px;background:#2A3342;border-radius:3px;overflow:hidden;margin-top:3px">
+        <div style="height:100%;width:${pct}%;background:var(--blue)"></div></div>`:"";
+    const col=j.status==="done"?"var(--green)":j.status==="error"?"#E98A9C":j.status==="cancelled"?"var(--faint)":"var(--fg)";
+    return `<div style="margin-top:7px">
+      <div class="row" style="gap:8px"><span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis">${h(name)}</span>
+        <span class="faint" style="font-size:12px;color:${col}">${j.status==="copying"?pct+"%":h(j.status)}${j.error?" · "+h(j.error):""}</span>
+        ${(j.status==="copying"||j.status==="queued")?`<button class="sm" onclick="locCancel('${a(j.src)}')">Cancel</button>`:""}</div>
+      ${bar}</div>`}).join("");
+}
+async function locCancel(src){try{await POST("/admin/models/locations/import/cancel",{path:src});paintImportJobs()}
+  catch(e){notice("Not cancelled: "+e.message,true)}}
 
 /* ---------- Activity with several models running: every engine's own log can be picked, and what the
    models think and say can be narrowed to one of them ---------- */

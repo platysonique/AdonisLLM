@@ -31,6 +31,14 @@ Nothing encrypted — model transfer, vault exports, stored remote logins, fleet
 trust — can exist before there is a key to encrypt it with. So the Master
 account is Phase 0 and everything else depends on it.
 
+## The ethos: SEAMLESS SEPARATION (his coin, 2026-12-21)
+
+Every server is self-contained — its own models, its own ProSys notes — so a
+model NEVER waits on notes or files dragged across the network; the lines stay
+tight and controlled. Yet the whole fleet feels like one: you reach any server,
+see every server's models, and move models or ProSys between them on command.
+Separated underneath, seamless on top. This governs every phase below.
+
 ---
 
 ## Phase 0 — The Master account (the encryption root) — REUSE WHAT EXISTS
@@ -242,6 +250,40 @@ a first-class button:
 - The model can be sealed at rest in the stash (Master key), per the vault law.
 - Resumable/pausable, reusing the downloader's partial-file machinery.
 - An "away" (red-LED) endpoint can't receive.
+
+**Transfers land ONLY in the AdonisLLM directory** — a received model always goes
+into the remote's own models/ folder (same as Import), never loose on its disk.
+
+**Download + transfer, and download-to-remote via the main as a transfer node**
+(his 2026-12-21 design). Three shapes, one job:
+- **Download:** main pulls from Hugging Face into its own models/ (today's path).
+- **Download + transfer:** main downloads first, then sends the finished file to a
+  chosen remote — the main acts as a direct transfer node, so the remote gets it
+  over the fast local hop and the user picks from the main's one search.
+- **Download to remote:** same, aimed only at the remote — the main downloads and
+  forwards, so a weak/headless remote never has to drive a Hugging Face download
+  itself. Either way the bytes land only in the remote's models/.
+This reuses the download job + the transfer job back to back, with the main's copy
+kept or discarded as the user chooses.
+
+---
+
+## Phase 4b — ProSys: remote and local, kept separate (Seamless Separation)
+
+His 2026-12-21 design. A model must not rely on network transfers of notes mid-run
+— that would make its lines depend on a link that can stall. So ProSys is separated
+remote vs local: a model uses the ProSys ON ITS OWN SERVER, always local to it, no
+cross-network note fetch at run time.
+
+Moving ProSys is an explicit, between-runs action, same spine as model transfer:
+- **Create a ProSys on a remote** — make a new project directly on another server.
+- **Send a ProSys to a remote** — copy a whole ProSys folder (system.md, refs/*.md,
+  params.json) to another server; it lands in that server's projects/, ready to use
+  locally there.
+- **Retrieve a ProSys from a remote** — the same, the other direction.
+A password-protected ProSys must be unlocked to send (it travels sealed, per vault).
+Reuse: brain/projects.py already treats a ProSys as a folder of plain files, so a
+transfer is a folder copy over the Phase 4 encrypted channel — no new ProSys model.
 
 ---
 
