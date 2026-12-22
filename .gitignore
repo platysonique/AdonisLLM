@@ -46,7 +46,8 @@ adonis.db-*
 # ---- User data: the operator's own content, written by the app at runtime ---
 # ProSys projects (brain/projects.py), image-model lore (brain/sd_lore.py),
 # per-model prefs and name aliases, and the memory stores.
-/projects/
+/projects/*
+!/projects/ProSysTest/
 /data/
 /model_prefs.json
 /aliases.json
