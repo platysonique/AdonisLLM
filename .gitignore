@@ -1,49 +1,82 @@
-# Model weights — never commit; downloaded into the repo dir at runtime.
-/models/
-!/models/.gitkeep
+# ============================================================================
+# AdonisLLM — .gitignore
+# Ships the CODE; never the operator's data, weights, secrets, or scratch.
+# What the running app reads/writes at runtime (confirmed via the star map:
+# brain/projects.py, brain/sd_lore.py, the stores, run/ ...) is USER DATA and
+# stays out of git. Only source, docs, packaging and tests are tracked.
+# ============================================================================
 
-# Python
+# ---- Python -----------------------------------------------------------------
 __pycache__/
 *.py[cod]
+*.egg-info/
+.eggs/
 .venv/
 venv/
-*.egg-info/
+env/
 dist/
 build/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 
-# Runtime
-*.log
+# ---- OS / editor ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# ---- Model weights & vendored build trees (never committed) -----------------
+/models/
+!/models/.gitkeep
+/vendor/
+
+# ---- Runtime state (created while the server runs) --------------------------
+run/
+cache/
 logs/
+*.log
 adonis.db
 adonis.db-*
 *.sqlite
 *.sqlite3
-run/
-cache/
 
-# Local config / secrets
+# ---- User data: the operator's own content, written by the app at runtime ---
+# ProSys projects (brain/projects.py), image-model lore (brain/sd_lore.py),
+# per-model prefs and name aliases, and the memory stores.
+/projects/
+/data/
+/model_prefs.json
+/aliases.json
+/stores/
+!/stores/.gitkeep
+
+# ---- Private / sensitive: never ship ---------------------------------------
+# Patent research & evidence, brand assets, media, and the operator's own
+# launch script (carries machine-specific paths — a sanitized public launcher
+# ships separately).
+/patent_search_results/
+ADONISLLM_PATENT_EVIDENCE_AUDIT_*.md
+/branding/
+/Media/
+/run-adonisllm.sh
+
+# ---- Backups & scratch ------------------------------------------------------
+*.bak
+*.bak-*
+*.bak[0-9]*
+
+# ---- Local config / secrets -------------------------------------------------
 .env
+.env.*
 config.local.*
 settings.local.*
+*.key
+*.pem
 
-# OS / editor
-.DS_Store
-.idea/
-.vscode/
-
-# Vendored build trees (llama.cpp etc.)
-/vendor/
-
-# Model nicknames (user data)
-/aliases.json
-# Memory stores: what a NAME remembers = the operator's conversations.
-# Bindings and settings are tracked; the memories themselves are not.
-/stores/*/memories.jsonl
-/stores/*/.trash/
-# kaimera v2 compiled test binaries
+# ---- Compiled test/engine artifacts ----------------------------------------
 /kaimera_v2/dmabuf_bridge
 /kaimera_v2/test_two_process
 /kaimera_v2/sycl_export_keystone
