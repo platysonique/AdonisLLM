@@ -1,5 +1,5 @@
 import asyncio, os, sys
-sys.path.insert(0, "/home/youruser/Projects/AdonisLLM")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import adonisllm.engines.kaimera as K
 from adonisllm.engines.base import GenerationRequest, SamplingParams, ChatMessage
 

@@ -660,7 +660,6 @@ Child logs: `run/<engine>.log`. Server identity in `ps`: `adonisllm-<engine>`.
 | docs/ARCHITECTURE.md | module shape + design laws |
 | docs/KAIMERA_ENGINE.md | the invention ladder v0→v1→v2 + verdicts |
 | kaimera_v3/README.md | v3: shared weights + shared KV — build, measurements, gates |
-| docs/INVENTION_INVENTORY.md | claims register (tiered, append-only) |
 | docs/INSTALL.md | build recipes (SYCL toolchain traps included) |
 | docs/RESEARCH_FINDINGS.md · MATRIX_BENCH_REPORT.md | archived research + raw matrices |
 
