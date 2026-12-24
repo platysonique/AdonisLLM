@@ -65,7 +65,7 @@ the ticked ones into this app's own `models/` folder.
 
 ### Peer model auto-surface — DONE (Phase 2)
 Any AdonisLLM you enrol shows its models on this one's Models page, grouped under that
-machine's name — generalising how remote appears, with nothing hardwired to one
+machine's name — generalising how the remote engine appears, with nothing hardwired to one
 person's network.
 
 - The peer list lives in `run/peers.json` and **starts empty**, so a fresh install

@@ -28,7 +28,8 @@ from .. import __version__
 from ..config import ROOT, get_settings, reload as reload_settings
 from ..engines.base import (EngineCapabilityError, EngineError,
                             GenerationRequest)
-from ..engines.router import (available_engines, get_engine, live_engines,
+from ..engines.router import (_ENGINE_FACTORIES, available_engines, get_engine,
+                              is_remote, live_engines,
                               plan, select_engine)
 from ..brain import projects as prompt_projects
 from ..models import vram_profile
@@ -65,10 +66,7 @@ _EXTRA_MODEL_PATHS = [
     "~/Downloads",
 ]
 
-_ENGINE_CHOICES = ("auto", "llamacpp_sycl", "llamacpp_vulkan", "kaimera",
-                   "llamacpp_cpu", "kaimera2", "kaimera3", "remote",
-                   "llamacpp_sycl2", "llamacpp_sycl3", "llamacpp_vulkan2", "llamacpp_vulkan3",
-                   "llamacpp_cpu2", "llamacpp_cpu3", "remote2", "remote3")
+_ENGINE_CHOICES = ("auto", *_ENGINE_FACTORIES)
 
 
 class LoadRequest(BaseModel):
@@ -564,8 +562,8 @@ def create_app() -> FastAPI:
             d["aliases"] = aliases.aliases_for(m.id)
             from ..engines.base import Workload as _W
             rec, why = plan(m, _W.LATENCY)
-            if m.location == "remote":
-                rec, why = "remote", "kept on remote: its file is not on this machine"
+            if is_remote(m.location):
+                rec, why = m.location, f"kept on {m.location}: its file is not on this machine"
             d["recommended_engine"], d["recommended_reason"] = rec, why
             models.append(d)
         # Enrolled peers' models, grouped under each machine's name (Phase 2). Empty
@@ -877,17 +875,16 @@ def create_app() -> FastAPI:
         m = await _get_model(body.model_id)
         if not m:
             raise HTTPException(status_code=404, detail=f"model {body.model_id!r} not found")
-        # A model kept only on remote (his order 2026-12-19: «move all the models 5gb and
-        # under to that machine, findable by adonisllm and loadable at will») starts there:
-        # "auto" means remote, and an engine on this machine has no file to start.
+        # A model kept only on the remote machine starts there: "auto" means the remote
+        # engine, and an engine on this machine has no file to start.
         _auto = body.engine == "auto"
-        if m.location == "remote":
+        if is_remote(m.location):
             if body.engine == "auto":
-                body.engine = "remote"
-            elif not body.engine.startswith("remote"):
+                body.engine = m.location
+            elif not is_remote(body.engine):
                 raise HTTPException(status_code=409, detail=(
-                    f"{m.id} is kept on remote now, not on this machine: start it on "
-                    f"remote (or Runs on: auto)"))
+                    f"{m.id} is kept on {m.location} now, not on this machine: start it on "
+                    f"{m.location} (or Runs on: auto)"))
         # Settings stored on the nickname fill only the fields this request
         # left unset -- an explicit value in the body always wins.
         # by nickname first, then by the model it resolved to -- the UI loads
@@ -953,8 +950,9 @@ def create_app() -> FastAPI:
         # The processor lane holds nothing on the card, so the VRAM budget has
         # no opinion about it. Guarding it would refuse a load for the capacity
         # of a device it never touches.
-        # remote holds its model on the other machine's card, never on this one.
-        if not body.force and not body.engine.startswith(("llamacpp_cpu", "remote")):
+        # The remote engine holds its model on the other machine's card, never on this one.
+        if not body.force and not (
+                body.engine.startswith("llamacpp_cpu") or is_remote(body.engine)):
             hw = detect_hw(); arc = hw.primary_arc
             if arc and arc.vram_mb and m.size_bytes:
                 s = get_settings()

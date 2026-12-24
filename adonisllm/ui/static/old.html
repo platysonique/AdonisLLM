@@ -422,9 +422,7 @@
           <option value="kaimera">both halves (kaimera)</option>
           <option value="kaimera2">both halves, second (kaimera2)</option>
           <option value="kaimera3">both halves, third (kaimera3)</option>
-          <option value="remote">remote (the other machine's card)</option>
-          <option value="remote2">remote, second (remote2)</option>
-          <option value="remote3">remote, third (remote3)</option>
+          <optgroup label="the other machine's card" id="lremote" hidden></optgroup>
           <option value="llamacpp_sycl">sycl</option>
           <option value="llamacpp_sycl2">sycl, second</option>
           <option value="llamacpp_sycl3">sycl, third</option>
@@ -592,6 +590,9 @@ async function refreshServer(){
       `<span>running <b>${up.length?up.map(([e,p])=>h(p.split("/").pop())).join(", "):"nothing"}</b></span>`
     ].join("")}catch(e){$("srv").textContent="server unreachable"}}
 
+function paintRemoteEngines(){
+  const g=$("lremote");if(!g)return;const list=ENGINES.filter(e=>e.remote);
+  g.hidden=!list.length;g.innerHTML=list.map(e=>`<option value="${h(e.name)}">${h(e.name)}</option>`).join("")}
 async function refreshEngines(){try{ENGINES=(await J("/admin/engines")).engines||[]}catch(e){}}
 function engineOf(n){return ENGINES.find(e=>e.name===n)}
 function loadedEngines(){return ENGINES.filter(e=>e.loaded_model)}
@@ -879,7 +880,7 @@ function openLoad(id){
   $("rmanage").checked=!!(saved.manage_context||saved.reserve_tokens);
   manageToggle();
   $("lctx").value=PICK.context_length||32768;
-  $("lengine").value=PICK.loaded_on||"auto";
+  paintRemoteEngines();$("lengine").value=PICK.loaded_on||"auto";
   $("lthink").value="auto";
   $("loadmsg").textContent="";idCheck();openSheet("loadsheet")}
 

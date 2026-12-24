@@ -548,6 +548,10 @@ output."* The console's **Speed test** page runs it (`GET /admin/bench/prompt`,
 
 ## Part IV — The engines
 
+**Remote engine (optional).** Runs models on another computer's card over SSH. It exists
+only when `ADONIS_REMOTE_HOST` is set in `.env`; its name comes from `ADONIS_REMOTE_NAME`
+and `/admin/engines` marks it `"remote": true`. Settings: [INSTALL.md §7](INSTALL.md#7-configuration).
+
 | | SYCL (XMX) | Vulkan (Mesa) |
 |---|---|---|
 | prompt reading (prefill) | **4.9–6.0× faster** | — |

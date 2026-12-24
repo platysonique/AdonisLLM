@@ -97,6 +97,17 @@ class Settings(BaseSettings):
     # fall back to the two-copy path.
     kaimera_shared_weights: bool = True
 
+    # --- Remote machine (optional) ---------------------------------------
+    # Run models on another computer's card over SSH. Off until remote_host is
+    # set in .env; nothing about any particular machine ships in the code.
+    remote_host: str = ""                   # address or hostname; empty = no remote engine
+    remote_user: str = ""                   # SSH user; empty = whatever ssh picks
+    remote_name: str = "remote"             # what the machine is called in the console and API
+    remote_bin: str = "llama.cpp/build/bin/llama-server"   # under ~ on the remote
+    remote_models: str = "models/adonis"    # under ~ on the remote
+    remote_vulkan_device: str = "0"         # which Vulkan device on the remote
+    remote_ubatch: int = 512                # lower (e.g. 128) if an older card times out
+
     # --- Arc tuning defaults (overridden by dispatch profile at runtime) ---
     oneapi_setvars: str = "/opt/intel/oneapi/setvars.sh"
     oneapi_device_selector: str = "level_zero:gpu"  # pin to the Arc via Level-Zero

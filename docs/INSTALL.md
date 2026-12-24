@@ -125,6 +125,21 @@ Environment (prefix `ADONIS_`, e.g. in `.env`):
 | `ADONIS_HF_TOKEN` | — | HuggingFace token |
 | `ADONIS_ENGINE_PREFERENCE` | sycl,vulkan,… | auto-load order |
 
+**Using another computer's GPU (optional).** AdonisLLM can start llama.cpp on a second
+machine over SSH and use its card. Off by default. You need key-based SSH to that
+machine, `rsync` on both, and a Vulkan build of llama.cpp there. Put your own values in
+`.env` (git-ignored, never committed) and restart:
+
+| Var | Default | Meaning |
+|---|---|---|
+| `ADONIS_REMOTE_HOST` | — (off) | the other machine's address or hostname |
+| `ADONIS_REMOTE_USER` | — | SSH user there |
+| `ADONIS_REMOTE_NAME` | `remote` | its name in the console and API |
+| `ADONIS_REMOTE_BIN` | `llama.cpp/build/bin/llama-server` | llama-server, under `~` there |
+| `ADONIS_REMOTE_MODELS` | `models/adonis` | model folder, under `~` there |
+| `ADONIS_REMOTE_VULKAN_DEVICE` | `0` | which Vulkan device there |
+| `ADONIS_REMOTE_UBATCH` | `512` | use `128` if an older card drops out on long prompts |
+
 ## 8. Troubleshooting
 
 | Symptom | Cause / fix |
