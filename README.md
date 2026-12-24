@@ -68,7 +68,8 @@ should work but aren't verified).
 **Python.** `>=3.11` ([pyproject.toml](pyproject.toml) — this is the real
 floor the package enforces, not a suggestion).
 
-**Per-engine toolchain** (install only what you'll use — see
+**Full install** (AdonisLLM installs as one complete system, so set up the
+toolchain for every wired engine below — see
 [docs/INSTALL.md §1](docs/INSTALL.md#1-gpu-prerequisites) for the exact
 packages):
 | Engine | Needs |
