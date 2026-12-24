@@ -106,8 +106,8 @@ feeds `extra_paths` on every scan, and the Import copy pass.
 
 ## Phase 2 — Network models auto-surface
 
-Already true in miniature: remote's models appear on the Models page tagged
-`remote`, because remote is a registered remote engine whose files are scanned
+Already true in miniature: a remote machine's models appear on the Models page tagged
+with its name, because it is a registered remote engine whose files are scanned
 over SSH and location-tagged ([app.py] `_scan()` + `available_engines()`).
 
 **Generalise it:** any enrolled peer (Phase 3) is a remote engine too; its models
@@ -203,7 +203,7 @@ other, and the enrollment signing.
 answer rather than a question:
 - *Discovery:* mDNS/zeroconf for zero-config "they just see each other," with the
   subnet probe as the fallback when mDNS is blocked.
-- *Install transport:* plain `ssh`/`scp` first (already proven on remote);
+- *Install transport:* plain `ssh`/`scp` first (already proven on the remote engine);
   paramiko only if we need in-process control of the stream.
 - *What gets installed:* a thin `install.sh` the wizard uploads and runs, kept in
   the repo so it's auditable and versioned with the code.
@@ -314,7 +314,7 @@ API is one of those shared tools.
 
 0. Master account + crypto root.
 1. Model locations + Import (local).
-2. Peer model auto-surface (generalise remote).
+2. Peer model auto-surface (generalise the remote engine).
 3. Fleet install wizard (Debian/Linux) — link-to-Self + remote Scan/Import/Advanced.
 4. Encrypted model send/retrieve.
 5. Notifications bell + its open API, defined in the Starter ProSys and shared tools.

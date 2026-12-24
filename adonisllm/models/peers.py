@@ -1,7 +1,7 @@
 """Enrolled peer servers, and the models they hold — surfaced on the Models page.
 
 Phase 2 of the fleet: any AdonisLLM you enroll shows its models on this one's Models
-page, grouped under that machine's name — generalising how remote already appears,
+page, grouped under that machine's name — generalising how the remote engine's already appear,
 but with NOTHING hardwired to one person's network. A fresh install has an empty peer
 list, so this changes nothing until the owner enrols a peer (Remote Setup, Phase 3).
 

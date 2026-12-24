@@ -34,17 +34,27 @@ _ENGINE_FACTORIES: dict[str, type[Engine]] = {
     # more Kaimeras at once (his question 2026-12-19), each with its own ports and files
     "kaimera2": kaimera_copy(2),
     "kaimera3": kaimera_copy(3),
-    "remote": RemoteEngine,      # the other machine's card (his order 2026-12-19)
-    # more loads of the same engines (his words 2026-12-19); ports +100 here, +1 on remote
+    # more loads of the same engines (his words 2026-12-19); ports +100
     "llamacpp_sycl2": engine_copy(LlamaCppSyclEngine, 2, 100),
     "llamacpp_sycl3": engine_copy(LlamaCppSyclEngine, 3, 100),
     "llamacpp_vulkan2": engine_copy(LlamaCppVulkanEngine, 2, 100),
     "llamacpp_vulkan3": engine_copy(LlamaCppVulkanEngine, 3, 100),
     "llamacpp_cpu2": engine_copy(LlamaCppCpuEngine, 2, 100),
     "llamacpp_cpu3": engine_copy(LlamaCppCpuEngine, 3, 100),
-    "remote2": engine_copy(RemoteEngine, 2, 1),
-    "remote3": engine_copy(RemoteEngine, 3, 1),
 }
+
+# Another machine's card, only when one is configured (ADONIS_REMOTE_HOST). Ports +1 per copy.
+if get_settings().remote_host:
+    if RemoteEngine.name in _ENGINE_FACTORIES or RemoteEngine.name in ("", "auto"):
+        raise ValueError(f"ADONIS_REMOTE_NAME={RemoteEngine.name!r} is already an engine name")
+    _ENGINE_FACTORIES |= {e.name: e for e in (
+        RemoteEngine, engine_copy(RemoteEngine, 2, 1), engine_copy(RemoteEngine, 3, 1))}
+
+
+def is_remote(name: str) -> bool:
+    """True when this engine runs on another machine's card."""
+    return bool(getattr(_ENGINE_FACTORIES.get(name), "remote", False))
+
 
 # Live singletons (one instance per engine kind; each manages its own child).
 _INSTANCES: dict[str, Engine] = {}
@@ -110,6 +120,7 @@ def available_engines() -> list[dict]:
         eng = get_engine(name)
         out.append({
             "name": name,
+            "remote": is_remote(name),
             "available": eng.is_available(),
             "capabilities": eng.capabilities().__dict__,
             "loaded_model": eng.loaded_model,

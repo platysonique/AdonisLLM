@@ -67,7 +67,7 @@ class ModelInfo:
     fits_vram: bool | None = None
     recommended_engine: str = ""
     # Where the file is (his order 2026-12-19: «make sure that the models show their
-    # location in description before loading»): "this machine", "remote", or both.
+    # location in description before loading»): "this machine", the remote's name, or both.
     location: str = "this machine"
 
     def to_dict(self) -> dict:
