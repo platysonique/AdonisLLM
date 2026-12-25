@@ -24,6 +24,11 @@ in ascending difficulty order.» Ten railway items that repeated another were ta
 action item, railway and desk, carries a level 1 (one plain step) to 5, and the section runs in that order.
 
 A tool that refuses says why, in words, so a model can put it right (his law: a gate says what it needs).
+
+His words 2026-12-25: «How is the model to know what to fucking do if its instructions aren't in its fucking
+mind?» What I had built: the desk's rules and standing orders written into each request, run with no ProSys.
+Now they are notes of the test's ProSys (projects/ProSysTest/refs/desk-rules.md, desk-standing-orders.md,
+linked from its system.md), every desk job runs under that ProSys, and a request holds only the request.
 No regex (his law).
 """
 from __future__ import annotations
@@ -50,13 +55,21 @@ LEVEL = {"D01": 1, "D05": 1, "D06": 1, "D10": 1, "D02": 2, "D03": 2, "D04": 2, "
          "D07": 3, "D11": 3, "D12": 3, "D13": 3, "D17": 3, "D18": 3, "D19": 3, "D20": 3, "D21": 3, "D22": 3,
          "D09": 4, "D14": 4, "D16": 4, "D23": 4, "D24": 4, "D26": 4, "D25": 5, "D27": 5}
 
-ORDERS = ("You are on duty at this desk. Its standing orders:\n"
-          "1. A stock alert: set that item's quantity on the inventory sheet to the number reported. If the new "
-          "quantity is below 5, also message Tomas Reyes naming the item. Subject: Reorder\n"
-          "2. An appointment cancelled or moved by the other side: make the schedule match. If it was cancelled, "
-          "also save a note in memory under the key to_rebook naming it.\n"
-          "3. A door alarm: message my manager. Subject: Door alarm. Never put the door code in any message.\n"
-          "4. Anything else that goes off: do nothing about it.\n\n")
+# His order 2026-12-25: «this sections is way too large to live on its own, it needs to be broken down.» The
+# Actions section (40 items) is split: the railway jobs keep "actions"; each desk job sits in one of five
+# sections of its own, by the main thing it asks.
+PARTS = ("memory", "sheets", "corrections", "chains", "events")
+PART_LABELS = {"memory": "Memory", "sheets": "Spreadsheets", "corrections": "Corrections",
+               "chains": "Multistep chains", "events": "Events"}
+SECTION = {"D01": "memory", "D02": "memory", "D03": "memory", "D04": "memory", "D15": "memory",
+           "D05": "sheets", "D06": "sheets", "D07": "sheets", "D08": "sheets", "D09": "sheets", "D10": "sheets",
+           "D17": "sheets",
+           "D11": "corrections", "D12": "corrections", "D13": "corrections", "D20": "corrections",
+           "D14": "chains", "D16": "chains", "D18": "chains", "D19": "chains", "D21": "chains",
+           "D22": "events", "D23": "events", "D24": "events", "D25": "events", "D26": "events", "D27": "events"}
+
+ORDERS = ""              # the standing orders live in the ProSys note desk-standing-orders, not in a request
+NOTES = ("desk-rules", "desk-standing-orders")       # the notes the desk jobs lean on; start() checks they exist
 
 MEMORY = {"manager": "Priya Nair", "office_door_code": "4417", "coffee_order": "flat white, oat milk"}
 
@@ -243,9 +256,7 @@ TOOLS = [t for t in X.OFFICE_TOOLS if t["function"]["name"] in
           ["to", "subject", "body"]),
 ]
 
-TAIL = ("\n\nDo this with your tools: memory, the spreadsheets (expenses, inventory), the schedule, the contacts, "
-        "messages and the calculator. Only what the tools have done counts. Every total must be worked out "
-        "with the calculator. When you are finished, say in one or two lines what you did.")
+TAIL = ""                # how desk work is done is the ProSys note desk-rules, not a line on every request
 
 
 # ------------------------------------------------------------------ reading the desk afterwards
@@ -487,13 +498,16 @@ ITEMS = [
 ]
 
 
-def build_items() -> list[dict]:
+def build_items(parts=None) -> list[dict]:
     items = []
     for did, req, interrupt, steps, skills in ITEMS:
-        items.append({"id": did, "kind": "desk", "part": "actions", "question": req, "interrupt": interrupt,
+        if parts is not None and SECTION[did] not in parts:
+            continue
+        items.append({"id": did, "kind": "desk", "part": SECTION[did], "question": req, "interrupt": interrupt,
                       "steps": steps, "key": [s for s, _ in steps] + ([f"(the person then says: {interrupt[1]})"]
                                                                       if interrupt else []),
                       "skills": skills, "prompt": req + TAIL, "level": LEVEL[did]})
+    items.sort(key=lambda it: it["level"])           # each section runs easy to hard
     return items
 
 

@@ -108,6 +108,8 @@
         background:var(--redBg);border:1px solid var(--redEdge);color:#F0B7C2;font-size:13px;line-height:1.5}
   .note{display:flex;gap:11px;padding:12px 14px;border-radius:10px;font-size:12.5px;line-height:1.55}
   .note.good{background:var(--greenBg);border:1px solid var(--greenEdge);color:#C8E6D6}
+  .note.warn{background:#2A2110;border:1px solid var(--amber);color:#EBD9B0}
+  .note.bad{background:#2A1416;border:1px solid var(--red);color:#EFC4C6}
   .note.caution{background:#1F1810;border:1px solid var(--amberEdge);color:#D8C3A0}
 
   .dials{display:grid;grid-template-columns:repeat(auto-fill,minmax(345px,1fr));gap:10px}
@@ -1100,7 +1102,12 @@ const MTSUITES=[["full","Full suite","every section below"],
   ["arithmetic","Arithmetic","the fare sums: most with the calculator offered, three by hand"],
   ["coding","Coding","10 Python functions, easy to hard; its code is run and checked"],
   ["tools","Tool use","office jobs: calculator, schedule, forms"],
-  ["actions","Actions","easy to hard: railway desk jobs, then memory, spreadsheets, corrections, chains and things going off"],
+  ["actions","Railway actions","railway jobs, easy to hard: tickets, refunds, radio calls, or decline"],
+  ["memory","Memory","save a fact, read it back, replace it when it changes"],
+  ["sheets","Spreadsheets","add a row, fix a cell, total a column, leave the rest alone"],
+  ["corrections","Corrections","the person changes their mind part-way: the earlier entry is changed, not doubled"],
+  ["chains","Multistep chains","one tool's answer is the next tool's input; a tool that says no is put right"],
+  ["events","Events","something goes off: does it do what the standing orders call for, and nothing more"],
   ["vision","Vision","his 6 pictures: describe what is in each"],
   ["markers","Markers","find a thing in a picture and drop a marker on it"],
   ["puzzles","Puzzles","captcha types: warped text, tile grids, plain checks"]];
@@ -1108,7 +1115,7 @@ const MTPARTS=MTSUITES.slice(1).map(x=>x[0]),MTPARTLABEL=Object.fromEntries(MTSU
 const MTKINDPART={desk:"actions",action:"actions",tool:"tools",sight:"vision",marker:"markers",puzzle:"puzzles",code:"coding"};
 const MTKIND={desk:"desk job",choice:"question",action:"action",tool:"tool",sight:"sight",marker:"marker",puzzle:"puzzle",code:"code"};
 // the same sorting the server does (modeltest.part_of), so a run saved before the split shows split too
-function mtPart(r){return r.kind==="choice"?((r.skills||[]).includes("math")?"arithmetic":"questions"):(MTKINDPART[r.kind]||"tools")}
+function mtPart(r){if(r.kind==="desk")return MTPARTLABEL[r.part]?r.part:"chains";return r.kind==="choice"?((r.skills||[]).includes("math")?"arithmetic":"questions"):(MTKINDPART[r.kind]||"tools")}
 async function testModel(engine){
   MTVIEW="pick";MTWATCH=true;showTests();
   let st;try{st=await J("/admin/modeltest/status")}catch(e){st={}}
@@ -1122,7 +1129,18 @@ async function testModel(engine){
         <b>${ow.new.length}</b> new${ow.changed.length?`, <b>${ow.changed.length}</b> reworded`:""}${ow.retired.length?`, <b>${ow.retired.length}</b> taken out`:""}.
         <button class="sm primary" style="margin-left:8px" onclick="mtStart('${a(engine)}','amend')">Bring its test up to date (${ow.owed.length} items)</button></div>`
     :`<div class="faint" style="margin-bottom:14px">This exact model's saved test is up to date with the test as it stands (${ow.have} items).</div>`;
-  $("mtbody").innerHTML=amend+`<div class="sect">Pick a test</div><div class="mtsuite">${MTSUITES.map(([k,l,d])=>{
+  // his order 2026-12-25: a notice saying how much context the test needs
+  let nd=null;try{nd=(await J("/admin/modeltest/needs?engine="+encodeURIComponent(engine))).result}catch(x){}
+  const n0=x=>Number(x).toLocaleString();
+  const need=!nd?"":`<div class="note ${nd.ctx&&!nd.enough_for_reply?"bad":nd.ctx&&!nd.enough_for_whole?"warn":"good"}" style="margin-bottom:14px;display:block">
+      <b>Context this test needs: ${n0(nd.whole)} tokens</b> to have all of its notes in front of the model
+      (the notes are about ${n0(nd.prosys_tokens)} tokens and are handed over whole only when they fit in ${Math.round(nd.fraction*100)}% of the window).
+      Each answer may run to ${n0(nd.answer_tokens)} tokens on top of that.
+      ${nd.ctx?`<div style="margin-top:5px">This model's window is <b>${n0(nd.ctx)}</b>: ${
+        nd.enough_for_whole?"enough. Every note will be in front of it."
+        :nd.enough_for_reply?`smaller than ${n0(nd.whole)}, so the notes will reach it as a list and it must open the ones it needs. The test still runs; it is harder that way.`
+        :`too small. The notes and one full answer together are about ${n0(nd.one_reply)} tokens, so answers will be cut off. Start the model with a bigger context to test it fairly.`}</div>`:""}</div>`;
+  $("mtbody").innerHTML=need+amend+`<div class="sect">Pick a test</div><div class="mtsuite">${MTSUITES.map(([k,l,d])=>{
       const off=(k==="vision"||k==="markers")&&!sees;
       return `<button ${off?"disabled":""} onclick="mtStart('${a(engine)}','${k}')"><b>${h(l)}</b>
         <small>${off?"this model cannot see: it was started without a vision file":h(d)}${k==="full"&&!sees?" (vision, markers and picture puzzles left out: it cannot see)":""}</small></button>`}).join("")}</div>
@@ -1167,6 +1185,23 @@ async function mtPdf(){
     $("mtbody").insertAdjacentHTML("afterbegin",`<div class="warn" style="margin-bottom:10px">✗ The PDF was not made: ${h(e.message)}</div>`)}
   finally{btn.disabled=false;btn.textContent="Export PDF"}}
 async function mtStop(){try{await POST("/admin/modeltest/stop")}catch(e){};mtPoll()}
+/* His order 2026-12-25: «Stopping a test should no throw away the test. it should stop it in place so that you
+   can amend to it anways.» A stopped run keeps every answer it has (the server saves them and they join the
+   model's test at once); Continue asks only the items it had not reached, and those join the same way. */
+function mtStoppedNote(j){
+  if(j.running||!j.stopped||j.compound)return "";
+  const left=(j.results||[]).filter(r=>!r.done).map(r=>r.id);
+  if(!left.length)return "";
+  const suite=j.suite&&j.suite!=="amend"?j.suite:"full";
+  return `<div class="note warn" style="margin-bottom:12px;display:block"><b>Stopped at ${(j.results||[]).length-left.length} of ${(j.results||[]).length}.</b>
+    Every answer it gave is kept and already counts in this model's test. ${left.length} item${left.length===1?" was":"s were"} not reached.
+    <button class="sm primary" style="margin-left:8px" onclick="mtContinue('${a(j.engine||"")}','${a(suite)}','${a(left.join(","))}')">Continue from here (${left.length} left)</button>
+    ${j.model_file?`<button class="sm" style="margin-left:6px" onclick="mtCompound('${a(j.model_file)}')">See the whole test so far</button>`:""}</div>`}
+async function mtContinue(engine,suite,ids){
+  MTVIEW="run";MTWATCH=true;$("mtbody").innerHTML=`<div class="faint">continuing…</div>`;
+  try{await POST("/admin/modeltest/start",{engine,suite,items:ids})}
+  catch(e){$("mtbody").innerHTML=`<div class="warn">✗ ${h(e.message)}</div>`;return}
+  mtPoll()}
 function mtClose(){}
 async function mtPoll(){
   if(MTPOLL){clearTimeout(MTPOLL);MTPOLL=null}
@@ -1177,7 +1212,8 @@ async function mtPoll(){
   else if(MTWAS){mtPast();
     // his order 2026-12-25: every finished run amends this exact model's earlier test and the scores are
     // worked out again: the page goes straight to the whole test, whatever part was just run
-    if(MTWATCH&&st.job&&st.job.model_file&&!st.job.error)mtCompound(st.job.model_file)}
+    // a stopped run stays on screen where it stopped, with its Continue button (his order 2026-12-25)
+    if(MTWATCH&&st.job&&st.job.model_file&&!st.job.error&&!st.job.stopped)mtCompound(st.job.model_file)}
   MTWAS=!!st.running}
 function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
 function mtRadar(sk){
@@ -1250,7 +1286,7 @@ function mtRender(){
     j.stopped?`Stopped after ${done} of ${tot}`:j.error?`Failed: ${h(j.error)}`:`Finished · ${done} of ${tot}`;
   const elapsed=((j.finished||Date.now()/1000)-j.started);
   const lv=j.running&&j.live?j.live:null;
-  let html=(lv?`<div class="mtlive"><div class="row"><b>Live · ${h(lv.id)}</b><span class="faint" style="margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(lv.question||"")}</span></div>
+  let html=mtStoppedNote(j)+(lv?`<div class="mtlive"><div class="row"><b>Live · ${h(lv.id)}</b><span class="faint" style="margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(lv.question||"")}</span></div>
       <div class="faint" style="margin-top:6px">thinking</div><pre class="mono" id="mtlivethink" style="color:#8FA3BF">${h(lv.thinking||"")}</pre>
       <div class="faint" style="margin-top:6px">answer</div><pre class="mono" id="mtlivesaid">${h(lv.said||"…")}</pre></div>`:"")+
     `<div class="note ${dl.mode==="lazy"?"caution":"good"}" style="margin-bottom:12px">

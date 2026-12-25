@@ -1353,6 +1353,20 @@ def create_app() -> FastAPI:
         from ..brain import modeltest as _mt
         return {"result": _mt.compound(model_file, model)}
 
+    @app.get("/admin/modeltest/needs")
+    async def modeltest_needs(engine: str | None = None):
+        """How much context the test needs, and whether the loaded model has it (the notice on the Tests
+        page). No model call."""
+        from ..brain import modeltest as _mt
+        ctx = None
+        if engine:
+            try:
+                eng = get_engine(engine)
+                ctx = _loaded_ctx_for(eng) if eng.loaded_model else None
+            except KeyError:
+                ctx = None
+        return {"result": await run_in_threadpool(_mt.context_needed, ctx)}
+
     @app.get("/admin/modeltest/owed")
     async def modeltest_owed(engine: str):
         """What the loaded model's saved test is missing against the test as it stands now (his order
