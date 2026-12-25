@@ -11,7 +11,7 @@
 ![Platform](https://img.shields.io/badge/platform-Intel%20Arc-0071C5?style=for-the-badge)
 &nbsp;![API](https://img.shields.io/badge/API-OpenAI--compatible-412991?style=for-the-badge)
 &nbsp;![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge)
-&nbsp;![License](https://img.shields.io/badge/license-Proprietary-6e7781?style=for-the-badge)
+&nbsp;![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-3fb950?style=for-the-badge)
 
 <br>
 
@@ -24,7 +24,7 @@ can do, and find the one that fits what you're trying to do — then get to
 work. No separate app per model family, no reinstalling a different stack to
 try the next one: one server, any model, hit the ground running.
 
-© 2026 Adonis Carcamo. Proprietary — see [LICENSE](LICENSE).
+© 2026 Adonis Carcamo. Free for noncommercial use; commercial use needs a license — see [LICENSE](LICENSE).
 
 ---
 

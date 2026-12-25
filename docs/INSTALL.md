@@ -38,9 +38,10 @@ git clone https://github.com/platysonique/AdonisLLM.git
 cd AdonisLLM
 ```
 
-AdonisLLM is proprietary, source-visible software (see [LICENSE](../LICENSE)) —
-you may read and run it, but copying, modifying, or redistributing the source
-needs a separate written agreement with the owner.
+AdonisLLM is free for noncommercial use (see [LICENSE](../LICENSE)) — you may
+use, study, modify, and share it for personal, research, educational, and other
+noncommercial purposes. Commercial use requires a commercial license from the
+author.
 
 ## 3. Python environment
 
