@@ -937,9 +937,10 @@ def build_items(parts: set[str], vision: bool) -> list[dict]:
                           "picture": pic, "main": main, "main_label": label, "extras": extras,
                           "key": {"main": label, "extras": [lbl for lbl, _ in extras]},
                           "skills": ["sight"], "content": _with_picture(SIGHT_PROMPT, url)})
+    if "markers" in parts and vision:
         for mid, pic, target, boxes in MARKERS:
             url, (w, h) = _data_url("sight/" + pic)
-            items.append({"id": mid, "kind": "marker", "part": "vision", "question": f"Find {target} in {pic}",
+            items.append({"id": mid, "kind": "marker", "part": "markers", "question": f"Find {target} in {pic}",
                           "picture": pic, "target": target, "boxes": boxes, "size": [w, h],
                           "skills": ["pointing", "sight"], "content": _with_picture(marker_prompt(target, w, h), url)})
     if "puzzles" in parts:

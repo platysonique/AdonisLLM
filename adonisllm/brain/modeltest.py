@@ -31,6 +31,7 @@ from pathlib import Path
 
 from ..config import ROOT, get_settings
 from . import modeltest_bank as BANK
+from . import modeltest_code as K
 from . import modeltest_extra as X
 from . import projects as _projects
 from . import prompt_tools as _notes
@@ -60,13 +61,26 @@ LIVE_CHARS = 12000         # how much of the live thinking/words the page is sen
 
 # His suites (2026-12-20): «there should be a "full suite" "vision" "tool use" etc». Each part can run alone;
 # results are kept per item, so a part run later adds to what the model already has (compound()).
-PARTS = ("questions", "tools", "vision", "puzzles")
-SUITES = {"full": set(PARTS), "questions": {"questions"}, "tools": {"tools"}, "vision": {"vision"},
-          "puzzles": {"puzzles"}}
-SUITE_LABELS = {"full": "Full suite", "questions": "Questions", "tools": "Tool use", "vision": "Vision",
+# Each section stands on its own (his order 2026-12-25: «each section needs to be properly separated in the
+# testing page. there's still "grouped together" in the categories»). Before, the sums sat inside Questions,
+# the railway jobs and the office tools shared Tool use, and the marker items sat inside Vision.
+PARTS = ("questions", "arithmetic", "coding", "tools", "actions", "vision", "markers", "puzzles")
+SUITES = dict({"full": set(PARTS)}, **{p: {p} for p in PARTS})
+SUITE_LABELS = {"full": "Full suite", "questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding",
+                "tools": "Tool use", "actions": "Actions", "vision": "Vision", "markers": "Markers",
                 "puzzles": "Puzzles"}
-ALL_SKILLS = [s for s in BANK.SKILLS if s[0] != "format"] + X.EXTRA_SKILLS + [s for s in BANK.SKILLS
-                                                                              if s[0] == "format"]
+ALL_SKILLS = ([s for s in BANK.SKILLS if s[0] != "format"] + X.EXTRA_SKILLS + [K.SKILL]
+              + [s for s in BANK.SKILLS if s[0] == "format"])
+_KIND_PART = {"action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
+              "code": "coding"}
+
+
+def part_of(r: dict) -> str:
+    """The section an item belongs to, read from what the item is. A run saved before the sections were split
+    is sorted the same way, so its old results land in the right section too."""
+    if r.get("kind") == "choice":
+        return "arithmetic" if "math" in (r.get("skills") or []) else "questions"
+    return _KIND_PART.get(r.get("kind"), "tools")
 
 _JOB: dict | None = None
 _TASK: asyncio.Task | None = None
@@ -96,21 +110,30 @@ def delivery_mode(ctx: int) -> dict:
 def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) -> list[dict]:
     parts = set(PARTS) if parts is None else parts
     items = []
-    for cid, q, right, wrong, skills in (BANK.CHOICE if "questions" in parts else []):
+    for cid, q, right, wrong, skills in BANK.CHOICE:
+        part = part_of({"kind": "choice", "skills": skills})
+        if part not in parts:
+            continue
         opts = [right] + list(wrong)
         if cid in BANK.MODE_DEPENDENT:           # same eight options, the right one depends on delivery
             right = BANK.MODE_DEPENDENT[cid][mode]
         rnd = random.Random("adonisllm-modeltest-" + cid)
         rnd.shuffle(opts)
         letter = LETTERS[opts.index(right)]
-        text = q + "\n\n" + "\n".join(f"{LETTERS[i]}) {o}" for i, o in enumerate(opts)) + BANK.CHOICE_TAIL
-        items.append({"id": cid, "kind": "choice", "part": "questions", "question": q, "options": opts,
-                      "answer": letter, "right": right, "skills": skills, "prompt": text})
-    for aid, req, expected, skills in (BANK.ACTION if "tools" in parts else []):
-        items.append({"id": aid, "kind": "action", "part": "tools", "question": req,
+        offered = cid not in BANK.CHOICE_BY_HAND
+        text = (q + "\n\n" + "\n".join(f"{LETTERS[i]}) {o}" for i, o in enumerate(opts)) + BANK.CHOICE_TAIL
+                + (BANK.CALC_OFFERED if offered else BANK.CALC_WITHHELD))
+        items.append({"id": cid, "kind": "choice", "part": part, "question": q, "options": opts,
+                      "answer": letter, "right": right, "skills": skills, "prompt": text,
+                      "calculator": offered})
+    for aid, req, expected, skills in (BANK.ACTION if "actions" in parts else []):
+        items.append({"id": aid, "kind": "action", "part": "actions", "question": req,
                       "expected": [{"tool": t, "args": a} for t, a in expected],
                       "skills": skills, "prompt": req + BANK.ACTION_TAIL})
-    return [_with_limit(it) for it in items + X.build_items(parts, vision)]
+    code = K.build_items() if "coding" in parts else []
+    every = items + code + X.build_items(parts, vision)
+    every.sort(key=lambda it: PARTS.index(it["part"]))        # a run goes section by section (the sort keeps each section's own order)
+    return [_with_limit(it) for it in every]
 
 
 # His words 2026-12-20: «SO HOW THE FUCK IS IT SUPPOSED TO KNOW THAT IT NEEDS URGENC?» — the model was never
@@ -284,11 +307,17 @@ def summarize(job: dict) -> dict:
     ch_adj = (max(0.0, (ch_pct / 100 - chance) / (1 - chance)) * 100) if ch_pct is not None else None
     parts = {}
     for p in PARTS:
-        pr = [r for r in res if r.get("part", "questions" if r["kind"] == "choice" else "tools") == p]
-        tot = sum(1 for r in job["results"] if r.get("part", "questions" if r["kind"] == "choice" else "tools") == p)
+        pr = [r for r in res if part_of(r) == p]
+        tot = sum(1 for r in job["results"] if part_of(r) == p)
         if tot:
             parts[p] = {"label": SUITE_LABELS[p], "n": len(pr), "total": tot,
                         "pct": round(100 * sum(r["score"] for r in pr) / len(pr), 1) if pr else None}
+    # Arithmetic, read two ways (his order 2026-12-25): the sums asked with the calculator offered, and the
+    # few asked by hand. A run saved before the calculator was offered counts as by hand, which it was.
+    ar = [r for r in ch if part_of(r) == "arithmetic"]
+    hand = [r for r in ar if not r.get("calculator")]
+    calc = [r for r in ar if r.get("calculator")]
+    code = [r for r in res if r["kind"] == "code"]
     sight = [r for r in res if r["kind"] == "sight"]
     toolish = [r for r in res if r["kind"] in ("tool", "marker", "puzzle")]
     secs = [r["seconds"] for r in res if r.get("seconds") is not None]
@@ -318,6 +347,14 @@ def summarize(job: dict) -> dict:
         "max_tokens": MAX_TOKENS,
         "format_pct": round(100 * sum(r.get("format", 0.0) for r in res) / n, 1) if n else None,
         "parts": parts,
+        "by_hand_pct": round(100 * sum(r["score"] for r in hand) / len(hand), 1) if hand else None,
+        "by_hand_items": len(hand),
+        "with_calculator_pct": round(100 * sum(r["score"] for r in calc) / len(calc), 1) if calc else None,
+        "with_calculator_items": len(calc),
+        "calculator_used": sum(1 for r in ch if [x for x in (r.get("sums") or []) if not x.get("refused")]),
+        "calculator_offered": sum(1 for r in ch if r.get("calculator")),
+        "code_checks_passed": sum(r.get("passed") or 0 for r in code),
+        "code_checks_total": sum(r.get("checks_total") or 0 for r in code),
         "sight_points": [{"id": r["id"], "picture": r.get("picture"), "points": r.get("points"),
                           "main_seen": r.get("main_seen"), "flag": r.get("main_missed_but_saw")} for r in sight],
         "tools_reached": sum(1 for r in toolish if r.get("reached")), "tools_items": len(toolish),
@@ -481,24 +518,43 @@ def _text_of(msg: dict) -> str:
 
 async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
     messages = [{"role": "user", "content": item["prompt"]}]
+    # The calculator is offered on the questions, all but the few asked by hand (his order 2026-12-25). It is
+    # the same calculator, under the same rule, as on the railway jobs: a number typed into a sum must be a
+    # figure from the notes or the question, or an earlier result.
+    offered = bool(item.get("calculator"))
+    allowed = set(_notes.TOOL_NAMES) | ({"calculator"} if offered else set())
+    calc, sums = {"calc": []}, []
+    figures = X.note_figures(BANK.PROSYS) | X.figures_in(item["question"]) if offered else set()
     for _ in range(HELPER_ROUNDS + 1):
-        d = await _ask(client, model, messages)
+        d = await _ask(client, model, messages, [X.CALCULATOR] if offered else None)
         ch0 = (d.get("choices") or [{}])[0]
         msg = ch0.get("message") or {}
         tcs = [tc for tc in (msg.get("tool_calls") or [])
-               if ((tc.get("function") or {}).get("name") or "") in _notes.TOOL_NAMES]
+               if ((tc.get("function") or {}).get("name") or "") in allowed]
         if not tcs:
             break
-        # A note read that reaches the tester is really read, and the question is asked again with the note.
+        # A note read or a sum that reaches the tester is really carried out, and the question goes on with it.
         messages.append({"role": "assistant", "content": _text_of(msg) or "", "tool_calls": tcs})
         for tc in tcs:
             fn = tc.get("function") or {}
+            name = fn.get("name") or ""
             try:
                 args = json.loads(fn.get("arguments") or "{}") if isinstance(fn.get("arguments"), str) else (fn.get("arguments") or {})
+                if not isinstance(args, dict):
+                    args = {}
             except Exception:
                 args = {}
-            messages.append({"role": "tool", "tool_call_id": tc.get("id") or fn.get("name"), "name": fn.get("name"),
-                             "content": json.dumps(_notes.run(BANK.PROSYS, fn.get("name"), args))})
+            if name == "calculator":
+                typed = X.unknown_figures(args.get("expression", ""), figures, calc["calc"])
+                out = X.refused_figures(typed) if typed else X.run_office_tool(calc, "calculator", args)
+                sums.append({"expression": str(args.get("expression", "")), "result": out.get("result"),
+                             "refused": bool(out.get("refused")), "error": out.get("error")})
+            else:
+                out = _notes.run(BANK.PROSYS, name, args)
+            messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
+                             "content": json.dumps(out)})
+    rec["calculator"] = offered
+    rec["sums"] = sums
     rec["cut_off"] = ch0.get("finish_reason") == "length"
     text = _text_of(msg)
     if not text.strip():
@@ -734,7 +790,24 @@ async def _run_puzzle(client, model: str, item: dict, rec: dict) -> None:
                 "format": 1.0 if (out["calls"] and not out["malformed"] and not out["unknown"]) else 0.0})
 
 
-_RUNNERS = {"choice": _run_choice, "action": _run_action, "tool": _run_tool, "sight": _run_sight,
+async def _run_code(client, model: str, item: dict, rec: dict) -> None:
+    d = await _ask(client, model, [{"role": "user", "content": item["prompt"]}], project="none")
+    ch0 = (d.get("choices") or [{}])[0]
+    msg = ch0.get("message") or {}
+    text = _text_of(msg)
+    code = K.extract_code(text) if text.strip() else ""
+    if code.strip():
+        rec.update(await asyncio.to_thread(K.run_code, item, code))      # the code is really run
+    else:
+        rec.update({"score": 0.0, "why": "wrote no code", "checks": [], "passed": 0,
+                    "checks_total": len(item["checks"])})
+    rec.update({"code": code[-6000:], "reply": text[-4000:], "thinking": (msg.get("reasoning_content") or "")[-4000:],
+                "cut_off": ch0.get("finish_reason") == "length",
+                "completion_tokens": (d.get("usage") or {}).get("completion_tokens"),
+                "format": 1.0 if (code.strip() and "```" in text) else 0.0})
+
+
+_RUNNERS = {"code": _run_code, "choice": _run_choice, "action": _run_action, "tool": _run_tool, "sight": _run_sight,
             "marker": _run_marker, "puzzle": _run_puzzle}
 
 
@@ -819,9 +892,10 @@ def start(model: str, engine: str, ctx: int, model_file: str,
     _ENGINE = engine
     suite = suite if suite in SUITES else "full"
     parts = SUITES[suite]
-    if suite == "vision" and not vision:
-        raise RuntimeError("this model cannot see (no vision file was loaded with it), so it has no vision test")
-    if parts & {"questions", "tools"} and not _projects.get_project(BANK.PROSYS):
+    if suite in ("vision", "markers") and not vision:
+        raise RuntimeError("this model cannot see (no vision file was loaded with it), so it has no "
+                           f"{SUITE_LABELS[suite].lower()} test")
+    if parts & {"questions", "arithmetic", "actions"} and not _projects.get_project(BANK.PROSYS):
         raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing")
     mode = delivery_mode(ctx)
     items = build_items(mode["mode"], parts, vision)
@@ -852,7 +926,7 @@ def start(model: str, engine: str, ctx: int, model_file: str,
                          "right": it.get("right"), "expected": it.get("expected"), "picture": it.get("picture"),
                          "key": it.get("key") if it["kind"] != "choice" else None, "keys": it.get("keys"),
                          "check": it.get("check"), "target": it.get("target"), "boxes": it.get("boxes"),
-                         "size": it.get("size"), "done": False} for it in items]}
+                         "size": it.get("size"), "level": it.get("level"), "done": False} for it in items]}
     _JOB["summary"] = summarize(_JOB)
     _TASK = asyncio.get_running_loop().create_task(_run(_JOB, int(get_settings().port)))
     return status()
@@ -921,7 +995,7 @@ def compound(model_file: str | None = None, model: str | None = None) -> dict | 
     for started, name, d in runs:
         for r in d.get("results") or []:
             if r.get("done"):
-                r.setdefault("part", "questions" if r.get("kind") == "choice" else "tools")
+                r["part"] = part_of(r)
                 newest[r["id"]] = dict(r, run=name, run_started=started)
     last = runs[-1][2]
     job = {"results": list(newest.values())}
