@@ -466,8 +466,9 @@ def manifest(project: str, taken: set[str] | None = None) -> str:
     cats = categories(tools)
     if not cats:
         return ""
-    lines = ["TOOLS", "You have tools, listed here by category. Their full cards are NOT included here.",
-             "list_tools(category) shows a category's tools with their inputs; use_tool(name, inputs) runs one.", ""]
+    # his word for a group of tools is a drawer (2026-12-25): the model opens one to see what is in it
+    lines = ["TOOLS", "Your tools are kept in drawers, listed here. Their full cards are NOT included here.",
+             "list_tools(drawer) opens a drawer: its tools with their inputs. use_tool(name, inputs) runs one.", ""]
     for cat, ts in cats.items():
         lines.append(f"{cat}:")
         for t in ts:
@@ -484,10 +485,10 @@ def lazy_cards(project: str, taken: set[str] | None = None) -> list[dict]:
     return [
         {"type": "function", "function": {
             "name": "list_tools",
-            "description": "Show the tools in one category with what each does and the inputs it takes.",
+            "description": "Open one drawer of tools: what each tool in it does and the inputs it takes.",
             "parameters": {"type": "object", "properties": {
-                "category": {"type": "string", "enum": cats, "description": "one of the categories"}},
-                "required": ["category"]}}},
+                "drawer": {"type": "string", "enum": cats, "description": "one of the drawers"}},
+                "required": ["drawer"]}}},
         {"type": "function", "function": {
             "name": "use_tool",
             "description": f"Run one of your tools. Available: {', '.join(names)}.",
@@ -520,10 +521,10 @@ def run(project: str | None, name: str, args: dict) -> dict:
     tools = {t["name"]: t for t in (assigned(project) if project else [])}
     if name == "list_tools":
         cats = categories(list(tools.values()))
-        cat = str(args.get("category") or "").strip().lower()
+        cat = str(args.get("drawer") or args.get("category") or "").strip().lower()
         if cat not in cats:
-            return {"error": f"no category {cat!r}", "categories": sorted(cats)}
-        return {"category": cat, "tools": [{"name": t["name"], "does": t["description"], "inputs": t["inputs"],
+            return {"error": f"no drawer {cat!r}", "drawers": sorted(cats)}
+        return {"drawer": cat, "tools": [{"name": t["name"], "does": t["description"], "inputs": t["inputs"],
                                             "required": t["required"]} for t in cats[cat]]}
     if name == "use_tool":
         inner = args.get("inputs")
