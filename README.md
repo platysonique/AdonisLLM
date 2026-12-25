@@ -192,6 +192,40 @@ tabs: **Assigned** (what this ProSys's model is offered) and **Shared** (the she
 
 Your own tools live in `tools/` (shared) and `projects/<name>/tools/` (one ProSys's own).
 
+## Giving a local model a fair chance
+
+A local model reads everything you put in front of it, on every message, and has no way to skim. Text it
+does not need for the job at hand is not free: it makes the model slower and it makes it wrong more often.
+This is the single biggest thing a serious user can get right, so here is how AdonisLLM handles it and what
+to do about it.
+
+**What a model carries on every message.** A ProSys's starter page, plus every note it links with
+`[[name]]`, plus every note *those* link, is handed to the model whole on every message, as long as it all
+fits in a quarter of the model's context window. If it does not fit (or you tick **Lazy load** on the ProSys
+page), the model gets the starter and a list of note names instead, and opens the notes it needs.
+
+**What to do.**
+
+- **Link only what every job needs.** Rules, formats, the facts used all the time.
+- **Name long background without linking it.** Write "the procedures are in the note operations-manual"
+  with no brackets. The note stays out of the model's way and the model opens it when a question calls for
+  it. Manuals, histories, archives and long reference tables belong here.
+- **Keep instructions in the ProSys, not in the request.** A model follows what is in its notes far more
+  reliably than a rule tacked onto the end of a message.
+- **Give it a window that fits.** The Tests page shows how much context a test needs and whether the loaded
+  model has it. Each answer needs room on top of the notes.
+- **Do not hand it a pile of tools.** Tag your tools so they sort into drawers; a lazy-load ProSys then
+  hands the model a short list of drawers instead of every tool card (see Tools above).
+- **Read the map.** The ProSys page draws every note and its links. A long note hanging off the starter is a
+  note the model reads on every message.
+
+**What we measured on our own test.** The model test's ProSys was 7,214 words. The fare rules a ticket job
+needs were 456 of them. Two long background notes (a staff manual and a history, 2,195 words together,
+almost a third of everything) were linked, so a 9B model carried them on every ticket job, and one ticket
+took five minutes. Those two notes are there to test finding a fact in a long text; they had no business
+being in front of the model while it sold a ticket. If our own test can make that mistake, so can your
+ProSys.
+
 ## Coming soon
 
 Planned, not yet shipped — listed so you know where this is headed, not as
