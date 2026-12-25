@@ -23,6 +23,7 @@ No regex anywhere (his law): answers are read with str methods.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import random
@@ -32,6 +33,7 @@ from pathlib import Path
 from ..config import ROOT, get_settings
 from . import modeltest_bank as BANK
 from . import modeltest_code as K
+from . import modeltest_desk as D
 from . import modeltest_extra as X
 from . import projects as _projects
 from . import prompt_tools as _notes
@@ -65,13 +67,13 @@ LIVE_CHARS = 12000         # how much of the live thinking/words the page is sen
 # testing page. there's still "grouped together" in the categories»). Before, the sums sat inside Questions,
 # the railway jobs and the office tools shared Tool use, and the marker items sat inside Vision.
 PARTS = ("questions", "arithmetic", "coding", "tools", "actions", "vision", "markers", "puzzles")
-SUITES = dict({"full": set(PARTS)}, **{p: {p} for p in PARTS})
-SUITE_LABELS = {"full": "Full suite", "questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding",
+SUITES = dict({"full": set(PARTS), "amend": set(PARTS)}, **{p: {p} for p in PARTS})
+SUITE_LABELS = {"amend": "Brought up to date", "full": "Full suite", "questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding",
                 "tools": "Tool use", "actions": "Actions", "vision": "Vision", "markers": "Markers",
                 "puzzles": "Puzzles"}
-ALL_SKILLS = ([s for s in BANK.SKILLS if s[0] != "format"] + X.EXTRA_SKILLS + [K.SKILL]
+ALL_SKILLS = ([s for s in BANK.SKILLS if s[0] != "format"] + X.EXTRA_SKILLS + [K.SKILL] + D.SKILLS
               + [s for s in BANK.SKILLS if s[0] == "format"])
-_KIND_PART = {"action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
+_KIND_PART = {"desk": "actions", "action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
               "code": "coding"}
 
 
@@ -129,17 +131,92 @@ def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) 
     for aid, req, expected, skills in (BANK.ACTION if "actions" in parts else []):
         items.append({"id": aid, "kind": "action", "part": "actions", "question": req,
                       "expected": [{"tool": t, "args": a} for t, a in expected],
-                      "skills": skills, "prompt": req + BANK.ACTION_TAIL})
+                      "skills": skills, "prompt": req + BANK.ACTION_TAIL, "level": D.RAIL_LEVEL.get(aid, 3)})
+    if "actions" in parts:
+        # his order 2026-12-25: the section runs in ascending difficulty, the desk jobs beside the railway ones
+        acts = [it for it in items if it["part"] == "actions"] + D.build_items()
+        acts.sort(key=lambda it: it["level"])
+        items = [it for it in items if it["part"] != "actions"] + acts
     code = K.build_items() if "coding" in parts else []
     every = items + code + X.build_items(parts, vision)
     every.sort(key=lambda it: PARTS.index(it["part"]))        # a run goes section by section (the sort keeps each section's own order)
-    return [_with_limit(it) for it in every]
+    out = [_with_limit(it) for it in every]
+    for it in out:
+        it["fp"] = item_print(it)
+    return out
 
 
 # His words 2026-12-20: «SO HOW THE FUCK IS IT SUPPOSED TO KNOW THAT IT NEEDS URGENC?» — the model was never
 # told its reply is cut off at MAX_TOKENS. Every item's first message now says so, with the number.
 LIMIT_LINE = (f"\n\nLimit: each reply, thinking included, is cut off at {MAX_TOKENS:,} tokens. What comes after "
               f"the cut scores nothing, so answer well before it.")
+
+
+# ---------------------------------------------------------------- amending a model's earlier test
+# His order 2026-12-25: «plus the ability to automatically amend to a previous test taken by the model as long
+# as the exact model is matched. you'll have to find a fast clever way to do that.»
+# Two prints, both made without a model call:
+#   the model's print: its file's size and a hash of its first and last mebibyte. The same file matches
+#       wherever it sits and whatever it is called; another quantization or another build does not.
+#   an item's print: a hash of what the model is asked and what counts as right. An item that is new, or
+#       whose wording or key changed, has a print the model's saved results do not hold.
+# An amending run asks only the items whose print is missing; compound() then reads the whole test together.
+
+_PRINT_BYTES = 1 << 20
+
+
+def model_print(path: str) -> str | None:
+    try:
+        p = Path(path)
+        size = p.stat().st_size
+        hsh = hashlib.sha1(str(size).encode())
+        with p.open("rb") as f:
+            hsh.update(f.read(_PRINT_BYTES))
+            if size > 2 * _PRINT_BYTES:
+                f.seek(size - _PRINT_BYTES)
+                hsh.update(f.read(_PRINT_BYTES))
+        return hsh.hexdigest()[:20]
+    except OSError:
+        return None
+
+
+def item_print(it: dict) -> str:
+    asked = it.get("prompt") if isinstance(it.get("prompt"), str) else it.get("question")
+    body = json.dumps([it.get("kind"), asked, it.get("answer"), it.get("expected"), it.get("key"), it.get("keys"),
+                       it.get("check"), it.get("interrupt"), it.get("target"), it.get("picture")],
+                      sort_keys=True, default=str)
+    return hashlib.sha1(body.encode()).hexdigest()[:16]
+
+
+def _same_model(d: dict, model_file: str | None, mprint: str | None) -> bool:
+    """A saved run is of this exact model: its print matches. A run saved before prints were kept is matched
+    by its file path, the only thing it recorded."""
+    if d.get("model_print"):
+        return bool(mprint) and d["model_print"] == mprint
+    return bool(model_file) and d.get("model_file") == model_file
+
+
+def owed(model_file: str, mode: str, vision: bool, mprint: str | None = None) -> dict:
+    """What this exact model's saved test is missing against the test as it stands now."""
+    mprint = mprint or model_print(model_file)
+    items = build_items(mode, None, vision)
+    c = compound(model_file, mprint=mprint, keep_retired=True)
+    have = {r["id"]: r for r in (c or {}).get("results") or []}
+    new, changed = [], []
+    for it in items:
+        r = have.get(it["id"])
+        if r is None:
+            new.append(it["id"])
+        elif (r.get("fp") or "") != it["fp"] and (r.get("fp") or r.get("question") != it["question"]
+                                                  or r.get("kind") != it["kind"]
+                                                  or (it["kind"] == "choice" and "calculator" not in r)):
+            # a result with no print is compared by its question's words; an eight-option question answered
+            # before the calculator was offered on it (2026-12-25) was asked differently, so it is asked again
+            changed.append(it["id"])
+    now = {it["id"] for it in build_items(mode, None, True)}
+    return {"tested_before": bool(c), "runs": (c or {}).get("runs", 0), "have": len(have), "new": new,
+            "changed": changed, "retired": sorted(i for i in have if i not in now),
+            "owed": new + changed, "model_print": mprint}
 
 
 def _with_limit(it: dict) -> dict:
@@ -665,14 +742,15 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
                                                + (", and still made none)" if not calls else ")"))
 
 
-async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: str | None = None) -> dict:
+async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: str | None = None,
+                     rounds: int = OFFICE_ROUNDS) -> dict:
     """Ask, carry out every tool call for real with run_tool(name, args), answer it, ask again: up to
     OFFICE_ROUNDS. stop_on: a tool name after which the item is over (submit_answer, captcha_submit)."""
     messages = [{"role": "user", "content": first}]
     calls, malformed, unknown, toks, text, thinking = [], 0, 0, 0, "", ""
     known = {(t.get("function") or {}).get("name") for t in tools}
     cut = False
-    for _ in range(OFFICE_ROUNDS):
+    for _ in range(rounds):
         d = await _ask(client, model, messages, tools, project="none")
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
         ch0 = (d.get("choices") or [{}])[0]
@@ -727,6 +805,32 @@ async def _run_tool(client, model: str, item: dict, rec: dict) -> None:
     rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
                 "completion_tokens": out["tokens"], "cut_off": out["cut_off"],
                 "schedule_after": world["schedule"], "forms_sent": world["submitted"],
+                "format": 1.0 if (out["calls"] and not out["malformed"] and not out["unknown"]) else 0.0})
+    if not out["calls"]:
+        rec["why"] = _text_call(out["text"]) or rec["why"]
+
+
+async def _run_desk(client, model: str, item: dict, rec: dict) -> None:
+    """A multistep desk job (modeltest_desk.py): every call really changes the desk; the desk is read after."""
+    world = D.new_world()
+    said = {"done": False}
+
+    def run_tool(name, args):
+        out = D.run(world, name, args)
+        hit = item.get("interrupt")
+        # the person's correction, or something going off, arrives once: after the named tool has succeeded
+        if hit and not said["done"] and name == hit[0] and out.get("ok"):
+            said["done"] = True
+            out = dict(out, next=hit[1])
+        return out
+
+    out = await _tool_loop(client, model, item["prompt"], D.TOOLS, run_tool, rounds=D.ROUNDS)
+    rec.update(D.grade(item, world, out["calls"], out["text"]))
+    rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
+                "completion_tokens": out["tokens"], "cut_off": out["cut_off"], "level": item["level"],
+                "interrupted": bool(said["done"]), "interruption": (item.get("interrupt") or [None, None])[1],
+                "memory_after": world["memory"], "sheets_after": {k: v["rows"] for k, v in world["sheets"].items()},
+                "schedule_after": world["schedule"], "messages_sent": world["sent"],
                 "format": 1.0 if (out["calls"] and not out["malformed"] and not out["unknown"]) else 0.0})
     if not out["calls"]:
         rec["why"] = _text_call(out["text"]) or rec["why"]
@@ -807,7 +911,7 @@ async def _run_code(client, model: str, item: dict, rec: dict) -> None:
                 "format": 1.0 if (code.strip() and "```" in text) else 0.0})
 
 
-_RUNNERS = {"code": _run_code, "choice": _run_choice, "action": _run_action, "tool": _run_tool, "sight": _run_sight,
+_RUNNERS = {"desk": _run_desk, "code": _run_code, "choice": _run_choice, "action": _run_action, "tool": _run_tool, "sight": _run_sight,
             "marker": _run_marker, "puzzle": _run_puzzle}
 
 
@@ -899,6 +1003,14 @@ def start(model: str, engine: str, ctx: int, model_file: str,
         raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing")
     mode = delivery_mode(ctx)
     items = build_items(mode["mode"], parts, vision)
+    mprint = model_print(model_file)
+    if suite == "amend":
+        o = owed(model_file, mode["mode"], vision, mprint)
+        if not o["tested_before"]:
+            raise RuntimeError("this exact model has no saved test to bring up to date: run a test first")
+        if not o["owed"]:
+            raise RuntimeError("this model's test is already up to date: nothing in the test is new to it")
+        items_wanted = o["owed"]
     picked = pick_ids(items_wanted) if items_wanted else []
     if picked:
         have = {it["id"] for it in items}
@@ -913,7 +1025,7 @@ def start(model: str, engine: str, ctx: int, model_file: str,
         items = items[:max(1, int(count))]
     _SAMPLING = {k: v for k, v in (sampling or {}).items()
                  if k in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty")}
-    _JOB = {"model": model, "engine": engine, "model_file": model_file, "delivery": mode,
+    _JOB = {"model": model, "engine": engine, "model_file": model_file, "model_print": mprint, "delivery": mode,
             "suite": suite, "suite_label": SUITE_LABELS[suite] + (f" · {len(items)} picked" if (picked or count) else ""),
             "picked": picked or None, "count": int(count) if count else None, "not_found": missing or None,
             "vision": bool(vision), "live": None,
@@ -926,7 +1038,8 @@ def start(model: str, engine: str, ctx: int, model_file: str,
                          "right": it.get("right"), "expected": it.get("expected"), "picture": it.get("picture"),
                          "key": it.get("key") if it["kind"] != "choice" else None, "keys": it.get("keys"),
                          "check": it.get("check"), "target": it.get("target"), "boxes": it.get("boxes"),
-                         "size": it.get("size"), "level": it.get("level"), "done": False} for it in items]}
+                         "size": it.get("size"), "level": it.get("level"), "fp": it["fp"], "done": False}
+                        for it in items]}
     _JOB["summary"] = summarize(_JOB)
     _TASK = asyncio.get_running_loop().create_task(_run(_JOB, int(get_settings().port)))
     return status()
@@ -985,7 +1098,24 @@ def history() -> list[dict]:
     return out
 
 
-def compound(model_file: str | None = None, model: str | None = None) -> dict | None:
+def delete_run(file: str) -> dict:
+    """Delete one saved run for good (his order 2026-12-25: «there's also no way to delete previous tests from
+    the test list... we need a right click menu»). Only a run file of this folder, named exactly."""
+    name = str(file or "")
+    if not name.endswith(".json") or "/" in name or "\\" in name or name.startswith("."):
+        raise ValueError("that is not a saved run")
+    p = _dir() / name
+    if not p.is_file():
+        raise FileNotFoundError(f"no saved run {name!r}")
+    p.unlink()
+    global _JOB
+    if _JOB and not _JOB.get("running") and _JOB.get("saved") == name:
+        _JOB = None
+    return {"deleted": name}
+
+
+def compound(model_file: str | None = None, model: str | None = None, mprint: str | None = None,
+             keep_retired: bool = False) -> dict | None:
     """His order 2026-12-20: «each model's resuls saved and be compounded if i want to test on someting else
     later». Every run is already saved whole; this gathers ALL saved runs of one model file and keeps, for
     each item, its newest answered result. A part run later adds to what is there; a part run again replaces
@@ -996,7 +1126,9 @@ def compound(model_file: str | None = None, model: str | None = None) -> dict | 
             d = json.loads(f.read_text())
         except Exception:
             continue
-        if (model_file and d.get("model_file") == model_file) or (not model_file and model and d.get("model") == model):
+        if mprint is None and model_file:
+            mprint = model_print(model_file) or ""
+        if (model_file and _same_model(d, model_file, mprint)) or (not model_file and model and d.get("model") == model):
             runs.append((d.get("started") or 0, f.name, d))
     if not runs:
         return None
@@ -1008,11 +1140,19 @@ def compound(model_file: str | None = None, model: str | None = None) -> dict | 
                 r["part"] = part_of(r)
                 newest[r["id"]] = dict(r, run=name, run_started=started)
     last = runs[-1][2]
+    retired = []
+    if not keep_retired:
+        # an item taken out of the test since (his order 2026-12-25) leaves the whole-test reading; its
+        # result stays in the saved run it came from
+        now = {it["id"] for it in build_items((last.get("delivery") or {}).get("mode") or "eager", None, True)}
+        retired = sorted(i for i in newest if i not in now)
+        for i in retired:
+            newest.pop(i)
     job = {"results": list(newest.values())}
     parts_when = {}
     for r in newest.values():
         p = r["part"]
         parts_when[p] = max(parts_when.get(p, 0), r.get("run_started") or 0)
     return {"model": last.get("model"), "model_file": last.get("model_file"), "runs": len(runs),
-            "runs_files": [n for _, n, _ in runs], "parts_last_run": parts_when,
+            "runs_files": [n for _, n, _ in runs], "parts_last_run": parts_when, "retired": retired,
             "summary": summarize(job), "results": job["results"]}

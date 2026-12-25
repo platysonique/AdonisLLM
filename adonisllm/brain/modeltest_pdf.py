@@ -29,13 +29,13 @@ RUN_SECONDS = 90                   # LibreOffice that has not answered by then i
 RESULT_CHARS = 600                 # of one tool's answer shown beside its call (the sheet shows 240)
 
 GREEN, AMBER, RED, FAINT, LINE, PALE = "#1B7F45", "#A86A00", "#B3261E", "#667085", "#C9D0DA", "#EEF1F5"
-KINDS = {"choice": "question", "action": "action", "tool": "tool", "sight": "sight", "marker": "marker",
+KINDS = {"desk": "desk job", "choice": "question", "action": "action", "tool": "tool", "sight": "sight", "marker": "marker",
          "puzzle": "puzzle", "code": "code"}
 # each section on its own (his order 2026-12-25), in the same order as the Tests page
 PART_ORDER = ("questions", "arithmetic", "coding", "tools", "actions", "vision", "markers", "puzzles")
 PART_LABELS = {"questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding", "tools": "Tool use",
                "actions": "Actions", "vision": "Vision", "markers": "Markers", "puzzles": "Puzzles"}
-_KIND_PART = {"action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
+_KIND_PART = {"desk": "actions", "action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
               "code": "coding"}
 
 
@@ -391,6 +391,14 @@ def _detail(r: dict, thinking: bool) -> str:
         out += (f'<p><b style="color:{GREEN}">Seen:</b> {h(", ".join(r.get("extras_seen") or []) or "none")}<br>'
                 f'<span class="faint">Not mentioned: {h(", ".join(r.get("extras_missed") or []) or "none")}</span></p>')
         return out + _said(r, thinking)
+    if kind == "desk":
+        out = q + why
+        if r.get("interruption"):
+            out += (f'<p class="faint">Part-way through it was then told: {h(r["interruption"])}'
+                    f'{"" if r.get("interrupted") else " (it never got that far)"}</p>')
+        out += "".join(f'<p><b style="color:{GREEN if s.get("ok") else RED}">{"✓" if s.get("ok") else "✗"}</b> '
+                       f'{h(s.get("step"))}</p>' for s in r.get("steps") or [])
+        return out + _calls(r) + _said(r, thinking)
     if kind in ("marker", "puzzle", "tool"):
         out = q
         if r.get("picture"):
