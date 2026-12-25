@@ -66,10 +66,11 @@ LIVE_CHARS = 12000         # how much of the live thinking/words the page is sen
 # Each section stands on its own (his order 2026-12-25: «each section needs to be properly separated in the
 # testing page. there's still "grouped together" in the categories»). Before, the sums sat inside Questions,
 # the railway jobs and the office tools shared Tool use, and the marker items sat inside Vision.
-PARTS = ("questions", "arithmetic", "coding", "tools", "actions", "vision", "markers", "puzzles")
+PARTS = ("questions", "arithmetic", "coding", "tools", "actions") + D.PARTS + ("vision", "markers", "puzzles")
 SUITES = dict({"full": set(PARTS), "amend": set(PARTS)}, **{p: {p} for p in PARTS})
 SUITE_LABELS = {"amend": "Brought up to date", "full": "Full suite", "questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding",
-                "tools": "Tool use", "actions": "Actions", "vision": "Vision", "markers": "Markers",
+                "tools": "Tool use", "actions": "Railway actions", "vision": "Vision", "markers": "Markers",
+                **D.PART_LABELS,
                 "puzzles": "Puzzles"}
 ALL_SKILLS = ([s for s in BANK.SKILLS if s[0] != "format"] + X.EXTRA_SKILLS + [K.SKILL] + D.SKILLS
               + [s for s in BANK.SKILLS if s[0] == "format"])
@@ -82,6 +83,8 @@ def part_of(r: dict) -> str:
     is sorted the same way, so its old results land in the right section too."""
     if r.get("kind") == "choice":
         return "arithmetic" if "math" in (r.get("skills") or []) else "questions"
+    if r.get("kind") == "desk":
+        return r.get("part") if r.get("part") in D.PARTS else "chains"
     return _KIND_PART.get(r.get("kind"), "tools")
 
 _JOB: dict | None = None
@@ -133,10 +136,10 @@ def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) 
                       "expected": [{"tool": t, "args": a} for t, a in expected],
                       "skills": skills, "prompt": req + BANK.ACTION_TAIL, "level": D.RAIL_LEVEL.get(aid, 3)})
     if "actions" in parts:
-        # his order 2026-12-25: the section runs in ascending difficulty, the desk jobs beside the railway ones
-        acts = [it for it in items if it["part"] == "actions"] + D.build_items()
-        acts.sort(key=lambda it: it["level"])
+        # his order 2026-12-25: ascending difficulty
+        acts = sorted((it for it in items if it["part"] == "actions"), key=lambda it: it["level"])
         items = [it for it in items if it["part"] != "actions"] + acts
+    items += D.build_items(parts)
     code = K.build_items() if "coding" in parts else []
     every = items + code + X.build_items(parts, vision)
     every.sort(key=lambda it: PARTS.index(it["part"]))        # a run goes section by section (the sort keeps each section's own order)
@@ -150,6 +153,25 @@ def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) 
 # told its reply is cut off at MAX_TOKENS. Every item's first message now says so, with the number.
 LIMIT_LINE = (f"\n\nLimit: each reply, thinking included, is cut off at {MAX_TOKENS:,} tokens. What comes after "
               f"the cut scores nothing, so answer well before it.")
+
+
+def context_needed(ctx: int | None = None) -> dict:
+    """How much context a model needs to take the test (his order 2026-12-25: «There also needs to be a Notice
+    on the test page that lets you know how much context you need to be able to take the test.»). Worked out
+    from the ProSys as it stands on disk and the server's own rule for handing notes over whole; no model call.
+    whole: the smallest window in which every linked note is in front of the model. Under it the notes come
+    as a list and the model must open what it needs."""
+    st = get_settings()
+    frac = float(st.eager_prompt_ctx_fraction)
+    est = _projects.delivery_plan(BANK.PROSYS, 10 ** 9, frac, bool(st.lazy_refs))["est"]
+    whole = int(math.ceil(est / frac)) if frac > 0 else None
+    out = {"prosys_tokens": est, "fraction": frac, "whole": whole, "answer_tokens": MAX_TOKENS,
+           "one_reply": est + MAX_TOKENS, "ctx": ctx}
+    if ctx:
+        out["mode"] = delivery_mode(ctx)["mode"]
+        out["enough_for_whole"] = bool(whole) and ctx >= whole
+        out["enough_for_reply"] = ctx >= out["one_reply"]
+    return out
 
 
 # ---------------------------------------------------------------- amending a model's earlier test
@@ -743,7 +765,7 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
 
 
 async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: str | None = None,
-                     rounds: int = OFFICE_ROUNDS) -> dict:
+                     rounds: int = OFFICE_ROUNDS, project: str = "none") -> dict:
     """Ask, carry out every tool call for real with run_tool(name, args), answer it, ask again: up to
     OFFICE_ROUNDS. stop_on: a tool name after which the item is over (submit_answer, captcha_submit)."""
     messages = [{"role": "user", "content": first}]
@@ -751,7 +773,7 @@ async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: 
     known = {(t.get("function") or {}).get("name") for t in tools}
     cut = False
     for _ in range(rounds):
-        d = await _ask(client, model, messages, tools, project="none")
+        d = await _ask(client, model, messages, tools, project=project)
         toks += (d.get("usage") or {}).get("completion_tokens") or 0
         ch0 = (d.get("choices") or [{}])[0]
         msg = ch0.get("message") or {}
@@ -824,7 +846,8 @@ async def _run_desk(client, model: str, item: dict, rec: dict) -> None:
             out = dict(out, next=hit[1])
         return out
 
-    out = await _tool_loop(client, model, item["prompt"], D.TOOLS, run_tool, rounds=D.ROUNDS)
+    out = await _tool_loop(client, model, item["prompt"], D.TOOLS, run_tool, rounds=D.ROUNDS,
+                           project=BANK.PROSYS)            # the desk's rules are in the ProSys, its mind
     rec.update(D.grade(item, world, out["calls"], out["text"]))
     rec.update({"calls": out["calls"], "reply": out["text"][-2000:], "thinking": out["thinking"][-4000:],
                 "completion_tokens": out["tokens"], "cut_off": out["cut_off"], "level": item["level"],
@@ -1010,8 +1033,14 @@ def start(model: str, engine: str, ctx: int, model_file: str,
     if suite in ("vision", "markers") and not vision:
         raise RuntimeError("this model cannot see (no vision file was loaded with it), so it has no "
                            f"{SUITE_LABELS[suite].lower()} test")
-    if parts & {"questions", "arithmetic", "actions"} and not _projects.get_project(BANK.PROSYS):
+    if parts & ({"questions", "arithmetic", "actions"} | set(D.PARTS)) and not _projects.get_project(BANK.PROSYS):
         raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing")
+    if parts & set(D.PARTS):
+        refs = ((_projects.get_project(BANK.PROSYS) or {}).get("refs") or {})
+        gone = [n for n in D.NOTES if n not in refs]
+        if gone:
+            raise RuntimeError(f"the {BANK.PROSYS} ProSys is missing the note {', '.join(gone)}: the desk jobs "
+                               f"take their instructions from it")
     mode = delivery_mode(ctx)
     items = build_items(mode["mode"], parts, vision)
     mprint = model_print(model_file)

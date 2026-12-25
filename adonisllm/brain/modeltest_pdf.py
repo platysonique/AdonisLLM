@@ -32,9 +32,12 @@ GREEN, AMBER, RED, FAINT, LINE, PALE = "#1B7F45", "#A86A00", "#B3261E", "#667085
 KINDS = {"desk": "desk job", "choice": "question", "action": "action", "tool": "tool", "sight": "sight", "marker": "marker",
          "puzzle": "puzzle", "code": "code"}
 # each section on its own (his order 2026-12-25), in the same order as the Tests page
-PART_ORDER = ("questions", "arithmetic", "coding", "tools", "actions", "vision", "markers", "puzzles")
+PART_ORDER = ("questions", "arithmetic", "coding", "tools", "actions", "memory", "sheets", "corrections", "chains",
+              "events", "vision", "markers", "puzzles")
 PART_LABELS = {"questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding", "tools": "Tool use",
-               "actions": "Actions", "vision": "Vision", "markers": "Markers", "puzzles": "Puzzles"}
+               "actions": "Railway actions", "memory": "Memory", "sheets": "Spreadsheets",
+               "corrections": "Corrections", "chains": "Multistep chains", "events": "Events",
+               "vision": "Vision", "markers": "Markers", "puzzles": "Puzzles"}
 _KIND_PART = {"desk": "actions", "action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
               "code": "coding"}
 
@@ -43,6 +46,8 @@ def _part(r: dict) -> str:
     # the same sorting as modeltest.part_of, so a run saved before the split is reported split too
     if r.get("kind") == "choice":
         return "arithmetic" if "math" in (r.get("skills") or []) else "questions"
+    if r.get("kind") == "desk":
+        return r.get("part") if r.get("part") in PART_ORDER else "chains"
     return _KIND_PART.get(r.get("kind"), "tools")
 
 
