@@ -16,6 +16,28 @@ from .kaimera import KaimeraEngine, kaimera_copy
 from .remote import RemoteEngine
 from .placement import decide
 
+
+def _timings(eng) -> dict:
+    """The engine's own figures for its last turn. A both-halves engine (kaimera) reads with one half and
+    writes with the other, and kept neither on itself, so the speed test showed «reading 0.0s writing 0.0s»
+    and called the whole turn unaccounted (2026-12-25). Reading = what both halves read; writing = the
+    writing half's."""
+    own = getattr(eng, "last_timings", None)
+    if own:
+        return own
+    dec = getattr(getattr(eng, "_decode", None), "last_timings", None) or {}
+    pre = getattr(eng, "last_prefill_timings", None) or {}
+    if not dec and not pre:
+        return {}
+    out = dict(dec)
+    out["prompt_ms"] = (pre.get("prompt_ms") or 0) + (dec.get("prompt_ms") or 0)
+    out["prompt_n"] = (pre.get("prompt_n") or 0) + (dec.get("prompt_n") or 0)
+    out["cache_n"] = pre.get("cache_n") if pre.get("cache_n") is not None else dec.get("cache_n")
+    out["prompt_per_second"] = (pre.get("prompt_per_second") if (pre.get("prompt_n") or 0) > 1
+                                else dec.get("prompt_per_second"))
+    return out
+
+
 def engine_copy(cls: type[Engine], n: int, port_step: int) -> type[Engine]:
     """Engine number n of the same kind (his words 2026-12-19: «i want multiple loads of
     same engines damnit»). Everything an engine names after itself (child log, slot
@@ -143,9 +165,9 @@ def available_engines() -> list[dict]:
             "prosys": getattr(eng, "prosys", None) if eng.loaded_model else None,
             "prosys_by_name": getattr(eng, "prosys_by_name", None) if eng.loaded_model else None,
             # the child's own last timings -- what the speed test is made of
-            "last_prefill_tps": getattr(eng, "last_prefill_tps", None),
-            "last_decode_tps": getattr(eng, "last_decode_tps", None),
-            "last_timings": getattr(eng, "last_timings", None),
+            "last_prefill_tps": _timings(eng).get("prompt_per_second") or getattr(eng, "last_prefill_tps", None),
+            "last_decode_tps": _timings(eng).get("predicted_per_second") or getattr(eng, "last_decode_tps", None),
+            "last_timings": _timings(eng) or None,
             "memory_store": (getattr(eng, "memory_store", None)
                              if eng.loaded_model else None),
             # only meaningful while a model is actually up
