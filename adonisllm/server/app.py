@@ -1353,6 +1353,21 @@ def create_app() -> FastAPI:
         from ..brain import modeltest as _mt
         return {"result": _mt.compound(model_file, model)}
 
+    @app.get("/admin/modeltest/owed")
+    async def modeltest_owed(engine: str):
+        """What the loaded model's saved test is missing against the test as it stands now (his order
+        2026-12-25: amend a previous test when the exact model is matched). No model call."""
+        from ..brain import modeltest as _mt
+        from ..engines.router import engine_sees
+        try:
+            eng = get_engine(engine)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {engine!r}") from None
+        if not eng.loaded_model:
+            return {"result": None}
+        mode = _mt.delivery_mode(_loaded_ctx_for(eng))["mode"]
+        return {"result": await run_in_threadpool(_mt.owed, str(eng.loaded_model), mode, engine_sees(eng))}
+
     @app.get("/admin/modeltest/history")
     async def modeltest_history():
         from ..brain import modeltest as _mt
@@ -1366,6 +1381,17 @@ def create_app() -> FastAPI:
         if job is None:
             raise HTTPException(404, why)
         return {"result": job}
+
+    @app.delete("/admin/modeltest/run")
+    async def modeltest_delete_run(file: str):
+        """Delete one saved run, from the right-click menu of the Tests page's list."""
+        from ..brain import modeltest as _mt
+        try:
+            return _mt.delete_run(file)
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/admin/modeltest/pdf")
     async def modeltest_pdf(file: str | None = None, model_file: str | None = None, model: str | None = None,

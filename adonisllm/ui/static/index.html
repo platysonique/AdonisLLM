@@ -1099,13 +1099,13 @@ const MTSUITES=[["full","Full suite","every section below"],
   ["arithmetic","Arithmetic","the fare sums: most with the calculator offered, three by hand"],
   ["coding","Coding","10 Python functions, easy to hard; its code is run and checked"],
   ["tools","Tool use","office jobs: calculator, schedule, forms"],
-  ["actions","Actions","railway jobs: tickets, refunds, radio calls, or decline"],
+  ["actions","Actions","easy to hard: railway desk jobs, then memory, spreadsheets, corrections, chains and things going off"],
   ["vision","Vision","his 6 pictures: describe what is in each"],
   ["markers","Markers","find a thing in a picture and drop a marker on it"],
   ["puzzles","Puzzles","captcha types: warped text, tile grids, plain checks"]];
 const MTPARTS=MTSUITES.slice(1).map(x=>x[0]),MTPARTLABEL=Object.fromEntries(MTSUITES.map(x=>[x[0],x[1]]));
-const MTKINDPART={action:"actions",tool:"tools",sight:"vision",marker:"markers",puzzle:"puzzles",code:"coding"};
-const MTKIND={choice:"question",action:"action",tool:"tool",sight:"sight",marker:"marker",puzzle:"puzzle",code:"code"};
+const MTKINDPART={desk:"actions",action:"actions",tool:"tools",sight:"vision",marker:"markers",puzzle:"puzzles",code:"coding"};
+const MTKIND={desk:"desk job",choice:"question",action:"action",tool:"tool",sight:"sight",marker:"marker",puzzle:"puzzle",code:"code"};
 // the same sorting the server does (modeltest.part_of), so a run saved before the split shows split too
 function mtPart(r){return r.kind==="choice"?((r.skills||[]).includes("math")?"arithmetic":"questions"):(MTKINDPART[r.kind]||"tools")}
 async function testModel(engine){
@@ -1114,7 +1114,14 @@ async function testModel(engine){
   if(st.running){MT=st.job;MTVIEW="run";mtRender();mtPoll();return}
   const e=engineOf(engine)||{name:engine},sees=!!e.vision;
   $("mttitle").textContent=servingNames(e)||engine;$("mtstop").style.display="none";
-  $("mtbody").innerHTML=`<div class="sect">Pick a test</div><div class="mtsuite">${MTSUITES.map(([k,l,d])=>{
+  // his order 2026-12-25: a test this exact model already took is amended with only what is new to it
+  let ow=null;try{ow=(await J("/admin/modeltest/owed?engine="+encodeURIComponent(engine))).result}catch(x){}
+  const amend=!ow||!ow.tested_before?"":ow.owed.length
+    ?`<div class="note" style="margin-bottom:14px">This exact model has a saved test (${ow.have} items). The test has changed since:
+        <b>${ow.new.length}</b> new${ow.changed.length?`, <b>${ow.changed.length}</b> reworded`:""}${ow.retired.length?`, <b>${ow.retired.length}</b> taken out`:""}.
+        <button class="sm primary" style="margin-left:8px" onclick="mtStart('${a(engine)}','amend')">Bring its test up to date (${ow.owed.length} items)</button></div>`
+    :`<div class="faint" style="margin-bottom:14px">This exact model's saved test is up to date with the test as it stands (${ow.have} items).</div>`;
+  $("mtbody").innerHTML=amend+`<div class="sect">Pick a test</div><div class="mtsuite">${MTSUITES.map(([k,l,d])=>{
       const off=(k==="vision"||k==="markers")&&!sees;
       return `<button ${off?"disabled":""} onclick="mtStart('${a(engine)}','${k}')"><b>${h(l)}</b>
         <small>${off?"this model cannot see: it was started without a vision file":h(d)}${k==="full"&&!sees?" (vision, markers and picture puzzles left out: it cannot see)":""}</small></button>`}).join("")}</div>
@@ -1166,7 +1173,9 @@ async function mtPoll(){
   paintTestChip(st);
   if(MTWATCH){MT=st.job;MTVIEW="run";mtRender()}
   if(st.running)MTPOLL=setTimeout(mtPoll,TAB==="tests"&&MTWATCH?700:4000);
-  else if(MTWAS){mtPast()}
+  else if(MTWAS){mtPast();
+    // an amending run joins the model's earlier test: show the whole test together
+    if(MTWATCH&&st.job&&st.job.suite==="amend"&&!st.job.stopped)mtCompound(st.job.model_file)}
   MTWAS=!!st.running}
 function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
 function mtRadar(sk){
@@ -1201,6 +1210,11 @@ function mtDetail(r){
       <div><span class="faint">Not mentioned:</span> ${h((r.extras_missed||[]).join(", ")||"none")}</div>${mtWords(r)}${mtThink(r)}`}
   if(r.kind==="marker"){
     return `<div style="margin-bottom:6px">${h(r.question)}</div><div>${h(r.why||"")}</div>
+      <div class="sect" style="margin-top:6px">What it did</div>${mtCalls(r)}${mtWords(r)}${mtThink(r)}`}
+  if(r.kind==="desk"){
+    return `<div style="margin-bottom:6px;white-space:pre-wrap">${h(r.question)}</div><div>level ${h(r.level)} of 5 · ${h(r.why||"")}</div>
+      ${r.interruption?`<div class="faint" style="margin-top:4px">Part-way through it was then told: ${h(r.interruption)}${r.interrupted?"":" (it never got that far)"}</div>`:""}
+      <div class="sect" style="margin-top:6px">The steps, read off the desk afterwards</div>${(r.steps||[]).map(s=>`<div><span style="color:${s.ok?"var(--greenLt)":"var(--red)"}">${s.ok?"✓":"✗"}</span> ${h(s.step)}</div>`).join("")}
       <div class="sect" style="margin-top:6px">What it did</div>${mtCalls(r)}${mtWords(r)}${mtThink(r)}`}
   if(r.kind==="puzzle"||r.kind==="tool"){
     return `<div style="margin-bottom:6px">${h(r.question)}</div><div>${h(r.why||"")}</div>
@@ -3670,13 +3684,23 @@ function mtNew(){
 async function mtPast(){
   let runs=[];try{runs=(await J("/admin/modeltest/history")).runs||[]}catch(e){}
   $("mtpast").innerHTML=runs.map(r=>`<div class="fav" style="align-items:flex-start;padding:8px 9px;${MT&&MT.saved===r.file?"background:#17202E":""}"
-      onclick="mtOpenRun('${a(r.file)}')" title="open this run">
+      onclick="mtOpenRun('${a(r.file)}')" oncontextmenu="mtRunMenu(event,'${a(r.file)}','${a(short(r.model||""))} · ${a(r.suite||"")}')" title="open this run · right-click to delete">
       <b style="color:${mtColor(r.overall_pct)};min-width:42px">${r.overall_pct==null?"–":Math.round(r.overall_pct)+"%"}</b>
       <span style="min-width:0;flex:1 1 auto">
         <span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(short(r.model||""))}</span>
         <span class="faint" style="display:block;line-height:1.45">${h(r.suite||"")} · ${r.items_done??"?"} of ${r.items_total??"?"}${r.stopped?" · stopped":""}</span>
         <span class="faint">${r.started?h(new Date(r.started*1000).toLocaleString()):""}</span></span></div>`).join("")
     ||`<div class="faint">No saved runs yet.</div>`}
+// right-click on a saved run (his order 2026-12-25: «we need a right click menu»)
+function mtRunMenu(ev,file,label){
+  ev.preventDefault();
+  ctxOpen(ev.clientX,ev.clientY,`<div class="hd" style="max-width:260px">${h(label)}</div>
+    <div class="it" onclick="ctxClose();mtDeleteRun('${a(file)}')">Delete</div>`)}
+async function mtDeleteRun(file){
+  if(!confirm("Delete this saved test? This cannot be undone."))return;
+  try{await DEL("/admin/modeltest/run?file="+encodeURIComponent(file))}catch(e){return notice("Not deleted: "+e.message,true)}
+  if(MT&&MT.saved===file){MT=null;$("mtbody").innerHTML=`<div class="faint">That saved test was deleted.</div>`}
+  notice("Saved test deleted.");mtPast()}
 async function mtOpenRun(file){
   let job;try{job=(await J("/admin/modeltest/run?file="+encodeURIComponent(file))).result}
   catch(e){return notice("That run could not be opened: "+e.message,true)}

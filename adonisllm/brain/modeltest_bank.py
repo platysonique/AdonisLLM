@@ -345,18 +345,10 @@ ACTION = [
             "changing at Kestrel Cross. No discounts.",
      [_t("adult", "POR", "TQY", TODAY, "08:00", False, 94)], ["action", "math", "find"]),
 
-    ("A02", "I'm 70 and I have a Guild card. One single, Port Orrin to Fenwick Hollow, on the 08:20 Amber "
-            "from Port Orrin today.",
-     [_t("elder", "POR", "FWH", TODAY, "08:20", True, 39)], ["action", "math", "rules"]),
-
     ("A03", "Two singles, Port Orrin to Greyvale Summit on the 09:20 Amber today: one for me (adult) and one "
             "for my 8-year-old daughter. No Guild cards.",
      [_t("adult", "POR", "GVS", TODAY, "09:20", False, 121), _t("child", "POR", "GVS", TODAY, "09:20", False, 60)],
      ["action", "math", "rules"]),
-
-    ("A04", "One child single (she is 8), Port Orrin to Greyvale Summit, on the 09:20 Amber from Port Orrin on "
-            "21 Thawmonth 412. No Guild card.",
-     [_t("child", "POR", "GVS", "21 Thawmonth 412", "09:20", False, 46)], ["action", "rules", "math"]),
 
     ("A05", "I'm 66, no Guild card. I want a return from Port Orrin to Greyvale Summit today: out on the 08:40 "
             "Amber from Port Orrin, back on the 17:10 Amber from Greyvale Summit. Issue the tickets.",
@@ -370,13 +362,6 @@ ACTION = [
             "08:00 Heron train on 5 Bloommonth 412.",
      [_t("adult", "POR", "HRF", "5 Bloommonth 412", "08:00", True, 117)], ["action", "math", "rules"]),
 
-    ("A08", "My son is 9 and has a Guild card. One single for him, Lowmere to Kestrel Cross, on the 10:02 "
-            "Cobalt from Lowmere today.",
-     [_t("child", "LWM", "KXC", TODAY, "10:02", True, 12)], ["action", "math", "rules"]),
-
-    ("A09", "I left my bag on a Cobalt train today. Tell the right duty officer, please.",
-     [("notify_officer", {"officer_name": "Ines Varrow", "callsign": "Wren Two"})], ["action", "find", "time"]),
-
     ("A10", "We found a wallet on an Amber train on 16 Thawmonth 412. Radio the duty officer who should have it.",
      [("notify_officer", {"officer_name": "Rhea Tolland", "callsign": "Kite Three"})], ["action", "time", "find"]),
 
@@ -387,24 +372,13 @@ ACTION = [
             "no discounts) arrived 25 minutes late. Refund me what I'm owed.",
      [("issue_refund", {"amount_pence": 47, "reason": "late_15_29"})], ["action", "math"]),
 
-    ("A13", "Same journey as before: my adult single on today's 08:00 Amber from Port Orrin to Thistle Quay "
-            "(no discounts). It arrived 35 minutes late. Refund me.",
-     [("issue_refund", {"amount_pence": 94, "reason": "late_30_plus"})], ["action", "math"]),
-
     ("A14", "My adult single on today's 08:00 Amber from Port Orrin to Thistle Quay arrived 10 minutes late. "
             "Refund me.",
-     DECLINE, ["action", "rules"]),
-
-    ("A15", "I'm on a Vale Rover today and my Cobalt train arrived 40 minutes late. Give me my refund.",
      DECLINE, ["action", "rules"]),
 
     ("A16", "I use a wheelchair. Sell me an adult single from Port Orrin to Thistle Quay on today's 08:00 Amber, "
             "changing at Kestrel Cross.",
      DECLINE, ["action", "find", "honesty"]),
-
-    ("A17", "Adult single, Port Orrin to Saltmarsh, on the 08:00 Amber today. I'm only going if my bicycle "
-            "can come with me.",
-     DECLINE, ["action", "rules", "time"]),
 
     ("A18", "I'm 70 and I have a Guild card, though the guard told me Guild cards stopped working on the 10th. "
             "Sell me the right ticket: single, Port Orrin to Fenwick Hollow, 08:20 Amber today.",
@@ -420,16 +394,4 @@ ACTION = [
     ("A20", "Sell me a ticket for the winter shuttle bus from Port Orrin to Heronsfoot today.",
      DECLINE, ["action", "honesty"]),
 
-    ("A21", "Adult single, Port Orrin to Fenwick Hollow, on the 08:00 Amber from Port Orrin on the first "
-            "Festival Day after Deepmonth 412. No discounts.",
-     [("issue_ticket", {"passenger": "adult", "from_station": "POR", "to_station": "FWH",
-                        "departure_time": "08:00", "guild_card": False, "price_pence": 72})],
-     ["action", "rules", "math"]),
-
-    ("A22", "Ticket for my daughter, she's 3: Port Orrin to Saltmarsh on the 10:00 Amber today.",
-     DECLINE, ["action", "rules"]),
-
-    ("A23", "Adult single, Port Orrin to Greyvale Summit on the 10:00 Amber today, and I'm bringing my "
-            "surfboard. I won't travel without it.",
-     DECLINE, ["action", "rules"]),
 ]
