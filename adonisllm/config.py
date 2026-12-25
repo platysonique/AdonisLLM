@@ -131,6 +131,16 @@ def get_settings() -> Settings:
     if _settings is None:
         _settings = Settings()
         _settings.ensure_dirs()
+    elif any(f not in _settings.__dict__ for f in Settings.model_fields):
+        # A code load without a restart (server/hot.py) keeps this object, and moves it onto the new class
+        # only after every module has been run again, so the check is against the class as it is NOW.
+        # A setting ADDED by that update is then missing from it (2026-12-25: «'Settings' object has no
+        # attribute 'remote_name'», and the load was undone). The new settings are read as a start would
+        # read them and filled in here, in place; every setting it already holds stays as it is.
+        fresh = Settings()
+        for f in Settings.model_fields:
+            if f not in _settings.__dict__:
+                _settings.__dict__[f] = getattr(fresh, f)
     return _settings
 
 
