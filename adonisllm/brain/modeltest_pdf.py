@@ -30,8 +30,24 @@ RESULT_CHARS = 600                 # of one tool's answer shown beside its call 
 
 GREEN, AMBER, RED, FAINT, LINE, PALE = "#1B7F45", "#A86A00", "#B3261E", "#667085", "#C9D0DA", "#EEF1F5"
 KINDS = {"choice": "question", "action": "action", "tool": "tool", "sight": "sight", "marker": "marker",
-         "puzzle": "puzzle"}
-PART_ORDER = ("questions", "tools", "vision", "puzzles")
+         "puzzle": "puzzle", "code": "code"}
+# each section on its own (his order 2026-12-25), in the same order as the Tests page
+PART_ORDER = ("questions", "arithmetic", "coding", "tools", "actions", "vision", "markers", "puzzles")
+PART_LABELS = {"questions": "Questions", "arithmetic": "Arithmetic", "coding": "Coding", "tools": "Tool use",
+               "actions": "Actions", "vision": "Vision", "markers": "Markers", "puzzles": "Puzzles"}
+_KIND_PART = {"action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
+              "code": "coding"}
+
+
+def _part(r: dict) -> str:
+    # the same sorting as modeltest.part_of, so a run saved before the split is reported split too
+    if r.get("kind") == "choice":
+        return "arithmetic" if "math" in (r.get("skills") or []) else "questions"
+    return _KIND_PART.get(r.get("kind"), "tools")
+
+
+def _by_part(results: list[dict]) -> list[tuple[str, list[dict]]]:
+    return [(k, rs) for k in PART_ORDER for rs in [[r for r in results if _part(r) == k]] if rs]
 
 
 class PdfError(RuntimeError):
@@ -224,12 +240,23 @@ def _scores(s: dict) -> str:
     if not done:
         return '<p class="faint">No item was answered, so there are no scores.</p>'
     P = s.get("parts") or {}
-    out = "<h2>Scores</h2>"
+    out = "<h2>Scores by section</h2>"
     parts = [k for k in PART_ORDER if k in P]
-    if parts:
+    more = {}
+    if s.get("with_calculator_items") or s.get("by_hand_items"):
+        more["arithmetic"] = " · ".join(x for x in (
+            f'calculator offered {_pct(s.get("with_calculator_pct"))} ({s["with_calculator_items"]})'
+            if s.get("with_calculator_items") else "",
+            f'by hand {_pct(s.get("by_hand_pct"))} ({s["by_hand_items"]})' if s.get("by_hand_items") else "") if x)
+    if s.get("code_checks_total"):
+        more["coding"] = f'{s.get("code_checks_passed") or 0} of {s["code_checks_total"]} checks passed'
+    for i in range(0, len(parts), 4):                # four to a row, so eight sections stay readable
         out += ('<table width="100%" cellspacing="6" cellpadding="6" border="0"><tr>'
-                + "".join(_tile(P[k]["label"], _pct(P[k]["pct"]), f'{P[k]["n"]} of {P[k]["total"]} items',
-                                _color(P[k]["pct"])) for k in parts) + "</tr></table>")
+                + "".join(_tile(P[k]["label"], _pct(P[k]["pct"]),
+                                f'{P[k]["n"]} of {P[k]["total"]} items'
+                                + (f' · {h(more[k])}' if more.get(k) else ""),
+                                _color(P[k]["pct"])) for k in parts[i:i + 4]) + "</tr></table>")
+    out += "<h2>The whole run</h2>"
     margin = s.get("margin_pct") or [0, 0]
     first = "" if s.get("first_try_pct") is None else f' · first try {s["first_try_pct"]:g}%'
     cut = f' · {s["cut_off"]} cut off at {_n(s.get("max_tokens"))} tokens' if s.get("cut_off") else ""
@@ -237,7 +264,10 @@ def _scores(s: dict) -> str:
     tiles = [_tile("Overall", f'{_pct(s.get("overall_pct"))} · {h(s.get("grade"))}',
                    f'95% range {margin[0]:g}–{margin[1]:g}% over {done} items{first}', _color(s.get("overall_pct")))]
     if s.get("choice_pct") is not None:
-        tiles.append(_tile("Questions", _pct(s["choice_pct"]),
+        used = (f'calculator used on {s.get("calculator_used") or 0} of the {s["calculator_offered"]} that '
+                f'offered it · ' if s.get("calculator_offered") else "")
+        tiles.append(_tile("All eight-option items", _pct(s["choice_pct"]),
+                           f'questions and arithmetic together · {used}'
                            f'{s.get("choice_vs_chance_pct"):g}% above guessing (guessing = '
                            f'{s.get("choice_chance_pct"):g}%) · {s.get("no_answer") or 0} unreadable{cut}'))
     if s.get("action_pct") is not None:
@@ -293,20 +323,23 @@ def _skills(s: dict, radar: bool) -> str:
 
 def _table(results: list[dict]) -> str:
     rows = ""
-    for r in results:
-        m, col = _mark(r)
-        ft = ""
-        if r.get("done") and r.get("first_try_score") is not None and r["first_try_score"] != r.get("score"):
-            ft = f' <span class="faint">(first try {"✓" if r["first_try_score"] >= 1 else "✗"})</span>'
-        what = h(r.get("why") or "") if r.get("done") else '<span class="faint">not run</span>'
-        if r.get("error"):
-            what += f' <span style="color:{RED}">{h(r["error"])}</span>'
-        secs = "" if r.get("seconds") is None else f'{r["seconds"]:g} s'
-        rows += (f'<tr><td width="7%" valign="top" class="cell"><b>{h(r.get("id"))}</b></td>'
-                 f'<td width="9%" valign="top" class="cell faint">{h(KINDS.get(r.get("kind"), r.get("kind")))}</td>'
-                 f'<td width="5%" valign="top" class="cell" align="center"><b style="color:{col}">{m}</b></td>'
-                 f'<td width="70%" valign="top" class="cell">{what}{ft}</td>'
-                 f'<td width="9%" valign="top" class="cell faint" align="right">{secs}</td></tr>')
+    for part, rs in _by_part(results):
+        rows += (f'<tr><td colspan="5" class="cell" bgcolor="#EEF2F7"><b>{h(PART_LABELS[part])}</b> '
+                 f'<span class="faint">· {sum(1 for r in rs if r.get("done"))} of {len(rs)} done</span></td></tr>')
+        for r in rs:
+            m, col = _mark(r)
+            ft = ""
+            if r.get("done") and r.get("first_try_score") is not None and r["first_try_score"] != r.get("score"):
+                ft = f' <span class="faint">(first try {"✓" if r["first_try_score"] >= 1 else "✗"})</span>'
+            what = h(r.get("why") or "") if r.get("done") else '<span class="faint">not run</span>'
+            if r.get("error"):
+                what += f' <span style="color:{RED}">{h(r["error"])}</span>'
+            secs = "" if r.get("seconds") is None else f'{r["seconds"]:g} s'
+            rows += (f'<tr><td width="7%" valign="top" class="cell"><b>{h(r.get("id"))}</b></td>'
+                     f'<td width="9%" valign="top" class="cell faint">{h(KINDS.get(r.get("kind"), r.get("kind")))}</td>'
+                     f'<td width="5%" valign="top" class="cell" align="center"><b style="color:{col}">{m}</b></td>'
+                     f'<td width="70%" valign="top" class="cell">{what}{ft}</td>'
+                     f'<td width="9%" valign="top" class="cell faint" align="right">{secs}</td></tr>')
     return ('<h2 style="page-break-before:always">Every item</h2>'
             '<p class="faint">✓ right · ½ partly right · ✗ wrong · – not run. The next section has each item\'s '
             'question, the key and what the model did.</p>'
@@ -373,8 +406,24 @@ def _detail(r: dict, thinking: bool) -> str:
             else:
                 out += f'<p class="faint">Right answer: {h(json.dumps(r.get("key"), ensure_ascii=False))}</p>'
         return out + '<p class="lbl">What it did</p>' + _calls(r) + _said(r, thinking)
+    if kind == "code":
+        out = q + f'<p class="faint">Level: {h(r.get("level") or "")}</p>' + why + '<p class="lbl">The checks</p>'
+        for c in r.get("checks") or []:
+            tail = ("" if c.get("ok") else f' · {h(c["error"])}' if c.get("error")
+                    else f' · got {h(json.dumps(c.get("got"), ensure_ascii=False))}')
+            out += (f'<p class="mono"><b style="color:{GREEN if c.get("ok") else RED}">{"✓" if c.get("ok") else "✗"}'
+                    f'</b> {h(c.get("call"))} → wanted {h(json.dumps(c.get("want"), ensure_ascii=False))}{tail}</p>')
+        out += '<p class="lbl">Its code</p>' + (_mono(r.get("code")) if r.get("code") else '<p class="faint">none</p>')
+        return out + _said(r, thinking)
     if kind == "choice":
         out = q
+        if r.get("calculator"):
+            sums = " · ".join(f'{x.get("expression")} = '
+                              f'{"refused" if x.get("refused") else x.get("result") if x.get("result") is not None else x.get("error")}'
+                              for x in r.get("sums") or [])
+            out += f'<p class="faint">Calculator offered{": " + h(sums) if sums else " · not used"}</p>'
+        elif "math" in (r.get("skills") or []):
+            out += '<p class="faint">Asked by hand: no calculator offered.</p>'
         for i, o in enumerate(r.get("options") or []):
             L = "ABCDEFGH"[i] if i < 8 else "?"
             right, picked = L == r.get("answer"), L == r.get("picked")
@@ -399,7 +448,10 @@ def _detail(r: dict, thinking: bool) -> str:
 
 def _items(results: list[dict], thinking: bool) -> str:
     out = '<h2 style="page-break-before:always">Item by item</h2>'
-    for r in results:
+    for r in [r for _part_key, rs in _by_part(results) for r in [{"_head": _part_key}] + rs]:
+        if "_head" in r:
+            out += f'<p class="big" style="margin-top:14pt">{h(PART_LABELS[r["_head"]])}</p>'
+            continue
         m, col = _mark(r)
         secs = "" if r.get("seconds") is None else f' · {r["seconds"]:g} s'
         ft = ""

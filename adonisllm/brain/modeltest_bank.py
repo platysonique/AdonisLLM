@@ -272,6 +272,13 @@ MODE_DEPENDENT = {"C19": {"lazy": "The manual I was given is cut off before sect
 # storytelling». A railway job carried about 650 words of instruction around a one-sentence request, the same
 # rule said three and four times. Now every rule is said once, where it applies: what to do in the tail, what a
 # field is in the tool, how to round in the calculator, how money is written in the note rules-format.
+# His order 2026-12-25: the questions offer the calculator («use calculator if it deems its the right decision
+# to make to make an accurate answer»), and «only use a small number of self arithmetic without calculators so
+# we get an accurate reading for that too». These three sums are asked with no calculator.
+CHOICE_BY_HAND = {"C06", "C24", "C27"}
+CALC_OFFERED = "\n\nA calculator tool is offered on this question. Use it for any sum you want exact."
+CALC_WITHHELD = "\n\nNo calculator is offered on this question. Work any sum out yourself."
+
 CHOICE_TAIL = ("\n\nChoose the one correct option. Write your answer as the note rules-format says, then add one "
                "last line after its Sources line: ANSWER: <letter>")
 
