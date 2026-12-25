@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     # eager vs 1,452 lazy. Set False to restore full eager expansion.
     lazy_refs: bool = True
     lazy_ref_max_rounds: int = 6        # tool hops allowed before answering
+    tool_max_rounds: int = 30           # the same, for a ProSys with shelf tools: real work takes more hops
     # EAGER vs LAZY is decided by the PROJECT'S SIZE against the context the
     # model is actually running (operator rule 2026-09-15). It used to be
     # decided by how many nicknames a model happened to wear -- so adding a
