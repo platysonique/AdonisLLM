@@ -50,6 +50,8 @@ adonis.db-*
 !/projects/ProSysTest/
 !/projects/Getting Started/
 /data/
+# tools made on this machine for every ProSys (brain/shelf.py); the starter tools ship in adonisllm/tools/
+/tools/
 /model_prefs.json
 /aliases.json
 /stores/

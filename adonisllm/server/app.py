@@ -36,6 +36,7 @@ from ..models import vram_profile
 from . import logbuf
 from . import hot
 from ..brain import prompt_tools
+from ..brain import shelf as tool_shelf
 from ..brain import stores as memory_stores
 from ..brain import devices as fp_devices
 from ..brain import context_policy
@@ -1745,10 +1746,20 @@ def create_app() -> FastAPI:
 
     def _note_tool_names(req, project: str | None) -> set:
         """The note tools (list_prompt_refs / read_prompt_ref) this request really holds."""
-        if not (project and get_settings().lazy_refs):
+        # ... and the shelf tools the ProSys was handed for this request (brain/shelf.py). Both kinds run on
+        # THIS box, so the server answers them; a caller's own tools still go back to the caller.
+        if not project:
             return set()
         attached = {(t.get("function") or {}).get("name") for t in (req.tools or [])}
-        return {n for n in prompt_tools.TOOL_NAMES if n in attached}
+        names = ({n for n in prompt_tools.TOOL_NAMES if n in attached} if get_settings().lazy_refs else set())
+        return names | {n for n in (getattr(req, "_shelf_names", None) or ()) if n in attached}
+
+    def _server_rounds(req) -> int:
+        """How many times the model may ask the server for a note or a tool in one reply. Opening notes
+        takes a few; real work with tools (read, change, run, check) takes more."""
+        st = get_settings()
+        rounds = max(0, int(st.lazy_ref_max_rounds))
+        return max(rounds, int(st.tool_max_rounds)) if getattr(req, "_shelf_names", None) else rounds
 
     def _merge_calls(pieces: list) -> list:
         """Whole tool calls from the pieces a stream hands over (a call's arguments arrive in parts)."""
@@ -1771,10 +1782,13 @@ def create_app() -> FastAPI:
                 cur["function"]["arguments"] += arg
         return [out[k] for k in sorted(out)]
 
-    def _note_results(req, project, text: str, calls: list) -> None:
-        """Open the notes the model asked for and put its request and their text into the conversation."""
+    def _note_results(req, project, text: str, calls: list, names: set | None = None) -> None:
+        """Open the notes and run the shelf tools the model asked for, and put its request and their
+        results into the conversation. `names` is the caller's set of server-run tool names: a tool the
+        model has just made is added to it, so it can be used in the same reply."""
         from ..engines.base import ChatMessage
         req.messages.append(ChatMessage(role="assistant", content=text or "", tool_calls=calls))
+        made = False
         for c in calls:
             fn = c.get("function") or {}
             raw = fn.get("arguments") or "{}"
@@ -1783,10 +1797,24 @@ def create_app() -> FastAPI:
             except Exception:
                 args = {}
             nm = fn.get("name")
-            out = prompt_tools.run(project, nm, args)
+            if nm in prompt_tools.TOOL_NAMES:
+                out = prompt_tools.run(project, nm, args)
+            else:
+                out = tool_shelf.run(project, nm, args if isinstance(args, dict) else {})
+                made = made or "make_tool" in (nm, (args or {}).get("name") if isinstance(args, dict) else None)
+                _MODEL_LOG.info("· %s used tool %s%s", _label(req.model), nm,
+                                " — " + str(out.get("error"))[:160] if isinstance(out, dict) and out.get("error") else "")
             req.messages.append(ChatMessage(
                 role="tool", name=nm, tool_call_id=c.get("id", nm),
-                content=json.dumps(out)))
+                content=json.dumps(out, default=str)))
+        if made and not getattr(req, "_shelf_lazy", False):
+            # A tool made a moment ago is handed over now (a lazy ProSys reaches it through use_tool already).
+            have = {(t.get("function") or {}).get("name") for t in (req.tools or [])}
+            for card in tool_shelf.cards(project, lazy=False, taken=have):
+                req.tools = list(req.tools or []) + [card]
+                req._shelf_names.add(card["function"]["name"])
+                if names is not None:
+                    names.add(card["function"]["name"])
 
     _WORDS_NOW = ("Stop calling tools. Using only the tool results above, "
                   "tell me plainly what you did and what the outcome was. "
@@ -1844,7 +1872,7 @@ def create_app() -> FastAPI:
                     if (t.get("function") or {}).get("name") not in names]
             req.tools = kept or None
 
-        rounds = max(0, int(get_settings().lazy_ref_max_rounds))
+        rounds = _server_rounds(req)
         for _ in range(rounds):
             res = await engine.generate(req)
             calls = [c for c in (res.tool_calls or [])
@@ -1856,7 +1884,7 @@ def create_app() -> FastAPI:
             # the same turn (Visus's find_models, 2026-12-19) would otherwise sit
             # here with no answer and never reach the client; dropped, the model
             # asks it again after the note and that call goes back as normal.
-            _note_results(req, project, res.text or "", calls)
+            await run_in_threadpool(_note_results, req, project, res.text or "", calls, names)
 
         # Rounds exhausted and it is STILL asking for tools. Handing back now
         # produces an empty reply -- the model emits another tool call, there is
@@ -2562,7 +2590,7 @@ def create_app() -> FastAPI:
         # out to be a note request. Anything else (not streamed, or a fixed form) keeps the
         # rounds before the reply, and the answer those rounds already wrote is the one sent.
         _note_names = _note_tool_names(req, _project)
-        _note_rounds = max(0, int(get_settings().lazy_ref_max_rounds))
+        _note_rounds = _server_rounds(req)
         _notes_live = (bool(body.stream) and bool(_note_names) and _note_rounds > 0
                        and not any(f is not None for f in
                                    (req.response_format, req.json_schema, req.grammar)))
@@ -2711,7 +2739,8 @@ def create_app() -> FastAPI:
                     break
                 # The model asked for a note. Open it, and let it go on in the SAME reply. A
                 # caller's tool asked in the same breath is dropped, as before: it asks again.
-                _note_results(req, _project, "".join(_text), _notes)
+                # off the event loop: a tool may run a command that takes a while
+                await run_in_threadpool(_note_results, req, _project, "".join(_text), _notes, _note_names)
                 _MODEL_LOG.info("· %s opened %s", _label(req.model), ", ".join(
                     str((c.get("function") or {}).get("arguments") or "")[:60] for c in _notes))
                 _pass += 1
@@ -3002,6 +3031,78 @@ def create_app() -> FastAPI:
     @app.post("/admin/projects/{name}/notes/{ref}/unprotect")
     async def projects_note_unprotect(name: str, ref: str, body: dict = Body(...)):
         return await run_in_threadpool(_locks, prompt_projects.note_unprotect, name, ref, _pw(body))
+
+    # --- THE TOOL SHELF (his design 2026-12-21; brain/shelf.py): the Tools sidebar of the ProSys page.
+    def _shelf(fn, *args):
+        """One shelf action, its refusals said in words: 404 not there, 423 the vault is locked, 403 wrong
+        password, 400 anything else that was asked wrongly."""
+        try:
+            return fn(*args)
+        except FileNotFoundError as ex:
+            raise HTTPException(status_code=404, detail=str(ex)) from ex
+        except tool_shelf.VaultLocked as ex:
+            raise HTTPException(status_code=423, detail=str(ex)) from ex
+        except PermissionError as ex:
+            raise HTTPException(status_code=403, detail=str(ex)) from ex
+        except (ValueError, SyntaxError) as ex:
+            raise HTTPException(status_code=400, detail=f"{type(ex).__name__}: {ex}") from ex
+
+    def _shelf_project(name: str) -> str:
+        if not prompt_projects.get_project(name):
+            raise HTTPException(status_code=404, detail=f"there is no ProSys named {name!r}")
+        return name
+
+    @app.get("/admin/projects/{name}/tools")
+    async def projects_tools(name: str):
+        """Both tabs for one ProSys: Assigned (what its model is offered) and Shared (what everyone can
+        reach), with the vault's state and the tools by category."""
+        return await run_in_threadpool(_shelf, tool_shelf.view, _shelf_project(name))
+
+    @app.post("/admin/projects/{name}/tools/{tool}/assign")
+    async def projects_tool_assign(name: str, tool: str):
+        await run_in_threadpool(_shelf, tool_shelf.assign, _shelf_project(name), tool)
+        return await run_in_threadpool(_shelf, tool_shelf.view, name)
+
+    @app.post("/admin/projects/{name}/tools/{tool}/unassign")
+    async def projects_tool_unassign(name: str, tool: str):
+        await run_in_threadpool(_shelf, tool_shelf.unassign, _shelf_project(name), tool)
+        return await run_in_threadpool(_shelf, tool_shelf.view, name)
+
+    @app.post("/admin/projects/{name}/tools/{tool}/run")
+    async def projects_tool_run(name: str, tool: str, body: dict = Body(default={})):
+        """Run one of the ProSys's tools from the sidebar, exactly as its model would."""
+        return await run_in_threadpool(tool_shelf.run, _shelf_project(name), tool, (body or {}).get("inputs") or {})
+
+    @app.get("/admin/tools/{tool}")
+    async def tool_source(tool: str, project: str | None = None):
+        return await run_in_threadpool(_shelf, tool_shelf.source, project or None, tool)
+
+    @app.post("/admin/tools")
+    async def tool_write(body: dict = Body(...)):
+        """Make or change a tool file: a ProSys's own when `project` is given, else on the shared shelf."""
+        return await run_in_threadpool(_shelf, tool_shelf.write, str((body or {}).get("name") or ""),
+                                       str((body or {}).get("code") or ""), (body or {}).get("project") or None)
+
+    @app.delete("/admin/tools/{tool}")
+    async def tool_remove(tool: str, project: str | None = None):
+        return {"removed": await run_in_threadpool(_shelf, tool_shelf.remove, tool, project or None)}
+
+    @app.post("/admin/projects/{name}/vault/open")
+    async def projects_vault_open(name: str, body: dict = Body(...)):
+        return await run_in_threadpool(_shelf, tool_shelf.vault_open, name, str((body or {}).get("password") or ""))
+
+    @app.post("/admin/projects/{name}/vault/lock")
+    async def projects_vault_lock(name: str):
+        return _shelf(tool_shelf.vault_lock, _shelf_project(name))
+
+    @app.post("/admin/projects/{name}/vault/keys")
+    async def projects_vault_put(name: str, body: dict = Body(...)):
+        return _shelf(tool_shelf.vault_put, _shelf_project(name), str((body or {}).get("name") or ""),
+                      str((body or {}).get("value") or ""))
+
+    @app.delete("/admin/projects/{name}/vault/keys/{key}")
+    async def projects_vault_delete(name: str, key: str):
+        return _shelf(tool_shelf.vault_delete, _shelf_project(name), key)
 
     # --- REGISTERED DEVICES and the fingerprint keyhole (his order 2026-12-21, «BUILD AWAY»). The rules
     # are in brain/devices.py. Refused = 403 with the reason in words.
@@ -3552,6 +3653,8 @@ def create_app() -> FastAPI:
             sys_text = (proj or {}).get("system", "").strip()
             if sys_text:
                 from ..engines.base import ChatMessage
+                # the caller's own tools, read before the server adds any: a name the caller uses stays theirs
+                _client_tools = {(t.get("function") or {}).get("name") for t in (req.tools or [])}
                 # OPERATOR RULE (2026-09-10): "load the whole prompt system if
                 # it detects multiple model ids for itself."
                 #
@@ -3625,7 +3728,7 @@ def create_app() -> FastAPI:
                     content = sys_text
                     for name_ in core:
                         content = content.replace(f"[[{name_}]]", refs_[name_])
-                    content = prompt_tools.strip_links(content)
+                    content = prompt_tools.strip_links(tool_shelf.plain_links(content))
                     rest = set(refs_) - set(core)
                     man = prompt_tools.manifest(project, only=rest) if rest else ""
                     if man:
@@ -3679,6 +3782,21 @@ def create_app() -> FastAPI:
                             project, req.model, est, budget, frac_ * 100,
                             ", the project's own line" if _own is not None else "",
                             ctx_, len(set(exp_.used)), len(rest))
+                # THE TOOL SHELF (his design 2026-12-21, brain/shelf.py): the tools this ProSys is assigned are
+                # handed to its model. A ProSys with no tools is untouched. A lazy ProSys gets them by
+                # category with two tools (list_tools / use_tool); otherwise each tool is its own card.
+                try:
+                    content = tool_shelf.plain_links(content)
+                    _lazy_tools = plan_["mode"] == "lazy"
+                    _cards = tool_shelf.cards(project, lazy=_lazy_tools, taken=_client_tools)
+                    if _cards:
+                        if _lazy_tools:
+                            content = f"{content}\n\n{tool_shelf.manifest(project, _client_tools)}"
+                        req.tools = list(req.tools or []) + _cards
+                        req._shelf_names = {c["function"]["name"] for c in _cards}
+                        req._shelf_lazy = _lazy_tools
+                except Exception as _exc:            # a broken shelf never costs a turn
+                    logging.getLogger("adonisllm").warning("tools of project %r not handed over: %s", project, _exc)
                 req.messages.insert(0, ChatMessage(role="system", content=content))
 
     # --- rerank (Cohere/Jina convention) --------------------------------

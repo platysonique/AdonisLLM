@@ -260,6 +260,15 @@
   .chip select{border:none;background:transparent;padding:3px 4px;font-size:12.5px;font-weight:600;max-width:190px}
   .chip b{color:var(--fg);font-weight:600}
   .chip button{padding:3px 9px;font-size:12px}
+  /* the Tools sidebar of the ProSys page: it slides in from the right (his design 2026-12-21) */
+  .toolside{position:absolute;top:0;right:0;bottom:0;width:440px;max-width:92%;background:var(--panel);
+    border-left:1px solid var(--edge);box-shadow:-18px 0 40px rgba(0,0,0,.45);padding:16px 18px;overflow-y:auto;
+    transform:translateX(105%);transition:transform .26s cubic-bezier(.2,.8,.2,1);z-index:20}
+  .toolside.on{transform:translateX(0)}
+  @media (prefers-reduced-motion:reduce){.toolside{transition:none}}
+  .tool{border:1px solid var(--edge);border-radius:10px;background:var(--panel2);padding:10px 12px;margin-bottom:8px}
+  .tool .tg{display:inline-block;border-radius:20px;padding:1px 8px;font-size:10.5px;background:#1C2836;color:var(--dim);margin-left:5px}
+  .tool pre,.tool textarea{font-family:var(--mono);font-size:11.5px;white-space:pre-wrap;word-break:break-word}
   .tabs{display:flex;gap:4px}
   .tabs button{border:none;border-radius:8px;padding:6px 13px;font-size:13px}
   .tabs button.on{background:#17202E;color:var(--fg)}
@@ -371,7 +380,7 @@
         <span class="what">Standing instructions: one starter plus pieces that link to each other. Any number of models can use the same one.</span>
         <span style="margin-left:auto"></span>
         <button class="sm primary" onclick="newProSys()">＋ New ProSys</button></div>
-      <div style="flex:1 1 auto;min-height:0;display:flex">
+      <div style="flex:1 1 auto;min-height:0;display:flex;position:relative;overflow:hidden">
         <div class="sidecol" style="width:230px;flex:0 0 auto;border-right:1px solid var(--edge);padding:14px;overflow-y:auto">
           <input id="prosq" placeholder="find a ProSys" style="width:100%;padding:6px 10px;margin-bottom:10px" oninput="renderProList()">
           <div id="proslist"></div>
@@ -386,6 +395,7 @@
             </div>
             <button class="sm primary" onclick="useProSys()" title="put this ProSys on the running model now, without restarting it">Use on running model</button>
             <button class="sm" onclick="netAddHere()">＋ Add Ref here</button>
+            <button class="sm" id="toolsbtn" onclick="toolsToggle()" title="the tools this ProSys's model can use, and the shared shelf">Tools</button>
             <details class="mm"><summary>More ▾</summary><div class="mmpop">
               <button onclick="this.closest('details').removeAttribute('open');netArrange()" title="lay every note out under the note that leads to it">⤢ Auto arrange</button>
               <button class="sm" id="netundo" onclick="this.closest('details').removeAttribute('open');netUndoArrange()" style="display:none" title="put the notes back where they were before Auto arrange">Undo arrange</button>
@@ -411,6 +421,7 @@
         </div>
         <aside class="sidecol" style="width:360px;flex:0 0 auto;border-left:1px solid var(--edge);padding:18px;overflow-y:auto"
                id="netedit"></aside>
+        <aside id="toolside" class="toolside"></aside>
       </div>
     </div>
 
@@ -1403,7 +1414,144 @@ async function openProSys(name){
   try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){DOC=null}
   let lay={};try{lay=await J("/admin/projects/"+encodeURIComponent(name)+"/layout")}catch(e){}
   NET.pos=lay.pos||{};NET.zoom=lay.zoom||1;NET.hi=null;NET.prev=null;NET.sel="SYSTEM";
-  $("netwrap").scrollLeft=0;$("netwrap").scrollTop=0;renderProList();paintNet();loadLazy()}
+  $("netwrap").scrollLeft=0;$("netwrap").scrollTop=0;renderProList();paintNet();loadLazy();
+  TOOLOPEN={};if($("toolside").classList.contains("on"))toolsLoad()}
+
+
+/* THE TOOL SHELF (his design 2026-12-21): «when looking at your prosys web, youi'll have a button: tools. we
+   animate in a sidebar with two tabs, Assigned (to this project) and Shared (the ones everyone can reach).
+   we'll have a permanent first tool - "Vault"». The server side is brain/shelf.py. */
+let TOOLS=null,TOOLTAB="assigned",TOOLOPEN={},TOOLNEW=false;
+const toolsUrl=()=>proUrl()+"/tools";
+function toolsToggle(force){
+  const el=$("toolside"),on=force===undefined?!el.classList.contains("on"):force;
+  if(on&&!CURPRO)return notice("Open a ProSys first.",true);
+  el.classList.toggle("on",on);if(on){TOOLNEW=false;toolsLoad()}}
+async function toolsLoad(){
+  try{TOOLS=await J(toolsUrl())}catch(e){TOOLS=null;$("toolside").innerHTML=`<div class="warn">${h(e.message)}</div>`;return}
+  toolsPaint()}
+function toolsTab(t){TOOLTAB=t;TOOLNEW=false;toolsPaint()}
+function toolRow(t,tab){
+  const open=TOOLOPEN[t.name],isVault=t.name==="vault";
+  const tags=(t.tags||[]).map(g=>`<span class="tg">${h(g)}</span>`).join("");
+  const kind={starter:"comes with AdonisLLM",shared:"made on this machine, shared",own:"this ProSys's own"}[t.where]||t.where;
+  let btn="";
+  if(isVault)btn=`<span class="pill on">always here</span>`;
+  else if(tab==="shared")btn=t.assigned
+      ?`<button class="sm" onclick="toolAssign('${a(t.name)}',false)">Take away</button>`
+      :`<button class="sm primary" onclick="toolAssign('${a(t.name)}',true)">Assign</button>`;
+  else if(t.where!=="own")btn=`<button class="sm" onclick="toolAssign('${a(t.name)}',false)">Take away</button>`;
+  return `<div class="tool"><div class="row" style="gap:8px;align-items:center">
+      <b class="mono" style="cursor:pointer" onclick="toolOpen('${a(t.name)}')">${h(t.name)}</b>${tags}
+      <span style="margin-left:auto"></span>${btn}</div>
+    <div style="font-size:12.5px;margin-top:5px;line-height:1.45;color:${t.error?"var(--red)":"var(--fg)"}">${h(t.error?"This tool's file is broken: "+t.error:t.description)}</div>
+    <div class="faint" style="margin-top:4px;font-size:11.5px">${h(kind)}${Object.keys(t.inputs||{}).length?" · inputs: "+h(Object.keys(t.inputs).join(", ")):""}
+      · <a href="#" onclick="toolOpen('${a(t.name)}');return false">${open?"close":isVault?"open the vault":"code and try"}</a></div>
+    ${open?(isVault?vaultPanel():toolPanel(t)):""}</div>`}
+function toolPanel(t){
+  const o=TOOLOPEN[t.name]||{},mine=t.where!=="starter";
+  return `<div style="margin-top:9px">
+    <textarea id="tcode-${h(t.name)}" rows="12" style="width:100%" ${mine?"":"readonly"}>${h(o.code??"loading…")}</textarea>
+    <div class="row" style="gap:8px;margin-top:6px">
+      ${mine?`<button class="sm primary" onclick="toolSave('${a(t.name)}','${a(t.where)}')">Save</button>
+        <button class="sm danger" onclick="toolRemove('${a(t.name)}','${a(t.where)}')">Remove</button>`
+        :`<span class="faint">A starter tool is part of AdonisLLM. To change it, make a shared tool with the same name: yours wins.</span>`}</div>
+    <div class="sect" style="margin-top:10px">Try it</div>
+    <input id="tin-${h(t.name)}" placeholder='inputs, e.g. {"path": "~/notes.txt"}' style="width:100%;padding:6px 9px;margin-top:5px" class="mono">
+    <button class="sm" style="margin-top:6px" onclick="toolTry('${a(t.name)}')">Run</button>
+    ${o.out!==undefined?`<pre style="margin-top:7px;max-height:240px;overflow:auto">${h(o.out)}</pre>`:""}</div>`}
+function vaultPanel(){
+  const v=(TOOLS&&TOOLS.vault)||{state:"none",names:[]};
+  const names=(v.names||[]).map(n=>`<div class="row" style="padding:5px 0;border-bottom:1px solid var(--edge)"><span class="mono">${h(n)}</span>
+      <span class="faint">sealed</span><span style="margin-left:auto"></span>
+      ${v.state==="open"?`<button class="sm danger" onclick="vaultDel('${a(n)}')">Remove</button>`:""}</div>`).join("");
+  let body;
+  if(v.state==="none")body=`<div class="faint" style="line-height:1.5">This ProSys has no vault yet. Choose a password to make one. Keys are sealed with it and
+      no model ever sees a value: a tool is handed a key only while it runs.</div>
+    <input id="vpw" type="password" placeholder="a password for this vault" style="width:100%;padding:6px 9px;margin-top:7px" autocomplete="new-password">
+    <button class="sm primary" style="margin-top:6px" onclick="vaultOpen()">Make the vault</button>`;
+  else if(v.state==="locked")body=`${names||`<div class="faint">no keys yet</div>`}
+    <div class="warn" style="margin-top:8px">Locked: its password has not been given since the server started, so tools cannot use these keys yet.</div>
+    <input id="vpw" type="password" placeholder="the vault's password" style="width:100%;padding:6px 9px;margin-top:7px" autocomplete="current-password">
+    <button class="sm primary" style="margin-top:6px" onclick="vaultOpen()">Unlock</button>`;
+  else body=`${names||`<div class="faint">no keys yet</div>`}
+    <div class="row" style="gap:6px;margin-top:9px"><input id="vname" placeholder="name, e.g. weather_key" style="flex:1 1 0;min-width:0;padding:6px 9px" class="mono">
+      <input id="vval" type="password" placeholder="the key or password" style="flex:1 1 0;min-width:0;padding:6px 9px" autocomplete="off"></div>
+    <div class="row" style="gap:8px;margin-top:6px"><button class="sm primary" onclick="vaultPut()">Save key</button>
+      <button class="sm" onclick="vaultLock()">Lock the vault</button></div>
+    <div class="faint" style="margin-top:7px;line-height:1.5">A tool reads one with <span class="mono">vault.get("name")</span>.</div>`;
+  return `<div style="margin-top:9px">${body}</div>`}
+function toolsPaint(){
+  const T=TOOLS;if(!T)return;
+  const list=TOOLTAB==="assigned"?T.assigned:T.shared;
+  const cats=Object.entries(T.categories||{}).map(([c,ns])=>`<b>${h(c)}</b> ${h(ns.join(", "))}`).join(" · ");
+  $("toolside").innerHTML=`<div class="row" style="align-items:center;margin-bottom:10px">
+      <b style="font-family:var(--disp);font-size:16px">Tools</b><span class="faint" style="margin-left:8px">${h(CURPRO)}</span>
+      <span style="margin-left:auto"></span><button class="sm" onclick="toolsToggle(false)">Close</button></div>
+    <div class="tabs" style="margin-bottom:10px"><button class="${TOOLTAB==="assigned"?"on":""}" onclick="toolsTab('assigned')">Assigned (${T.assigned.length})</button>
+      <button class="${TOOLTAB==="shared"?"on":""}" onclick="toolsTab('shared')">Shared (${T.shared.length})</button></div>
+    <div class="faint" style="line-height:1.5;margin-bottom:10px">${TOOLTAB==="assigned"
+      ?"What this ProSys's model is offered. Its own tools are always here; a shared tool is here because a note names it, like <span class='mono'>[[tool:read_file]]</span>."
+      :"The shelf every ProSys can reach. Assign one and its name goes into this ProSys's first note."}</div>
+    ${(T.missing||[]).length?`<div class="warn" style="margin-bottom:10px">Named in a note but on no shelf: ${h(T.missing.join(", "))}</div>`:""}
+    ${TOOLTAB==="assigned"&&!T.assigned.length?`${toolRow((T.shared.find(t=>t.name==="vault")||{name:"vault",tags:["keys"],description:"Keys and logins for this ProSys's tools.",where:"starter",inputs:{}}),"assigned")}
+      <div class="faint" style="margin:8px 0 12px">No tools assigned yet. Pick some on the Shared tab, or make one below.</div>`:""}
+    ${list.map(t=>toolRow(t,TOOLTAB)).join("")}
+    ${TOOLTAB==="assigned"&&cats?`<div class="faint" style="margin:10px 0;line-height:1.6">By category (how a lazy ProSys hands them to the model): ${cats}</div>`:""}
+    ${TOOLNEW?`<div class="tool"><div class="sect">New tool</div>
+        <input id="tnname" placeholder="name, e.g. lunch_menu" style="width:100%;padding:6px 9px;margin-top:6px" class="mono" oninput="toolNewName()">
+        <textarea id="tncode" rows="12" style="width:100%;margin-top:6px">${h(toolTemplate("my_tool"))}</textarea>
+        <div class="row" style="gap:8px;margin-top:6px"><button class="sm primary" onclick="toolCreate()">Make it</button>
+          <button class="sm" onclick="TOOLNEW=false;toolsPaint()">Cancel</button>
+          <span class="faint">${TOOLTAB==="assigned"?"it will belong to this ProSys":"it goes on the shared shelf"}</span></div></div>`
+      :`<button class="sm" style="margin-top:6px" onclick="TOOLNEW=true;toolsPaint()">＋ New tool</button>`}
+    <div class="faint" style="margin-top:14px;line-height:1.55">A tool is one Python file with one function of the same name. A model with
+      <span class="mono">make_tool</span> assigned can build its own from chat.</div>`}
+function toolTemplate(n){return `"""What this tool does, in one plain sentence."""\nTAGS = ["other"]\n\n\ndef ${n}(text: str) -> dict:\n    """What this tool does, in one plain sentence.\n\n    text: what this input is\n    """\n    return {"result": text}\n`}
+// the starting code follows the name being typed, until the code itself has been changed
+function toolNewName(){const n=($("tnname").value||"my_tool").trim().toLowerCase().split(" ").join("_")||"my_tool",c=$("tncode");
+  if(c.value===toolTemplate(c.dataset.n||"my_tool")){c.value=toolTemplate(n);c.dataset.n=n}}
+async function toolAssign(name,on){
+  try{TOOLS=await POST(toolsUrl()+"/"+encodeURIComponent(name)+(on?"/assign":"/unassign"))}catch(e){return notice(e.message,true)}
+  try{DOC=await J(proUrl());paintNet()}catch(e){}
+  toolsPaint()}
+async function toolOpen(name){
+  if(TOOLOPEN[name]){delete TOOLOPEN[name];return toolsPaint()}
+  TOOLOPEN[name]={};toolsPaint();if(name==="vault")return;
+  try{const r=await J("/admin/tools/"+encodeURIComponent(name)+"?project="+encodeURIComponent(CURPRO));TOOLOPEN[name].code=r.code}
+  catch(e){TOOLOPEN[name].code="# "+e.message}
+  toolsPaint()}
+async function toolSave(name,where){
+  try{await POST("/admin/tools",{name,code:$("tcode-"+name).value,project:where==="own"?CURPRO:null})}catch(e){return notice("Not saved: "+e.message,true)}
+  delete TOOLOPEN[name];notice(name+" saved.");toolsLoad()}
+async function toolCreate(){
+  const name=$("tnname").value.trim();
+  try{const r=await POST("/admin/tools",{name,code:$("tncode").value,project:TOOLTAB==="assigned"?CURPRO:null});
+    TOOLNEW=false;notice(r.error?`${r.name} was saved but its file is broken: ${r.error}`:`${r.name} is ready.`,!!r.error)}
+  catch(e){return notice("Not made: "+e.message,true)}
+  toolsLoad()}
+async function toolRemove(name,where){
+  if(!confirm(`Remove the tool ${name}? Its file is kept beside it as ${name}.py.removed.`))return;
+  try{await DEL("/admin/tools/"+encodeURIComponent(name)+(where==="own"?"?project="+encodeURIComponent(CURPRO):""))}catch(e){return notice(e.message,true)}
+  delete TOOLOPEN[name];toolsLoad()}
+async function toolTry(name){
+  let inputs={};const raw=$("tin-"+name).value.trim();
+  if(raw){try{inputs=JSON.parse(raw)}catch(e){return notice("The inputs are not valid JSON.",true)}}
+  TOOLOPEN[name].out="running…";toolsPaint();
+  try{TOOLOPEN[name].out=JSON.stringify(await POST(toolsUrl()+"/"+encodeURIComponent(name)+"/run",{inputs}),null,1)}
+  catch(e){TOOLOPEN[name].out="✗ "+e.message}
+  toolsPaint()}
+async function vaultOpen(){
+  try{TOOLS.vault=await POST(proUrl()+"/vault/open",{password:$("vpw").value})}catch(e){return notice(e.message,true)}
+  toolsPaint()}
+async function vaultLock(){try{TOOLS.vault=await POST(proUrl()+"/vault/lock")}catch(e){return notice(e.message,true)}toolsPaint()}
+async function vaultPut(){
+  try{TOOLS.vault=await POST(proUrl()+"/vault/keys",{name:$("vname").value.trim(),value:$("vval").value})}catch(e){return notice(e.message,true)}
+  toolsPaint()}
+async function vaultDel(n){
+  if(!confirm(`Remove the key ${n} from this vault? This cannot be undone.`))return;
+  try{TOOLS.vault=await DEL(proUrl()+"/vault/keys/"+encodeURIComponent(n))}catch(e){return notice(e.message,true)}
+  toolsPaint()}
 
 /* LAZY LOAD, per ProSys (his order 2026-12-21: «an option to each prosys web that is a toggle - lazy load»).
    The box has three looks: ticked = on, empty = off, a dash = never set (the server decides by size). */

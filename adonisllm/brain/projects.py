@@ -427,7 +427,9 @@ def map_web(project: str) -> dict:
             by_name[name] = spoken
         else:
             unreachable.append(name)
-    dead = sorted({t for info in notes.values() for t in info["links_to"] if t not in notes})
+    # [[tool:name]] assigns a shelf tool (brain/shelf.py); it is not a note, so it is not a dead link
+    dead = sorted({t for info in notes.values() for t in info["links_to"]
+                   if t not in notes and not t.startswith("tool:")})
     return {"notes": notes, "unreachable": sorted(unreachable), "named_not_linked": by_name,
             "dead_links": dead, "count": len(proj.get("refs") or {})}
 

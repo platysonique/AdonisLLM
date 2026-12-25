@@ -172,13 +172,31 @@ engine of your choice, chat, build a ProSys, and watch it run.
 `auto` walks the preference chain with capability rules first, VRAM guard
 always, and falls through runtime failures with the reason reported.
 
+## Tools
+
+A loaded model can *do* things, not just talk. On the ProSys page, **Tools** slides in a sidebar with two
+tabs: **Assigned** (what this ProSys's model is offered) and **Shared** (the shelf every ProSys can reach).
+
+- A tool is one Python file with one function of the same name. Its card — name, what it does, its inputs —
+  is written from the function itself.
+- A ProSys is given a shared tool by naming it in a note, the way it links a note: `[[tool:read_file]]`.
+- **Starter tools:** `vault`, `read_file`, `write_file`, `list_folder`, `search_files`, `run_command`,
+  `read_page`, `time_now`, `calculator`, `make_tool`.
+- **Vault** is the permanent first tool: a ProSys's keys and logins, sealed with a password. A model sees key
+  names, never values; a tool is handed a key only while it runs.
+- **`make_tool`** lets the model build its own tools from chat. A tool it makes is real and usable at once.
+- Tools carry tags; a lazy-loaded ProSys hands them to the model by category, with two tools
+  (`list_tools`, `use_tool`) instead of one card each.
+- Tools run on the server with the machine's full reach. Assign `run_command` and `make_tool` only to a
+  ProSys you would trust with a terminal.
+
+Your own tools live in `tools/` (shared) and `projects/<name>/tools/` (one ProSys's own).
+
 ## Coming soon
 
 Planned, not yet shipped — listed so you know where this is headed, not as
 things that work today:
 
-- **Starter tools** — a small built-in tool shelf any ProSys can draw from, so a
-  loaded model can *do* things, not just talk, straight away.
 - **Browser driver** — the model goes online straight away. AdonisLLM will ship
   with the RZBrowse bridge + extension (Chrome-family browsers) so a loaded
   model can navigate and act on the web.
