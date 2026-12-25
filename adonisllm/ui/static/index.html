@@ -1513,7 +1513,7 @@ function toolsPaint(){
     ${TOOLTAB==="assigned"&&!T.assigned.length?`${toolRow((T.shared.find(t=>t.name==="vault")||{name:"vault",tags:["keys"],description:"Keys and logins for this ProSys's tools.",where:"starter",inputs:{}}),"assigned")}
       <div class="faint" style="margin:8px 0 12px">No tools assigned yet. Pick some on the Shared tab, or make one below.</div>`:""}
     ${list.map(t=>toolRow(t,TOOLTAB)).join("")}
-    ${TOOLTAB==="assigned"&&cats?`<div class="faint" style="margin:10px 0;line-height:1.6">By category (how a lazy ProSys hands them to the model): ${cats}</div>`:""}
+    ${TOOLTAB==="assigned"&&cats?`<div class="faint" style="margin:10px 0;line-height:1.6">Drawers (sorted by each tool's tags; a lazy-load ProSys hands the model the drawers, not the tools): ${cats}</div>`:""}
     ${TOOLNEW?`<div class="tool"><div class="sect">New tool</div>
         <input id="tnname" placeholder="name, e.g. lunch_menu" style="width:100%;padding:6px 9px;margin-top:6px" class="mono" oninput="toolNewName()">
         <textarea id="tncode" rows="12" style="width:100%;margin-top:6px">${h(toolTemplate("my_tool"))}</textarea>

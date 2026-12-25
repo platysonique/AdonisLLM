@@ -20,6 +20,28 @@ A ProSys is given a shared tool by naming it in a note, the same way it links a 
 
 **Building a tool in chat.** When someone asks for something no tool does yet ("check the school lunch menu every morning"), write it with `make_tool`: give it a name and the whole Python file. By default it belongs to this ProSys; say shared to put it on the shelf for all of them. Then use it straight away to check it works, and tell the person plainly what it does.
 
-**Tags and categories.** A tool can carry tags (`TAGS = ["web"]`). When a ProSys is set to lazy load, its tools reach the model as a short list by category with two tools — `list_tools` to look inside a category and `use_tool` to run one — so a small model is not buried under a pile of cards.
+**Drawers.** A drawer is a group of tools that belong together: the web tools, the file tools, the time tools. Drawers exist so a model is not handed a pile. Instead of thirty tool cards in front of it on every message, it sees a short list of drawers with one line per tool, opens the drawer it needs, and only then sees that drawer's tools in full.
+
+- **When drawers are used.** When the ProSys has **Lazy load** switched on (the tick box on the ProSys page), or when the model's memory is too small to hold everything at once. With Lazy load off and room to spare, every assigned tool is simply handed over whole and there are no drawers to open.
+- **How you (the model) use them.** You are given two tools in place of all the others: `list_tools` opens a drawer and shows each tool in it with its inputs, and `use_tool` runs one by name with its inputs. Open the drawer first; do not guess a tool's inputs from its one-line summary.
+
+**How to build a drawer.** Nobody builds a drawer by hand. A drawer is made from the tags written in the tool files, one line near the top of each:
+
+`TAGS = ["web"]`
+
+That tool now sits in the **web** drawer. Give two tools the same tag and they share a drawer. To start a new drawer, write a new tag on a tool: `TAGS = ["school"]` makes a **school** drawer the moment that tool is assigned. To move a tool to another drawer, change its tag. A drawer with no tools left in it is gone.
+
+**The automated tool sorting.** The sorting is done for you every time, from the tags, with nothing to press:
+
+- Only the tools **assigned** to this ProSys are sorted. A tool on the Shared shelf that this ProSys has not been given is in none of its drawers.
+- A tool with several tags (`TAGS = ["web", "school"]`) sits in each of those drawers.
+- A tool with no tags sits in a drawer called **other**.
+- Drawers are listed in alphabetical order.
+- A tool whose file is broken is left out until it is fixed.
+- The **Vault** is always there once a ProSys has any tool, in its own **keys** drawer.
+
+The Tools sidebar shows the result at the bottom of the Assigned tab under **Drawers**, so the person can see exactly what their model will be handed. The starter tools come already tagged: **basics** (`calculator`, `time_now`), **building** (`make_tool`), **files** (`list_folder`, `read_file`, `search_files`, `write_file`), **keys** (`vault`), **system** (`run_command`), **web** (`read_page`).
+
+When you make a tool with `make_tool`, put a `TAGS` line in it so it lands in the right drawer. If the person asks for several tools for one purpose, give them all the same tag so they arrive together.
 
 **Keys.** If a tool needs a login or an API key, the person saves it in the Vault (Tools, then Vault) under a name, and the tool reads it with `vault.get("that_name")`. Never ask the person to paste a key into the chat.
