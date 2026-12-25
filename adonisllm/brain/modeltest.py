@@ -932,6 +932,14 @@ def start(model: str, engine: str, ctx: int, model_file: str,
     return status()
 
 
+def _split(job: dict) -> dict:
+    """A finished run scored before the sections were split (2026-12-25) is scored again, split, for showing.
+    The saved file is not written; the items and their marks are untouched."""
+    if job.get("results") and "by_hand_items" not in (job.get("summary") or {}):
+        job["summary"] = summarize(job)
+    return job
+
+
 def stop() -> dict:
     if _JOB and _JOB.get("running"):
         _JOB["stop"] = True
@@ -943,6 +951,8 @@ def stop() -> dict:
 def status() -> dict:
     if not _JOB:
         return {"running": False, "job": None}
+    if not _JOB.get("running"):
+        _split(_JOB)
     return {"running": bool(_JOB.get("running")), "job": {k: v for k, v in _JOB.items() if k != "items"}}
 
 
@@ -955,7 +965,7 @@ def latest(model: str | None = None) -> dict | None:
             continue
         if model is None or d.get("model") == model or d.get("model_file") == model:
             d["saved"] = f.name
-            return d
+            return _split(d)
     return None
 
 
