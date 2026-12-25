@@ -752,9 +752,13 @@ class KaimeraEngine(Engine):
                     # how much the SYCL child actually read: with the slot's prefix already
                     # in the cache this is the new tail only — the number that proves a flip
                     try:
-                        self.last_prefill_n = int((r.json().get("timings") or {}).get("prompt_n") or 0)
+                        # the reading half's own figures for this turn, kept whole: the speed test's
+                        # "reading" is made of them (they were read for one number and dropped)
+                        self.last_prefill_timings = r.json().get("timings") or {}
+                        self.last_prefill_n = int(self.last_prefill_timings.get("prompt_n") or 0)
                     except Exception:
                         self.last_prefill_n = None
+                        self.last_prefill_timings = None
                     await self._slot_action(self._prefill, sid, "save", client, fname)
                 await self._slot_action(self._decode, sid, "restore", client, fname)
                 break

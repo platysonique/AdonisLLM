@@ -492,7 +492,7 @@
 
         <div id="bnums" class="row" style="margin-top:14px;gap:12px;align-items:stretch"></div>
         <div id="bchartwrap" class="card" style="margin-top:14px;display:none">
-          <div class="row"><span class="sect">Words per second, as it writes</span>
+          <div class="row"><span class="sect">Tokens per second, as it writes</span>
             <span id="bchartnote" class="faint" style="margin-left:auto"></span></div>
           <div id="bchart" style="display:flex;align-items:flex-end;gap:2px;height:130px;margin-top:12px"></div>
         </div>
@@ -3233,7 +3233,7 @@ async function oneRun(prompt,eng,n,total){
   if(BSTD&&prompt===BSTD.prompt)msgs.push({role:"system",content:BSTD.system});
   msgs.push({role:"user",content:prompt});
   BABORT=new AbortController();
-  const bars=[];let first=null,toks=0,full="",last=performance.now();
+  const bars=[];let first=null,toks=0,full="",said="",last=performance.now();
   const t0=performance.now();
   $("bchartwrap").style.display="block";
   $("bchartnote").textContent=`run ${n} of ${total} — writing…`;
@@ -3258,7 +3258,7 @@ async function oneRun(prompt,eng,n,total){
         const txt=d.content||d.reasoning_content||"";
         if(!txt)continue;
         if(first===null)first=(performance.now()-t0)/1000;
-        toks++;full+=(d.content||"");
+        toks++;full+=(d.content||"");said+=txt;
         const now=performance.now(),gap=(now-last)/1000;last=now;
         if(gap>0)bars.push(1/gap);
         if(toks%8===0)paintChart(bars);
@@ -3266,15 +3266,22 @@ async function oneRun(prompt,eng,n,total){
     paintChart(bars);
     const wall=(performance.now()-t0)/1000;
     $("bchartnote").textContent=`run ${n} of ${total} — done`;
-    return {n,wall,ttft:first||0,toks:(usage&&usage.completion_tokens)||toks,
+    // Both speeds (his order 2026-12-25: «its should read both for clarity»). The number shown as "words/s"
+    // was the engine's TOKEN count all along; words are now counted from what it actually wrote.
+    const words=wordCount(said);
+    return {n,wall,ttft:first||0,toks:(usage&&usage.completion_tokens)||toks,words,
             prompt_toks:(usage&&usage.prompt_tokens)||null,
             rate:((usage&&usage.completion_tokens)||toks)/Math.max(wall-(first||0),0.001),
+            wrate:words/Math.max(wall-(first||0),0.001),
             answer:full,bars};
   }catch(err){
     $("bchartnote").textContent = err.name==="AbortError"?"stopped":("✗ "+err.message);
     return null}
   finally{BABORT=null}}
 
+function wordCount(t){let n=0,inw=false;                 // words = runs of non-space characters
+  for(const c of t||""){const sp=c===" "||c==="\n"||c==="\t"||c==="\r";if(!sp&&!inw)n++;inw=!sp}
+  return n}
 function paintChart(bars){
   const max=Math.max(1,...bars);
   $("bchart").innerHTML=bars.slice(-90).map(b=>{
@@ -3290,10 +3297,11 @@ function paintRuns(discard){
         ${h(val)}<span style="font-size:12px;color:var(--dim);font-weight:500"> ${h(unit)}</span></div></div>`;
   const last=BRUNS[BRUNS.length-1]||{};
   const avg=keep.length?keep.reduce((s,r)=>s+r.rate,0)/keep.length:0;
+  const wavg=keep.length?keep.reduce((s,r)=>s+(r.wrate||0),0)/keep.length:0;
   $("bnums").innerHTML=
     num("Waited for the first word",(last.ttft||0).toFixed(1),"s")+
-    num("Writing",avg?avg.toFixed(1):"—","words/s","var(--amber)")+
-    num("Words written",last.toks||0,"")+
+    num("Writing",avg?avg.toFixed(1):"—",`tok/s${avg?` · ${wavg.toFixed(1)} words/s`:""}`,"var(--amber)")+
+    num("Written",last.toks||0,`tokens · ${(last.words||0).toLocaleString()} words`)+
     num("Already known",knownPct()===null?"—":knownPct()+"","%",
         knownPct()>50?"var(--green)":"var(--fg)")+
     num("Whole turn",(last.wall||0).toFixed(1),"s");
@@ -3303,10 +3311,10 @@ function paintRuns(discard){
       const drop=discard&&i===0;
       return `<div class="row" style="padding:8px 0;border-bottom:1px solid #222a40;${drop?"opacity:.6":""}">
         <span>Run ${r.n}${drop?" — thrown away (warming up)":""}</span>
-        <span style="margin-left:auto" class="mono">${r.rate.toFixed(1)} /s</span>
+        <span style="margin-left:auto" class="mono">${r.rate.toFixed(1)} tok/s · ${(r.wrate||0).toFixed(1)} words/s</span>
         <span class="faint mono" style="width:70px;text-align:right">${r.wall.toFixed(1)} s</span></div>`}).join("")
     +(keep.length>1?`<div class="row" style="margin-top:10px">
-        <b>Best guess</b><span style="margin-left:auto" class="mono">${avg.toFixed(1)} words a second</span>
+        <b>Best guess</b><span style="margin-left:auto" class="mono">${avg.toFixed(1)} tok/s · ${wavg.toFixed(1)} words/s</span>
         <span class="faint mono" style="width:70px;text-align:right">±${
           (Math.max(...keep.map(r=>r.rate))-Math.min(...keep.map(r=>r.rate))).toFixed(1)}</span></div>`:"")
     +`</div>`}
@@ -3332,14 +3340,14 @@ function paintWhere(eng){
       <div style="width:${pc(other)}%;background:#3A4455"></div></div>
     <div class="row" style="margin-top:9px;gap:18px;font-size:12.5px">
       <span><b style="color:var(--blue)">reading</b> ${pre.toFixed(1)}s${
-        t.prompt_per_second?` · ${Math.round(t.prompt_per_second)} /s`:""}</span>
+        t.prompt_per_second?` · ${Math.round(t.prompt_per_second)} tok/s`:""}</span>
       <span><b style="color:var(--amber)">writing</b> ${dec.toFixed(1)}s${
-        t.predicted_per_second?` · ${t.predicted_per_second.toFixed(1)} /s`:""}</span>
+        t.predicted_per_second?` · ${t.predicted_per_second.toFixed(1)} tok/s`:""}</span>
       <span><b style="color:#9FB0C6">unaccounted</b> ${other.toFixed(1)}s</span>
       <span class="faint" style="margin-left:auto">whole turn ${r.wall.toFixed(1)}s</span></div>
     ${knownPct()!==null&&knownPct()>0?`<div class="note good" style="margin-top:11px"><div>
       <b style="color:var(--fg)">It already knew ${knownPct()}% of the prompt.</b>
-      ${Number(t.cache_n||0).toLocaleString()} words were still in memory from last time, so it only had to
+      ${Number(t.cache_n||0).toLocaleString()} tokens were still in memory from last time, so it only had to
       read ${Number(t.prompt_n||0).toLocaleString()}. That is why reading looks free here — on a cold prompt
       it would not be.</div></div>`:""}
     ${other>r.wall*0.15?`<div class="note caution" style="margin-top:11px"><div>
