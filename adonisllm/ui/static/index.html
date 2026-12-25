@@ -1174,8 +1174,9 @@ async function mtPoll(){
   if(MTWATCH){MT=st.job;MTVIEW="run";mtRender()}
   if(st.running)MTPOLL=setTimeout(mtPoll,TAB==="tests"&&MTWATCH?700:4000);
   else if(MTWAS){mtPast();
-    // an amending run joins the model's earlier test: show the whole test together
-    if(MTWATCH&&st.job&&st.job.suite==="amend"&&!st.job.stopped)mtCompound(st.job.model_file)}
+    // his order 2026-12-25: every finished run amends this exact model's earlier test and the scores are
+    // worked out again: the page goes straight to the whole test, whatever part was just run
+    if(MTWATCH&&st.job&&st.job.model_file&&!st.job.error)mtCompound(st.job.model_file)}
   MTWAS=!!st.running}
 function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
 function mtRadar(sk){

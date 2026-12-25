@@ -959,6 +959,17 @@ async def _run(job: dict, port: int) -> None:
             job["saved"] = path.name
         except Exception as exc:
             job["save_error"] = str(exc)[:200]
+        # His order 2026-12-25: «No i want it to auto amend. If i choose to retest on a new part of the test -
+        # it fucking amends and recalculates scores.» Every finished run joins this exact model's earlier
+        # test at once: the scores of the whole test are worked out again here, with no button.
+        try:
+            c = compound(job.get("model_file"), mprint=job.get("model_print"))
+            if c:
+                job["amended"] = {"runs": c["runs"], "items": len(c["results"]), "retired": c["retired"],
+                                  "overall_pct": c["summary"].get("overall_pct"), "grade": c["summary"].get("grade"),
+                                  "parts": {k: v.get("pct") for k, v in (c["summary"].get("parts") or {}).items()}}
+        except Exception as exc:
+            job["amend_error"] = str(exc)[:200]
 
 
 def pick_ids(spec) -> list[str]:
