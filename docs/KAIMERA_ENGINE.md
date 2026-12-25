@@ -107,7 +107,7 @@ spends more time dispatch-idle (the 41W wall). Trend says parity at 8B and
 possible real gains ≥20B — unmeasured, so unclaimed. v1's delivered value is
 correctness: before the locks, two concurrent requests raced slot 0.
 
-## v3 — shared weights (written + compiled 2026-09-07; NOT run, NOT verified)
+## v3 — shared weights (written 2026-09-07; gates passed, verified on A770, running live)
 
 The next rung above v2. v2 shared the **KV** across the SYCL and Vulkan children
 zero-copy; v3 shares the **weights**: one model load, two runtimes, routed by
@@ -124,6 +124,8 @@ at 262k context put in front of us.
 
 Status honesty: vendor commits `cbe849ccd` + `970241d1f` (on v2 FINAL
 `6af85ce70`); both backends compile into isolated `build-v3-*` dirs; **gated
-OFF** (`kaimera_shared_weights` / `KAIMERA_V3=1`) and **not yet run**. The
-record, the preserved deltas, and the six gates that decide whether it is done
-live in `kaimera_v3/README.md`. Nothing here is claimed working until they pass.
+ON by default** (`kaimera_shared_weights` / `KAIMERA_V3=1`; set
+`ADONIS_KAIMERA_SHARED_WEIGHTS=0` to fall back). The record, the preserved
+deltas, and the six gates live in `kaimera_v3/README.md`; the gates passed —
+a byte-identical answer on the A770 gate run — so v3 is the verified Kaimera
+and the default engine.
