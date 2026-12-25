@@ -70,7 +70,7 @@ def job_for(mt, file: str | None = None, model_file: str | None = None, model: s
         except Exception:
             return None, "that saved run cannot be read"
         job["saved"] = name
-        return job, None
+        return mt._split(job), None
     if model_file or model:
         c = mt.compound(model_file, model)
         if not c:
