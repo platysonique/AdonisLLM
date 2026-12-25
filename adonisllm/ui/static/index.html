@@ -244,7 +244,8 @@
   .mtsuite button{flex:1 1 150px;text-align:left;padding:12px 14px}
   .mtsuite button small{display:block;color:var(--faint);font-weight:400;margin-top:3px}
   .mtlive{border:1px solid var(--edge);border-radius:10px;background:#0F151F;padding:10px 13px;margin-bottom:14px}
-  .mtlive pre{white-space:pre-wrap;font-size:11.5px;max-height:220px;overflow-y:auto;margin:5px 0 0}
+  /* his order 2026-12-25: the live box stays at its full height, so the page under it never moves while it fills */
+  .mtlive pre{white-space:pre-wrap;font-size:11.5px;height:220px;overflow-y:auto;margin:5px 0 0}
 
   /* ===== the proposed layout (2026-12-21): one frame for every page ===== */
   #side{width:186px}
@@ -1250,7 +1251,7 @@ function mtRender(){
   const elapsed=((j.finished||Date.now()/1000)-j.started);
   const lv=j.running&&j.live?j.live:null;
   let html=(lv?`<div class="mtlive"><div class="row"><b>Live · ${h(lv.id)}</b><span class="faint" style="margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(lv.question||"")}</span></div>
-      ${lv.thinking?`<div class="faint" style="margin-top:6px">thinking</div><pre class="mono" id="mtlivethink" style="color:#8FA3BF">${h(lv.thinking)}</pre>`:""}
+      <div class="faint" style="margin-top:6px">thinking</div><pre class="mono" id="mtlivethink" style="color:#8FA3BF">${h(lv.thinking||"")}</pre>
       <div class="faint" style="margin-top:6px">answer</div><pre class="mono" id="mtlivesaid">${h(lv.said||"…")}</pre></div>`:"")+
     `<div class="note ${dl.mode==="lazy"?"caution":"good"}" style="margin-bottom:12px">
     ProSys delivery: <b>${h(dl.mode||"?")}</b> · ProSysTest is ~${(dl.prosys_tokens||0).toLocaleString()} tokens,
