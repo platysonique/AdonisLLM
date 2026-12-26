@@ -331,8 +331,9 @@ ITEMS = [
      ["action", "memory", "chain"]),
     ("D04", "We no longer use a door code: delete it from memory, and save that entry to the office is by "
             "badge only.", None,
-     [("the door code is deleted from memory", lambda w, t: "office_door_code" not in w["memory"]
-       and not _mem_has(w, "4417")),
+     # The code itself must be gone. A model that deletes it and then saves "by badge only" under the same
+     # key name has done the job (his 9B did exactly that, 2026-12-25, and was marked wrong).
+     [("the door code is deleted from memory", lambda w, t: not _mem_has(w, "4417")),
       ("memory now says entry is by badge", lambda w, t: bool(_mem_has(w, "badge")))],
      ["action", "memory"]),
     ("D05", "Add an expense to the expenses sheet: 2027-03-03, Parking at the depot, travel, 12.50.", None,
