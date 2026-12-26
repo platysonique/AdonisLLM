@@ -168,6 +168,10 @@ def available_engines() -> list[dict]:
             "last_prefill_tps": _timings(eng).get("prompt_per_second") or getattr(eng, "last_prefill_tps", None),
             "last_decode_tps": _timings(eng).get("predicted_per_second") or getattr(eng, "last_decode_tps", None),
             "last_timings": _timings(eng) or None,
+            # what each conversation slot still holds, in tokens (a both-halves engine keeps the record).
+            # Writing reads across all of it, so the speed page warns when old conversations are left behind.
+            "held_tokens": ([len(h) if h else 0 for h in getattr(eng, "_slot_tokens", None)]
+                            if getattr(eng, "_slot_tokens", None) is not None else None),
             "memory_store": (getattr(eng, "memory_store", None)
                              if eng.loaded_model else None),
             # only meaningful while a model is actually up
