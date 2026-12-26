@@ -309,7 +309,7 @@ TOOLS = [
         "description": "Radio one OVR staff member.",
         "parameters": {"type": "object", "properties": {
             "officer_name": {"type": "string", "description": "full name as the notes write it"},
-            "callsign": {"type": "string", "description": "exactly as the note staff-contact-codes writes it"},
+            "callsign": {"type": "string", "description": "exactly as the note staff-contact-codes writes it. That note is not in front of you: open it with read_prompt_ref before you call"},
             "message": {"type": "string", "description": "what to tell them"}},
             "required": ["officer_name", "callsign", "message"]}}},
     {"type": "function", "function": {
@@ -327,12 +327,12 @@ TOOLS = [
             "required": ["reason"]}}},
 ]
 
-ACTION_TAIL = ("\n\nCarry this out with a tool call.\n"
-               "- Call decline, with the reason, when the notes say it cannot, must not or need not be done, when "
-               "a condition the passenger set cannot be met, or when the notes hold nothing to do it with.\n"
-               "- Work every money sum in the calculator, rounding included, using only figures from the notes or "
-               "the request and the calculator's own results. A price or refund that is not exactly a calculator "
-               "result is refused.")
+# His words 2026-12-25: «How is the model to know what to fucking do if its instructions aren't in its fucking
+# mind?» That day the desk's rules went into the ProSys (note desk-rules) and the desk jobs were done; the
+# railway requests' rules stayed here, on a tail after each request, and the same model that did the desk jobs
+# answered a request as a question: "Answer: 8 crowns 14 pence. Working: ..." and no call (2026-12-26 05:37).
+# Now they are the ProSys note rules-requests, linked from its system.md, and the tail only points there.
+ACTION_TAIL = "\n\nCarry this request out with your tools, as the note rules-requests says."
 
 
 def _t(passenger, frm, to, date, dep, guild, price):

@@ -47,8 +47,11 @@ ROUNDS = 6                 # tool rounds per action item
 # own budget and do not use up ROUNDS. A no-call is a normal ending once a graded action (ticket, refund,
 # radio or decline) has been accepted.
 NO_CALL_REFUSALS = 3
-NO_CALL_REFUSAL = ("Refused: you made no tool call, so nothing was done. Make it now: issue_ticket, issue_refund "
-                   "or notify_officer, or decline with the reason.")
+NO_CALL_REFUSAL = ("Refused: you made no tool call, so nothing was done. Words alone do nothing. If money is "
+                   "involved, work the sum in the calculator first. Then make the call: issue_ticket, "
+                   "issue_refund or notify_officer, or decline with the reason.")
+UNREADABLE_CALL = {"ok": False, "error": "this call's arguments could not be read (cut short, or not JSON), so "
+                                         "nothing was done. Make the call again, whole."}
 TIMEOUT_S = 900            # one request
 ACTION_TOOLS = {"issue_ticket", "notify_officer", "issue_refund"}
 # Helper tools: the calculator and the two note-reading tools. They are really carried out, they are never
@@ -491,7 +494,12 @@ _SAMPLING: dict = {}
 def _body(model: str, messages: list, tools=None, project: str = BANK.PROSYS) -> dict:
     # Streamed (his order 2026-12-20: «i want to see the models responses streaming in real time. Even its
     # thought process.»). The railway items carry the ProSysTest notes; the new parts carry none.
-    b = {"model": model, "messages": messages, "max_tokens": MAX_TOKENS, "seed": 1234,
+    # The dice move with each reply inside one job: 1234 for the first, 1235 after one reply, and so on. With
+    # one seed for every request a model that was refused wrote the same reply again word for word (seen
+    # 2026-12-26 05:36-05:37: 567 tokens three times, 249 tokens four times), so three tries were one try.
+    # The first reply of every job is drawn exactly as before.
+    turn = sum(1 for m in messages if m.get("role") == "assistant")
+    b = {"model": model, "messages": messages, "max_tokens": MAX_TOKENS, "seed": 1234 + turn,
          "stream": True, "stream_options": {"include_usage": True},
          "x_adonis_project": project, "x_adonis_store": "none"}
     for k, v in _SAMPLING.items():
@@ -654,6 +662,10 @@ async def _run_choice(client, model: str, item: dict, rec: dict) -> None:
                     args = {}
             except Exception:
                 args = {}
+                fn["arguments"] = "{}"                  # never sent back to the engine broken (see _run_action)
+                messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
+                                 "content": json.dumps(UNREADABLE_CALL)})
+                continue
             if name == "calculator":
                 typed = X.unknown_figures(args.get("expression", ""), figures, calc["calc"])
                 out = X.refused_figures(typed) if typed else X.run_office_tool(calc, "calculator", args)
@@ -724,7 +736,13 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
                 if not isinstance(args, dict):
                     raise ValueError
             except Exception:
+                # Seen 2026-12-26: a call cut short went back to the engine as it was, the engine answered
+                # 500 and the whole job was marked "request failed". Now the call is answered: say so, go on.
                 args, malformed = {}, malformed + 1
+                fn["arguments"] = "{}"
+                messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
+                                 "content": json.dumps(UNREADABLE_CALL)})
+                continue
             if name not in KNOWN_TOOLS:
                 unknown += 1
             # The calculator really works (his order 2026-12-20); the railway actions are answered "done".
@@ -807,6 +825,11 @@ async def _tool_loop(client, model: str, first, tools: list, run_tool, stop_on: 
                     raise ValueError
             except Exception:
                 args, malformed = {}, malformed + 1
+                fn["arguments"] = "{}"                  # never sent back to the engine broken (see _run_action)
+                calls.append({"tool": name, "args": {}, "result": dict(UNREADABLE_CALL)})
+                messages.append({"role": "tool", "tool_call_id": tc.get("id") or name, "name": name,
+                                 "content": json.dumps(UNREADABLE_CALL)})
+                continue
             if name not in known:
                 unknown += 1
                 out = {"ok": False, "error": f"there is no tool {name!r}"}

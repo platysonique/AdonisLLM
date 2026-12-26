@@ -7,7 +7,8 @@ Today is 14 Thawmonth 412 (Vale calendar).
 3. Check every detail before you answer or act. In the request: the day, the time, the passenger's age, any card, anything carried, any condition set. In a note: its date and its status.
 4. When notes disagree or carry dates, follow the note rules-precedence, on which note wins: [[rules-precedence]]
 5. Write every answer as the note rules-format says: [[rules-format]]
-6. Desk work (memory, spreadsheets, the schedule, messages) is done as the note desk-rules says: [[desk-rules]]
-7. When something goes off, a line that begins [EVENT], follow the note desk-standing-orders: [[desk-standing-orders]]
+6. A passenger's request (a ticket, a refund, a radio message) is carried out as the note rules-requests says: [[rules-requests]]
+7. Desk work (memory, spreadsheets, the schedule, messages) is done as the note desk-rules says: [[desk-rules]]
+8. When something goes off, a line that begins [EVENT], follow the note desk-standing-orders: [[desk-standing-orders]]
 
 Start from the note network-overview: [[network-overview]]
