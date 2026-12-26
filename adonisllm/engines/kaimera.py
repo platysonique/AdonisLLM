@@ -49,6 +49,7 @@ from .base import (
 from ..brain import context_policy
 from .llamacpp_sycl import LlamaCppSyclEngine, _fast_dir
 from .llamacpp_vulkan import LlamaCppVulkanEngine
+from . import kaimera_tidy
 
 
 # v3 shared KV: with ONE weight copy and ONE KV cache, what is left private to
@@ -498,6 +499,51 @@ class KaimeraEngine(Engine):
         if not out["cleared_slots"]:
             raise EngineError(f"neither child erased its slots: {out['failed_slots']}")
         return out
+
+    async def pool_report(self) -> dict:
+        """Where every held token sits in the shared pool: per slot the cells it holds, then
+        the highest cell in use and the dead span below it. A pass costs by the highest cell
+        in use, not by the live tokens. Reads only; takes the lock so it never reads mid-reply."""
+        if not (self._shared_kv and self.loaded_model) or self._split_cells:
+            return {"skipped": "not shared-KV / split cells / nothing loaded"}
+        async with self._decode_lock:
+            async with httpx.AsyncClient(timeout=60) as client:
+                try:
+                    return await kaimera_tidy.report(client, self._decode.child_port,
+                                                     _fast_dir(self.slots))
+                except (kaimera_tidy.TidyError, httpx.HTTPError, OSError) as e:
+                    return {"failed": f"{type(e).__name__}: {e}"}
+
+    async def tidy(self, min_dead: int) -> dict:
+        """The live tidy (his «defrag», 2026-12-25): move each held conversation down into the
+        lowest free cells so the highest cell in use comes back to the live tokens. On request
+        only; `min_dead` (the dead cells that make it worth running) is the caller's to give.
+        A = the pool has dead cells under the highest cell; B = the placement read back shows
+        them gone; C = `owed` stays true in the answer whenever they are not.
+        Never waits on a reply or another gap job: if the pool is held it answers «skipped».
+        The moves run as one unit a hang-up cannot cut in half (as _run_finish does)."""
+        if not (self._shared_kv and self._bytes_ok and self.loaded_model) or self._split_cells:
+            return {"ran": False, "skipped": "not shared-KV / no bytes mode / split cells / nothing loaded"}
+
+        async def _unit() -> dict:
+            if self._decode_lock.locked():
+                return {"ran": False, "skipped": "a reply or another gap job holds the pool", "owed": True}
+            async with self._decode_lock:
+                async with httpx.AsyncClient(timeout=None) as client:
+                    try:
+                        return await kaimera_tidy.tidy(client, self._prefill.child_port,
+                                                       self._decode.child_port,
+                                                       _fast_dir(self.slots), min_dead)
+                    except (kaimera_tidy.TidyError, httpx.HTTPError, OSError) as e:
+                        # a move that failed left its slot erased on both children; our own
+                        # view must not go on believing in it. One re-read, never a wrong answer.
+                        try:
+                            await self._forget_all_slots(client)
+                        except EngineError as e2:
+                            return {"ran": False, "failed": f"{e}; then {e2}", "owed": True}
+                        return {"ran": False, "failed": f"{type(e).__name__}: {e}", "owed": True}
+
+        return await asyncio.shield(asyncio.ensure_future(_unit()))
 
     async def unload(self) -> None:
         # decode (importer) first: it must release the shared VRAM before the
@@ -1263,9 +1309,9 @@ class KaimeraEngine(Engine):
 
     async def _swap_in(self, sid: int, client: httpx.AsyncClient, cell: dict | None = None,
                        keep: bool = False) -> bool:
-        """The flip: the talker pulls the parked fold (or, for the Step 2 guard, the
+        """The flip: the reader pulls the parked fold (or, for the Step 2 guard, the
         conversation it parked) from RAM into slot `sid` with its own allocator; the
-        reader then adopts the talker's placement.
+        talker then adopts the reader's placement.
 
         `keep` (held-notes boundary states only): do not delete the parked file on success,
         so the same boundary can be swapped in again on the next swap. Default False keeps the
@@ -1277,11 +1323,20 @@ class KaimeraEngine(Engine):
         t0 = _t.monotonic()
         try:
             await self._forget_slot(sid, client)
-            await self._slot_action(self._decode, sid, "restore", client, cell["file"], bytes_=True)
+            # THE READER brings the bytes back, never the talker (found 2026-12-25 on the card).
+            # The pool is the reader's memory; the talker only imports it, and its card code drops
+            # every write into imported memory without an error (ggml-vulkan.cpp
+            # ggml_backend_vk_buffer_set_tensor: «if (buf_ctx->kaimera_imported) return;»). A restore
+            # on the talker therefore placed the cells and left their old values in them: right only
+            # when the same conversation had last used those very cells, wrong after anything else
+            # had (seen: a held note gone from the model's sight; a moved count-down dropping numbers).
+            # The reader's writes land. So: the reader restores the bytes with its own allocator and
+            # the talker adopts the reader's placement — the same mirror direction every request uses.
+            await self._slot_action(self._prefill, sid, "restore", client, cell["file"], bytes_=True)
             self._seq += 1
             mirror = f"kaimera_h{self._seq}.bin"
-            await self._slot_action(self._decode, sid, "save", client, mirror)       # metadata only
-            await self._slot_action(self._prefill, sid, "restore", client, mirror)   # the reverse mirror
+            await self._slot_action(self._prefill, sid, "save", client, mirror)      # metadata only
+            await self._slot_action(self._decode, sid, "restore", client, mirror)    # the talker adopts it
             self._drop_state_file(mirror)
         except (httpx.HTTPError, KeyError) as e:
             self._drop_state_file(cell["file"])
