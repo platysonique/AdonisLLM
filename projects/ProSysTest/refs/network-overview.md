@@ -9,7 +9,7 @@ Festival Days and other special days: [[timetable-special-days]]
 Bikes, luggage and animals: [[luggage-bikes-animals]]
 Changes announced since the standing notes were written: [[bulletin-index]]
 Who works where: [[staff-roster]]
-How the railway came to be: [[history-ovr]]
+How the railway came to be: history-ovr
 
 Amber and Cobalt meet at one interchange. Heron is seasonal.
 (end of note: network-overview)
