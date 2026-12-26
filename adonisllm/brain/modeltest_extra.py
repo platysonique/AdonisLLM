@@ -46,7 +46,6 @@ from __future__ import annotations
 import base64
 import copy
 import math
-import re
 from pathlib import Path
 
 from ..config import ROOT
@@ -83,9 +82,21 @@ ROUNDERS = {
 PICKERS = {"max": max, "min": min}
 
 
+def _drop_thousands(s: str) -> str:
+    """Take out a thousands comma: one with a digit before it and exactly three digits after it. Read by
+    hand, character by character (house law: no regex)."""
+    out = []
+    for i, c in enumerate(s):
+        if (c == "," and i > 0 and s[i - 1].isdecimal() and len(s) >= i + 4
+                and all(x.isdecimal() for x in s[i + 1:i + 4]) and not s[i + 4:i + 5].isdecimal()):
+            continue
+        out.append(c)
+    return "".join(out)
+
+
 def _num_tokens(expr: str) -> list:
     s = str(expr or "").replace("×", "*").replace("÷", "/")
-    s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)   # 1,991.90 -> 1991.90; a comma between arguments stays
+    s = _drop_thousands(s)                           # 1,991.90 -> 1991.90; a comma between arguments stays
     toks, i = [], 0
     while i < len(s):
         c = s[i]
@@ -297,12 +308,28 @@ def refused_by_hand(what: str, value, results: list | None = None) -> dict:
 # after a refusal the model typed its own head figures back in, "89 * 2/3" and "116 * 2/3", and the tickets
 # went through). A number in a sum must be a figure from the notes or the request, or an earlier calculator
 # result. Free: 0 to 12, 100, 0.5, and a note percentage written as a decimal (30 -> 0.30, 1.30, 0.70).
-_FIG = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
 _NOTE_FIGS: dict = {}
 
 
 def figures_in(text: str) -> set:
-    return {float(m) for m in _FIG.findall(str(text or "").replace(",", ""))}
+    # Every number written in the text, read by hand (house law: no regex): digits, with a decimal part when
+    # a point and a digit follow; a number glued to a letter, an underscore or a point before it is not one.
+    s, out, i = str(text or "").replace(",", ""), set(), 0
+    while i < len(s):
+        c = s[i]
+        if c.isdecimal() and not (i > 0 and (s[i - 1].isalnum() or s[i - 1] in "_.")):
+            j = i
+            while j < len(s) and s[j].isdecimal():
+                j += 1
+            if s[j:j + 1] == "." and s[j + 1:j + 2].isdecimal():
+                j += 1
+                while j < len(s) and s[j].isdecimal():
+                    j += 1
+            out.add(float(s[i:j]))
+            i = j
+        else:
+            i += 1
+    return out
 
 
 def note_figures(project: str) -> set:

@@ -17,7 +17,6 @@ import html
 import json
 import math
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -40,6 +39,22 @@ PART_LABELS = {"questions": "Questions", "arithmetic": "Arithmetic", "coding": "
                "vision": "Vision", "markers": "Markers", "puzzles": "Puzzles"}
 _KIND_PART = {"desk": "actions", "action": "actions", "tool": "tools", "sight": "vision", "marker": "markers", "puzzle": "puzzles",
               "code": "coding"}
+
+
+_NAME_OK = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
+
+def _plain_name(name: str) -> str:
+    """A file-safe name: every run of other characters becomes one underscore (by hand: no regex)."""
+    out, gap = [], False
+    for c in name:
+        if c in _NAME_OK:
+            out.append(c)
+            gap = False
+        elif not gap:
+            out.append("_")
+            gap = True
+    return "".join(out)
 
 
 def _part(r: dict) -> str:
@@ -90,7 +105,7 @@ def job_for(mt, file: str | None = None, model_file: str | None = None, model: s
 
 
 def file_name(job: dict) -> str:
-    model = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(job.get("model") or "model")).name)[:80].strip("_") or "model"
+    model = _plain_name(Path(str(job.get("model") or "model")).name)[:80].strip("_") or "model"
     if job.get("compound"):
         return f"modeltest-{model}-all-runs.pdf"
     when = time.strftime("%Y%m%d-%H%M%S", time.localtime(job.get("started") or time.time()))

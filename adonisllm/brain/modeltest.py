@@ -757,6 +757,15 @@ async def _run_action(client, model: str, item: dict, rec: dict) -> None:
                 out = X.refused_figures(typed) if typed else X.run_office_tool(calc, "calculator", args)
             elif name in _notes.TOOL_NAMES:             # the note is really read, as the server reads it
                 out = _notes.run(BANK.PROSYS, name, args)
+            elif money and X._num(args.get(money)) == 0:
+                # Seen 2026-12-26 05:59 (A14, 10 minutes late): the model worked out that nothing was owed and
+                # sent a refund of 0. The gate answered "0 is not a calculator result ... send its last
+                # result", and it then paid out the calculator's last result, the whole fare. The gate says
+                # what it needs: nothing to pay is not a payment.
+                out = {"ok": False, "refused": True,
+                       "error": f"refused: {name} with 0 pence pays or sells nothing. When nothing is to be paid "
+                                f"or charged, the request is not carried out: call decline with the reason "
+                                f"from the notes."}
             elif money and not X.from_calculator(args.get(money), calc["calc"], exact=True):
                 out = X.refused_by_hand(money, args.get(money), calc["calc"])
             else:
