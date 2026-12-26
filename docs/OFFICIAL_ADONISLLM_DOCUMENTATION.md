@@ -117,7 +117,7 @@ bindings were retired (see *Model ID and preferences*):
 | **Models** | The on-disk registry, the model card, and the **Start dialog**: engine, context with the measured sizer, and the model's own preferences, each with its own **Remember for next load** tick. |
 | **ProSys** | The prompt web: the ProSys library, the reference map, the editor, and per-ProSys sampler defaults. Reachable with nothing loaded. |
 | **Activity** | The model / server / per-child log tail, full height. |
-| **Speed test** | The standard bench — one real prompt, timed **and** graded (see *The standard bench*). |
+| **Speed test** | The standard bench — one real prompt, timed (see *The standard bench*). The page shows speed only; answers are judged on the Model test. |
 
 The page lays out for a phone as well as a desktop (2026-09-24). It had no phone
 layout at all before: at 375 px the fixed columns left the ProSys pane 145 px
