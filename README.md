@@ -316,6 +316,47 @@ things that work today:
   with the RZBrowse bridge + extension (Chrome-family browsers) so a loaded
   model can navigate and act on the web.
 
+## Measured on the `xe` kernel driver (Arc A770)
+
+Public numbers for the A770 on the `xe` kernel driver are thin, so here are
+ours. This machine runs the card on `xe` (not `i915`) and every figure below
+was measured on it. Each line says when it was taken.
+
+**The stack.** Intel Arc A770 16GB (Alchemist / DG2) on the `xe` kernel
+driver, i9-12900K, Linux kernel 7.2.15, Mesa 26.3.3 (ANV, Vulkan), Intel
+compute runtime 26.44.40734.11 (Level Zero / SYCL).
+
+**The card by itself** (2026-12-26, nothing else on the card):
+
+| What | Result |
+|---|---|
+| Reading memory, 256 MB to 3 GB at a time | 417 – 431 GB/s, about 140 W, clock at 2,400 MHz |
+| 16-bit matrix products | up to 94.9 TFLOPS at 225 W |
+| 32-bit matrix products | 17.8 TFLOPS at the card's 230 W limit |
+| One 1.07 GB 16-bit weight times 1 / 8 / 32 rows | 3.58 / 3.73 / 4.45 ms |
+
+The clock: the driver asks for 2,400 MHz the whole time. The card delivers
+2,000 MHz only while 16-bit matrix products run; 32-bit products and plain
+reads stay at 2,400. On `xe` the clock is read at
+`/sys/class/drm/cardN/device/tile0/gt0/freq0/act_freq` and the limit flags
+under `freq0/throttle/`.
+
+**A 9B model at Q4_K on the `kaimera` engine, 80,000-token window:**
+
+| What | Result | Taken |
+|---|---|---|
+| Reading a cold prompt of about 7,100 tokens | about 1,500 tok/s (4.5 – 4.75 s) | 2026-12-26 |
+| Reading a cold prompt of 32,573 tokens | 1,428 tok/s (22.8 s) | 2026-12-26 |
+| Reading, SYCL half alone, 7,913-token prompts | 1,586 – 1,596 tok/s | 2026-12-25 |
+| Writing, one word a pass, 2,048 / 8,192 tokens held | 48.1 / 41.2 tok/s | 2026-12-26 |
+| Writing, one word a pass, 32,500 tokens held | 33 tok/s | 2026-12-26 |
+| Writing tool calls, three checked guesses a pass, 2,048 / 8,192 held | 121.5 / 109.8 tok/s, the same text as one word a pass in 96 of 96 replies | 2026-12-26 |
+| Writing ordinary prose, two checked guesses a pass | 65.7 tok/s against 52.5 | 2026-12-26 |
+| A 145-token tool call through the server's front door | 102 – 105 tok/s against 42.6 – 43.7 before | 2026-12-26 |
+
+Same text, same setting, timed minutes apart, the card repeats itself to
+within 0.54% (2026-12-21).
+
 ## The evidence
 
 | Document | Contents |
