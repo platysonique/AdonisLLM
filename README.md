@@ -156,9 +156,60 @@ engine of your choice, chat, build a ProSys, and watch it run.
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/screenshots/console-prosys.png" alt="ProSys page"><br><b>ProSys</b> — standing instructions for a model: one starter plus reusable blocks that link to each other.</td>
-    <td width="50%" valign="top"><img src="docs/screenshots/console-tests.jpg" alt="Tests page"><br><b>Tests</b> — a graded model test, a speed bench, and the Kaimera probability drive.</td>
+    <td width="50%" valign="top"><img src="docs/screenshots/console-tests.jpg" alt="Tests page"><br><b>Tests</b> — a model test that judges answers, a speed test that shows speed only, and the Kaimera probability drive.</td>
   </tr>
 </table>
+
+### Loading a model
+
+Pick a model, pick where it runs, and press Start. The load window holds that model's own preferences:
+
+- **Model ID** — the name your apps ask for. Leave it blank and the file name is used. A blank you leave
+  on purpose stays blank.
+- **ProSys** and **Memory** — the standing instructions and the notebook this model works with.
+- **Manage context automatically** — keeps the model inside its window instead of refusing when a
+  conversation fills it. Its instructions are pinned and never rolled away; the older part of the
+  conversation is shortened as needed.
+- **One "Remember for next load" box.** Ticked, everything above comes back next time. Unticked, the next
+  load starts blank.
+
+## The Tests page
+
+### Model test
+
+A 113-item test that judges what a model can actually do, taken under a ProSys of its own (a small railway's
+rulebook plus an enquiries desk), so every instruction the model needs is in its notes and never tacked onto
+the request. A model that cannot see pictures takes 92 of the items.
+
+| Section | What it asks |
+|---|---|
+| Questions | answers that are in the notes, including two buried in long notes |
+| Arithmetic | sums, with a calculator offered |
+| Coding | code that is run and checked |
+| Tool use | pick the right tool and fill it in correctly |
+| Railway actions | sell, refund, radio or refuse, by the rules |
+| Memory | save, update and delete what the desk remembers |
+| Spreadsheets | read and change rows, with totals |
+| Corrections | fix something that was entered wrong |
+| Multistep chains | several tools in the right order |
+| Events | something goes off (a stock alert, a cancelled appointment, a door alarm): does it do the right thing |
+| Vision, Markers, Puzzles | reading pictures, following exact formats, solving checks |
+
+- **The desk is real.** Memory, two spreadsheets, a schedule, contacts and messages: every tool call changes
+  it, and a job is marked step by step from the state the desk ends in. No tool call scores nothing.
+- **Each section runs easy to hard**, so you can see where a model falls off.
+- **A notice tells you how much context the test needs** and whether the loaded model has it.
+- **Stopping keeps everything answered so far.** A stopped run stays on screen with a Continue button.
+- **Retest any part and the whole test updates.** Every finished run joins that exact model's earlier
+  results (matched by the file itself, not its name) and the scores are worked out again.
+- **Right-click a saved test to delete it.** Results can be saved as a PDF.
+
+### Speed test
+
+One standard prompt, run three times with the first thrown away. It shows tokens a second and words a
+second, the wait for the first word, how much of the prompt the engine already had in memory, and where the
+time went between reading and writing. It shows speed only; whether an answer is right is the model test's
+job.
 
 ## Engines
 
@@ -185,8 +236,9 @@ tabs: **Assigned** (what this ProSys's model is offered) and **Shared** (the she
 - **Vault** is the permanent first tool: a ProSys's keys and logins, sealed with a password. A model sees key
   names, never values; a tool is handed a key only while it runs.
 - **`make_tool`** lets the model build its own tools from chat. A tool it makes is real and usable at once.
-- Tools carry tags; a lazy-loaded ProSys hands them to the model by category, with two tools
-  (`list_tools`, `use_tool`) instead of one card each.
+- Tools carry tags, and the tags sort them into **drawers**. A lazy-loaded ProSys hands the model a short
+  list of drawers and two tools (`list_tools`, `use_tool`) instead of one card for every tool. A tool with
+  no tag goes in the drawer "other".
 - Tools run on the server with the machine's full reach. Assign `run_command` and `make_tool` only to a
   ProSys you would trust with a terminal.
 
@@ -225,6 +277,35 @@ almost a third of everything) were linked, so a 9B model carried them on every t
 took five minutes. Those two notes are there to test finding a fact in a long text; they had no business
 being in front of the model while it sold a ticket. If our own test can make that mistake, so can your
 ProSys.
+
+### Two things that cost speed without telling you
+
+Both were found on our own system, by measuring.
+
+**Put what changes last, and keep it short.** On the Qwen3.5 family the engine cannot go back to any point
+in what it has read; it can only go back to a snapshot, and those are taken just before the end of a prompt.
+So a prompt whose early part changes is read again from the top.
+
+| What changed in a 14,000-token prompt | Read again |
+|---|---|
+| One note, with the notes inside the system prompt | all of it |
+| The last note, after the head and notes were each read as their own step | 3,717 tokens |
+| The first note, same preparation | 5,540 tokens (the head never re-read) |
+
+The rule for anyone building on the API: what never changes goes first, what changes goes last, and a
+standing head is worth reading once on its own before the conversation starts.
+
+**Check how your SYCL build was compiled.** 16-bit maths on the card is a compile setting
+(`-DGGML_SYCL_F16=ON`), and a build made without it reads at about half speed with no warning. On the
+reference card, the same model and the same batch read at 822 tokens a second with it off and 1,645 with it
+on. The scripts in `scripts/` set it; a build you configure by hand might not. To check one:
+
+```bash
+grep GGML_SYCL_F16 vendor/llama.cpp/<your-build-folder>/CMakeCache.txt
+```
+
+Batch size matters too: the same read ran at 1,685 tokens a second at batch 512, 2,060 at 1024 and 2,215 at
+2048. A bigger batch needs more card memory, which is why Kaimera's reader uses 512.
 
 ## Coming soon
 
