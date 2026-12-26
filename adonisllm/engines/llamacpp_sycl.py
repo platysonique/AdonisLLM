@@ -757,6 +757,15 @@ class LlamaCppSyclEngine(Engine):
             body["json_schema"] = req.json_schema
         elif req.response_format:
             body["response_format"] = req.response_format
+        # The guesses of a held reply (tools, a grammar, a schema: the engine's tree turns itself on for
+        # these, server-context.cpp:2131-2133): three in a line, taken from the prompt where it repeats
+        # (copy-and-match). Measured on his card 2026-12-26 08:51-08:56 (build text1): 121.5 / 109.8 tok/s
+        # at 2,048 / 8,192 held against 48.1 / 41.2 plain, the same text as plain in 96 of 96 replies.
+        # Sent only when the writing half's build knows the field (kaimera.py sets tree_line at load).
+        _line = getattr(self, "tree_line", None)
+        if _line and (req.tools or req.grammar or req.json_schema or req.response_format):
+            body["tree_shape"] = _line
+            body["tree_copy"] = True
         # Raw completion vs chat. llama-server's /v1/completions is a straight
         # passthrough (verified in server-context.cpp: post_completions_oai
         # hands the body to handle_completions_impl with NO template applied),
