@@ -3543,7 +3543,9 @@ function paintWhere(eng){
       <div style="width:${pc(other)}%;background:#3A4455"></div></div>
     <div class="row" style="margin-top:9px;gap:18px;font-size:12.5px">
       <span><b style="color:var(--blue)">reading</b> ${pre.toFixed(1)}s${
-        t.prompt_per_second?` · ${Math.round(t.prompt_per_second)} tok/s`:""}</span>
+        // a handful of tokens cannot time reading: 5 tokens in 0.2 s is not "31 tok/s" (his screenshot 2026-12-25)
+        (t.prompt_n||0)>=300&&t.prompt_per_second?` · ${Math.round(t.prompt_per_second)} tok/s`
+          :` · only ${Number(t.prompt_n||0).toLocaleString()} tokens read, too few to time`}</span>
       <span><b style="color:var(--amber)">writing</b> ${dec.toFixed(1)}s${
         t.predicted_per_second?` · ${t.predicted_per_second.toFixed(1)} tok/s`:""}</span>
       <span><b style="color:#9FB0C6">unaccounted</b> ${other.toFixed(1)}s</span>
