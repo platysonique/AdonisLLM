@@ -186,6 +186,18 @@ class _DecodeChildSycl(LlamaCppSyclEngine):
 ENGAGE_THRESHOLD_TOKENS = 600
 
 
+def _build_knows(server_bin, word: bytes) -> bool:
+    """True when a library beside this engine binary holds the word (a request field it reads)."""
+    from pathlib import Path
+    try:
+        for lib in sorted(Path(server_bin).resolve().parent.glob("*.so")):
+            if word in lib.read_bytes():
+                return True
+    except OSError:
+        pass
+    return False
+
+
 class KaimeraEngine(Engine):
     """One logical engine; two backend children splitting prefill/decode."""
 
@@ -331,6 +343,9 @@ class KaimeraEngine(Engine):
             self._decode.default_bin  = (ROOT / "vendor/llama.cpp/build-v3-sycl-ss/bin/llama-server"
                                          if want_sycl else
                                          ROOT / f"vendor/llama.cpp/build-v3-vulkan{_suffix}/bin/llama-server")
+            # a line of three copied guesses on held replies, when this build of the writing half takes
+            # the field (Adonis 2026-12-26 «get it going now»; llamacpp_sycl.py sends it)
+            self._decode.tree_line = "0:0,1:0,2:0" if _build_knows(self._decode.default_bin, b"tree_copy") else None
             self._prefill._kaimera_weight_role = ("export", wsock)
             self._decode._kaimera_weight_role = ("import", wsock)
             # her voice's hold (one shared signal, /dev/shm/rozi_gpu_hold): each child
