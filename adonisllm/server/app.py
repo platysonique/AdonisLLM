@@ -892,9 +892,12 @@ def create_app() -> FastAPI:
         # by real id, which used to lose the settings entirely.
         # The model's own saved preferences fill what the request left unset.
         # No binding table is consulted: a model carries its own settings.
+        # A Model ID sent as "" is a blank he asked for (his words 2026-12-25: «shouldn't it
+        # remember - blank?»): only a Model ID that was not sent at all takes the saved one.
         _saved = prefs.get(m.id)
         for _k in ("model_id_as", "prosys", "memory"):
-            if getattr(body, _k, None) in (None, "") and _saved.get(_k):
+            _given = getattr(body, _k, None)
+            if (_given is None or (_given == "" and _k != "model_id_as")) and _saved.get(_k):
                 setattr(body, _k, _saved[_k])
 
         # MODEL ID UNIQUENESS -- among LOADED models only, and blank is always

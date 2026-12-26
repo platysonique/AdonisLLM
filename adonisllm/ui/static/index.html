@@ -598,7 +598,7 @@
 <div class="sheet" id="loadsheet"><div class="sheetbox" style="padding:24px 28px">
   <h1 id="loadtitle" style="font-size:22px">Start a model</h1>
   <p class="dim" style="font-size:13.5px;margin-top:7px">
-    These are this model's preferences. Tick a box to keep it for next time.</p>
+    These are this model's preferences. Tick Remember at the bottom to keep them for next time.</p>
 
   <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
     <div style="font-weight:600;margin-bottom:10px">How it runs</div>
@@ -634,8 +634,6 @@
     <p class="faint" style="margin:4px 0 8px">The name your apps ask for. Leave blank and the file name is used.</p>
     <input id="lid" style="width:100%" oninput="idCheck()" placeholder="(blank — use the file name)">
     <div id="idwarn" style="margin-top:8px"></div>
-    <label class="row" style="margin-top:9px;cursor:pointer">
-      <input type="checkbox" id="rid" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
   </div>
 
   <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
@@ -648,8 +646,6 @@
       <button class="sm" onclick="editProSysFromLoad()">Edit</button>
       <button class="sm" onclick="newProSys(true)">New</button>
     </div>
-    <label class="row" style="margin-top:9px;cursor:pointer">
-      <input type="checkbox" id="rpros" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
   </div>
 
   <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
@@ -657,8 +653,6 @@
     <p class="faint" style="margin:4px 0 0">A notebook it reads from and writes to on every message.
       <a href="#" onclick="closeSheet('loadsheet');go('memory');return false">Make or open a memory bank</a></p>
     <select id="lmem" style="width:100%;margin-top:8px"></select>
-    <label class="row" style="margin-top:9px;cursor:pointer">
-      <input type="checkbox" id="rmem" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
   </div>
 
   <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
@@ -675,9 +669,13 @@
         the system prompt plus every tool the app sends, as the model really sees them.
         A number here overrides that. It can never be more than half the window.</div>
     </div>
-    <label class="row" style="margin-top:9px;cursor:pointer">
-      <input type="checkbox" id="rmanage" style="width:15px;height:15px;accent-color:var(--blue)">
-      Remember for next load</label>
+  </div>
+
+  <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)">
+    <label class="row" style="cursor:pointer;font-weight:600">
+      <input type="checkbox" id="rall" style="width:15px;height:15px;accent-color:var(--blue)"> Remember for next load</label>
+    <div class="faint" style="margin-top:5px">Ticked: the Model ID, ProSys, Memory and context settings above come back
+      next time, a blank Model ID included. Unticked: the next load starts blank.</div>
   </div>
 
   <div class="row" style="margin-top:22px">
@@ -1374,15 +1372,12 @@ function openLoad(id){
   $("loadtitle").textContent=(PICK.loaded_on?"Reload ":"Start ")+short(PICK.id);
   const saved=PICK.prefs||{};
   $("lid").value=saved.model_id_as||"";
-  $("rid").checked=!!saved.model_id_as;
   PROSPICK=String(saved.prosys||"").split(",").map(x=>x.trim());prosRows();
-  $("rpros").checked=!!saved.prosys;
   fillSelect($("lmem"),STORES.map(s=>s.name+" — "+s.count+" remembered"),saved.memory||"",
              STORES.map(s=>s.name));
-  $("rmem").checked=!!saved.memory;
   $("lmanage").checked=saved.manage_context==="1";
   $("lreserve").value=saved.reserve_tokens||"";
-  $("rmanage").checked=!!(saved.manage_context||saved.reserve_tokens);
+  $("rall").checked=Object.keys(saved).length>0;
   manageToggle();
   $("lctx").value=PICK.context_length||32768;
   paintRemoteEngines();$("lengine").value=PICK.loaded_on||"auto";
@@ -1419,13 +1414,13 @@ async function doLoad(){
   const body={model_id:PICK.id,engine:$("lengine").value,
     ctx:parseInt($("lctx").value,10)||null,
     reasoning:$("lthink").value,
-    model_id_as:($("lid").value||"").trim()||null,
+    model_id_as:($("lid").value||"").trim(),
     prosys:prosPicked().map(v=>v||"none").join(", "),
     memory:$("lmem").value||"none",
     manage_context:$("lmanage").checked,
     reserve_tokens:($("lreserve").value||"").trim()||null,
-    remember:{model_id_as:$("rid").checked,prosys:$("rpros").checked,memory:$("rmem").checked,
-              manage_context:$("rmanage").checked,reserve_tokens:$("rmanage").checked}};
+    remember:{model_id_as:$("rall").checked,prosys:$("rall").checked,memory:$("rall").checked,
+              manage_context:$("rall").checked,reserve_tokens:$("rall").checked}};
   try{const r=await POST("/admin/models/load",body);
     closeSheet("loadsheet");await refreshAll();
     status("started "+short(r.loaded)+" on "+r.engine);
@@ -2314,7 +2309,7 @@ async function saveNewProSys(){
   try{DOC=await J("/admin/projects/"+encodeURIComponent(name))}catch(e){}
   $("npaddref").disabled=false;
   $("npmsg").innerHTML=`<span style="color:var(--greenLt)">saved — now you can hang pieces off it</span>`;
-  if(NEWPRO){PROSPICK=prosPicked();PROSPICK[0]=name;prosRows();$("rpros").checked=true}
+  if(NEWPRO){PROSPICK=prosPicked();PROSPICK[0]=name;prosRows()}
   paintNet()}
 
 let REFAT=null;   /* Add ref → New from the text's right-click menu: where in the text the link goes */
