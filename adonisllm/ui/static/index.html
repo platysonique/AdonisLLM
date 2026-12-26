@@ -3478,9 +3478,12 @@ function wordCount(t){let n=0,inw=false;                 // words = runs of non-
   for(const c of t||""){const sp=c===" "||c==="\n"||c==="\t"||c==="\r";if(!sp&&!inw)n++;inw=!sp}
   return n}
 function paintChart(bars){
-  const max=Math.max(1,...bars);
-  $("bchart").innerHTML=bars.slice(-90).map(b=>{
-    const hpc=Math.max(3,(b/max)*100);
+  // Several pieces can arrive in one network packet, a fraction of a millisecond apart: 1/gap is then
+  // in the thousands and one such bar flattened every other. The scale is the 90th-percentile bar.
+  const shown=bars.slice(-90),sorted=shown.slice().sort((a,b)=>a-b);
+  const max=Math.max(1,sorted.length?sorted[Math.floor((sorted.length-1)*0.9)]:1);
+  $("bchart").innerHTML=shown.map(b=>{
+    const hpc=Math.min(100,Math.max(3,(b/max)*100));
     return `<div style="flex:1 1 0;height:${hpc}%;border-radius:2px 2px 0 0;
       background:${b<max*0.6?"#C9873F":"var(--amber)"}"></div>`}).join("")}
 
