@@ -1611,8 +1611,19 @@ def create_app() -> FastAPI:
         """The probability drive's live leaderboard and headline numbers, read from
         its output file. available=False (with a reason) when it is not on this
         machine — AdonisLLM only reads it, never runs it."""
-        from .probdrive import read_live
-        return await run_in_threadpool(read_live)
+        from .probdrive import read_live, service_state
+
+        def _both():
+            d = read_live()
+            d["service"] = service_state()
+            return d
+        return await run_in_threadpool(_both)
+
+    @app.post("/admin/probdrive/switch")
+    async def probdrive_switch(body: dict):
+        """Turn the probability drive's own service on or off (his order 2026-12-25)."""
+        from .probdrive import switch
+        return await run_in_threadpool(switch, bool((body or {}).get("on")))
 
     # --- Fleet peers: enrolled servers whose models surface on the Models page ----
     @app.get("/admin/peers")

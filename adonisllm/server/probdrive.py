@@ -80,3 +80,38 @@ def read_live() -> dict:
                             "tok_s": (best.get(k) or {}).get("tok_s"),
                             "since": (best.get(k) or {}).get("since")} for k in _KINDS},
     }
+
+
+# --- the on and off switch (his order 2026-12-25: «the probability core needs an on and off switch») ---
+# The drive runs as a systemd user service of its own. AdonisLLM still does not run it or change it: the
+# switch only asks systemd to start or stop that service, and says what state it is in.
+_UNIT = os.environ.get("ADONIS_PROBDRIVE_UNIT", "probdrive")
+
+
+def _systemctl(*args: str) -> tuple[int, str]:
+    import subprocess
+    try:
+        r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=15)
+        return r.returncode, (r.stdout or r.stderr or "").strip()
+    except Exception as exc:                      # no systemd here, or it did not answer
+        return 1, type(exc).__name__
+
+
+def service_state() -> dict:
+    """Is the drive's service on this machine, and is it running?"""
+    _, load = _systemctl("show", _UNIT, "-p", "LoadState", "--value")
+    if load != "loaded":
+        return {"present": False, "running": False, "unit": _UNIT}
+    _, active = _systemctl("is-active", _UNIT)
+    return {"present": True, "running": active == "active", "state": active, "unit": _UNIT}
+
+
+def switch(on: bool) -> dict:
+    """Start or stop the drive's service, then say what state it is in."""
+    st = service_state()
+    if not st["present"]:
+        return {**st, "ok": False, "note": "the probability drive's service is not on this machine"}
+    code, out = _systemctl("start" if on else "stop", _UNIT)
+    st = service_state()
+    return {**st, "ok": code == 0 and st["running"] == bool(on), "note": out if code else ""}
+

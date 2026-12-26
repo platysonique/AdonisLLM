@@ -3420,17 +3420,25 @@ async function runBench(){
   BRUNS=[];$("bgo").style.display="none";$("bstop").style.display="";
   $("bruns_out").innerHTML="";
   let answer="";
+  // Read speed (his order 2026-12-25: «I want the speed test to also show read speed»). A prompt the engine
+  // already holds is not read again, so every press starts with a line of its own: run 1 is read cold and
+  // timed; the later runs reuse it and time the writing.
+  const mark="Speed test "+Date.now()+".";
   for(let i=0;i<total;i++){
-    const r=await oneRun(prompt,e,i+1,total);
+    const r=await oneRun(prompt,e,i+1,total,mark);
     if(!r)break;
+    await refreshEngines();
+    const t=(engineOf(e.name)||{}).last_timings||{};
+    r.read_n=Number(t.prompt_n||0);r.read_tps=Number(t.prompt_per_second||0);r.held_n=Number(t.cache_n||0);
     BRUNS.push(r);answer=r.answer;paintRuns(discard);
   }
   $("bgo").style.display="";$("bstop").style.display="none";
   await refreshEngines();paintWhere(e)}
 
-async function oneRun(prompt,eng,n,total){
+async function oneRun(prompt,eng,n,total,mark){
   const msgs=[];
-  if(BSTD&&prompt===BSTD.prompt)msgs.push({role:"system",content:BSTD.system});
+  const std=BSTD&&prompt===BSTD.prompt;
+  msgs.push({role:"system",content:(mark?mark+"\n":"")+(std?BSTD.system:"")});
   msgs.push({role:"user",content:prompt});
   BABORT=new AbortController();
   const bars=[];let first=null,toks=0,full="",said="",last=performance.now();
@@ -3503,6 +3511,10 @@ function paintRuns(discard){
   const wavg=keep.length?keep.reduce((s,r)=>s+(r.wrate||0),0)/keep.length:0;
   $("bnums").innerHTML=
     num("Waited for the first word",(last.ttft||0).toFixed(1),"s")+
+    (()=>{const cold=BRUNS.filter(r=>(r.read_n||0)>=300).sort((a,b)=>b.read_n-a.read_n)[0];
+      return cold?num("Reading",Math.round(cold.read_tps).toLocaleString(),
+                      `tok/s · ${cold.read_n.toLocaleString()} tokens read cold (run ${cold.n})`,"var(--blue)")
+                 :num("Reading","—","no run read 300 tokens or more")})()+
     num("Writing",avg?avg.toFixed(1):"—",`tok/s${avg?` · ${wavg.toFixed(1)} words/s`:""}`,"var(--amber)")+
     num("Written",last.toks||0,`tokens · ${(last.words||0).toLocaleString()} words`)+
     num("Already known",knownPct()===null?"—":knownPct()+"","%",
@@ -3670,6 +3682,11 @@ function pdRows(rows){return (rows||[]).map(r=>{
     <span style="min-width:120px;text-align:right">${meas?`<span style="color:var(--green)">${pdNum(r.measured_tok_s)} measured</span>`:`<span class="faint">not measured</span>`}</span>
     <span class="pill" style="color:${pdTagColor(r.rests_on)}">${h(r.rests_on||"")}</span>
   </div><div class="faint" style="font-size:11px;margin-left:2px">${pdNum(r.words_a_pass,3)} words a pass${err}</div>`}).join("")}
+async function probdriveSwitch(on){
+  try{const r=await POST("/admin/probdrive/switch",{on});
+    status(r.ok?("probability drive "+(r.running?"is running":"is off")):("✗ the switch did not take"+(r.note?": "+r.note:"")))}
+  catch(e){status("✗ "+e.message)}
+  paintProbdrive()}
 async function paintProbdrive(){
   const el=$("pdbody");if(!el){stopProbdrive();return}
   let d;try{d=await J("/admin/probdrive")}catch(e){el.innerHTML=`Could not load: ${h(e.message)}`;return}
@@ -3680,11 +3697,13 @@ async function paintProbdrive(){
   const best=d.best_so_far||{},lb=d.leaderboard||{};
   el.innerHTML=`<div class="card"><div class="row"><div class="sect">Probability drive</div>
       <span class="pill on" style="margin-left:10px">round ${d.round??"—"}</span>
-      <span class="faint" style="margin-left:auto;font-size:12px">updated ${h((d.updated||"").split("T").pop().slice(0,8))}</span></div>
+      ${d.service&&d.service.present?`<span class="pill ${d.service.running?"on":""}" style="margin-left:8px">${d.service.running?"running":"off"}</span>`:""}
+      <span class="faint" style="margin-left:auto;font-size:12px">updated ${h((d.updated||"").split("T").pop().slice(0,8))}</span>
+      ${d.service&&d.service.present?`<button class="sm" style="margin-left:10px" onclick="probdriveSwitch(${d.service.running?"false":"true"})">${d.service.running?"Turn off":"Turn on"}</button>`:""}</div>
     <div class="faint" style="margin-top:8px;font-size:12.5px;line-height:1.7">
       A calculator model of Kaimera on this Arc A770 — it rotates formulas and settings and ranks them by predicted
       speed. Every number is tagged <span style="color:var(--green)">MEASURED</span>,
-      <span class="faint">MODEL</span>, or <span style="color:#F2A65A">PAPER</span>. AdonisLLM only reads it.</div>
+      <span class="faint">MODEL</span>, or <span style="color:#F2A65A">PAPER</span>. AdonisLLM reads it, and can turn its service on and off.</div>
     <div style="margin-top:8px;font-size:12px;border-top:1px solid var(--edge);padding-top:8px">The probability drive is the <b>invention of Adonis&nbsp;Carcamo</b> and belongs to him. <span class="faint">© 2026 Adonis Carcamo. All rights reserved.</span></div>
     <div class="row" style="margin-top:10px;gap:18px;flex-wrap:wrap;font-size:12.5px">
       <span><b>${(d.variants_tried||0).toLocaleString()}</b> <span class="faint">formula variants</span></span>
