@@ -215,6 +215,12 @@ class KaimeraEngine(Engine):
         self._split_cells = False                 # each slot its own cells (true overlap)
         self._cell: dict | None = None            # step three: a fold parked in RAM
         self._evicted: dict | None = None         # Step 2: a conversation the guard parked in RAM
+        # held-notes region (operator 2026-12-25): a SMALL SET of parked boundary states, one per
+        # boundary of the held part (head; head+note1; head+note1+note2; ...), each the EXACT token
+        # prefix it was read from. Separate from _cell and _evicted so the fold and the guard are
+        # untouched. Keyed by a hash of the prefix tokens, so a changed head keys to nothing (stale
+        # states are never swapped in). { key: {"file","tokens","n_tok","bytes","at"} }
+        self._held: dict[str, dict] = {}
         self._bytes_ok = False
         self._park_slot: int | None = None        # the slot that keeps her head warm between folds
         self._busy_slot: int | None = None        # the slot a request is generating on
@@ -267,6 +273,7 @@ class KaimeraEngine(Engine):
             except OSError:
                 pass
         self._evicted = None
+        self._drop_all_held()        # held-notes boundary states belong to the OLD children; new ones start clean
         if _os.environ.get("KAIMERA_V2") == "1":
             # v2 zero-copy: children exchange KV VRAM over this socket instead
             # of the tmpfs slot file (gated until the correctness gates pass).
@@ -487,6 +494,7 @@ class KaimeraEngine(Engine):
             except EngineError as exc:
                 out["failed_slots"].append(f"{child.name}: {exc}")
         self._slot_tokens = [None] * SHARED_KV_SLOTS     # our own view, too
+        self._drop_all_held()                            # the pool is empty; the boundary states are stale
         if not out["cleared_slots"]:
             raise EngineError(f"neither child erased its slots: {out['failed_slots']}")
         return out
@@ -500,6 +508,7 @@ class KaimeraEngine(Engine):
         if self._evicted:                     # Step 2: a parked conversation dies with the load
             self._drop_state_file(self._evicted["file"])
             self._evicted = None
+        self._drop_all_held()                 # the held-notes boundary states die with the load too
 
     # ---- the handoff -----------------------------------------------------
     async def _rendered_prompt(self, req: GenerationRequest,
@@ -528,7 +537,8 @@ class KaimeraEngine(Engine):
         r = await client.post(f"{dec}/tokenize", json={"content": prompt, "add_special": True})
         r.raise_for_status()
         self._last_tokens = list(r.json().get("tokens", []))
-        return prompt, len(self._last_tokens)
+        self._last_prompt_text = prompt       # the exact text these ids came from; the held-notes park
+        return prompt, len(self._last_tokens)  # cuts THIS, so its states are a true prefix of the request
 
     async def _prepare(self, req: GenerationRequest,
                        client: httpx.AsyncClient) -> str | None:
@@ -716,6 +726,21 @@ class KaimeraEngine(Engine):
             sid = self._pick_slot(toks)
             if n_tok >= 2:
                 await self._guard_pool(sid, toks, req, client)
+                # held-notes: a parked boundary state restores a prefix the engine would otherwise LOSE.
+                # When the slot's tokens are NOT a prefix of this prompt (a note was swapped, so the slot
+                # diverges and _evicts below would forget it), swap the longest parked boundary that IS a
+                # prefix of this prompt in from RAM (~0.5 s) so only the changed note and what follows are
+                # read. We do NOT compare to the common-prefix length: on a swap the best boundary EQUALS
+                # the common prefix, yet the divergent slot is forgotten, so the boundary is still the win.
+                # On a plain continuation the slot IS a prefix, so this does not fire (natural reuse). Also
+                # fire when a longer boundary exists than the slot holds. keep=True: the state stays parked.
+                # Ordered AFTER the fold's and the guard's checks, which win.
+                hp = self._held_pick(toks)
+                slot_tok = self._slot_tokens[sid]
+                slot_is_prefix = (slot_tok is not None and len(slot_tok) <= len(toks)
+                                  and slot_tok == toks[:len(slot_tok)])
+                if hp is not None and (not slot_is_prefix or len(hp["tokens"]) > len(slot_tok) + 256):
+                    swapped = await self._swap_in(sid, client, hp, keep=True)
         self._decode._force_slot = sid
         self._busy_slot = sid
         if n_tok >= 2 and not swapped and self._evicts(sid, toks):
@@ -946,6 +971,181 @@ class KaimeraEngine(Engine):
                                       f"{out['seconds']} s (SYCL read {out['read']})")
                 return out
 
+    # ---- held-notes region, step three for the held part (operator 2026-12-25) ----
+    # Park a RAM-cell state at each boundary of the held part (head; head+note1; head+note1+note2; ...)
+    # so swapping a note swaps the state before it back in (~0.5 s) and reads only that note and what
+    # follows. Runs in the read gap AFTER an answer; never before the first word. Each state is the
+    # EXACT token prefix of the full prompt up to that boundary (verified), so a changed head keys to
+    # nothing and an old state is never swapped in.
+    async def park_held_boundaries(self, messages, boundaries: list[int],
+                                   full_text: str, full: list[int]) -> dict:
+        # full_text + full are the EXACT text and token ids the request was placed with (the request
+        # path's own render, captured at schedule time). The park cuts THESE, never a second render of
+        # its own — a park-built payload rendered the head differently (the two parted at the first
+        # tool-call, 2026-12-25), so its cuts were not prefixes of the request. One render, no divergence.
+        if not (self._shared_kv and self.loaded_model and self._bytes_ok):
+            return {"skipped": "not shared-KV / nothing loaded / no bytes mode"}
+        if not boundaries or not full_text or len(full or []) < 2:
+            return {"skipped": "no boundaries / no render handed in"}
+        import time as _t, hashlib, json as _json
+        msgs = list(messages or [])
+        pinned = max(boundaries)                              # the held region is msgs[1:pinned]
+        async with httpx.AsyncClient(timeout=None) as client:
+            async with self._decode_lock:                 # the compute takes the lock, in the gap
+                dec = f"http://127.0.0.1:{self._decode.child_port}"
+
+                # The held notes in order: the tool-result messages in the region msgs[1:pinned].
+                def _content(m): return (m.get("content") if isinstance(m, dict) else getattr(m, "content", "")) or ""
+                def _role(m): return (m.get("role") if isinstance(m, dict) else getattr(m, "role", "")) or ""
+                note_texts, note_names = [], []
+                for m in msgs[1:pinned]:
+                    if _role(m) == "tool":
+                        txt = str(_content(m)); note_texts.append(txt)
+                        try:
+                            note_names.append(str(_json.loads(txt).get("name") or f"note{len(note_names)+1}"))
+                        except (ValueError, TypeError, AttributeError):
+                            note_names.append(f"note{len(note_names)+1}")
+
+                # IDENTITY GUARD. The handed text+tokens are the engine's last render; a request that
+                # rendered between this turn's end and the gap's capture would hand ANOTHER conversation's
+                # render. These notes are this conversation's content, so every one of them must appear in
+                # the handed text. If any is absent, the render is not ours — skip the WHOLE park and log;
+                # nothing is parked for tokens that are not this conversation's.
+                if not note_texts or any(full_text.find(nt) < 0 for nt in note_texts):
+                    self.last_decision = ("held-notes: park skipped — the handed render is not this "
+                                          "conversation's (a note's text is not in it)")
+                    return {"skipped": "handed render does not match these notes"}
+
+                # CONDITION 1: never disturb another live conversation. Park into the slot the live one
+                # is NOT in, and only if it is free or already holds a prefix of THIS prompt.
+                live = self._busy_slot if self._busy_slot is not None else self._pick_slot(full)
+                sid = [i for i in range(len(self._slot_tokens)) if i != live][0]
+                occ = self._slot_tokens[sid]
+
+                def _is_prefix(a, b) -> bool:
+                    return a is not None and len(a) <= len(b) and all(x == y for x, y in zip(a, b))
+
+                if occ and not _is_prefix(occ, full):
+                    self.last_decision = f"held-notes: park skipped — slot {sid} holds another conversation"
+                    return {"skipped": "other slot busy", "slot": sid}
+
+                # THE CUTS, from the rendered TEXT (his method): the head is everything before the first
+                # note; each later boundary ends where that note's result text ends. Each char position is
+                # found by an EXACT, unique plain-string search (no regex, house law); a note whose text is
+                # not found exactly once is skipped by name. The token cut is the longest common prefix of
+                # (text up to that char) with the full token list, so it is an exact prefix even where the
+                # tokenizer joins characters across the boundary.
+                cuts = []                                     # (label, char_pos or None)
+                for i, nt in enumerate(note_texts):
+                    at = full_text.find(nt)
+                    if at < 0 or full_text.find(nt, at + 1) != -1:
+                        cuts.append((note_names[i], None)); continue     # not found exactly once
+                    if i == 0:
+                        cuts.append(("head", at))                        # everything before the first note
+                    cuts.append((f"after:{note_names[i]}", at + len(nt)))
+
+                store = self._held_store()
+                parked, skipped, valid = [], [], set()
+                try:
+                    seen_pos = set()
+                    for label, pos in sorted(cuts, key=lambda c: (c[1] is None, c[1] or 0)):
+                        if pos is None:
+                            skipped.append([label, "note text not found exactly once"]); continue
+                        if pos in seen_pos:
+                            continue
+                        seen_pos.add(pos)
+                        try:
+                            r = await client.post(f"{dec}/tokenize", json={"content": full_text[:pos], "add_special": True})
+                            r.raise_for_status()
+                            sub = list(r.json().get("tokens", []))
+                        except (httpx.HTTPError, KeyError) as e:
+                            skipped.append([label, f"tokenize {type(e).__name__}"]); continue
+                        cut = 0
+                        for x, y in zip(sub, full):           # longest common prefix with the full token list
+                            if x != y:
+                                break
+                            cut += 1
+                        if cut < 1 or cut >= len(full):
+                            skipped.append([label, f"cut {cut} out of range"]); continue
+                        pre = full[:cut]
+                        key = hashlib.sha1("|".join(map(str, pre)).encode()).hexdigest()[:20]
+                        valid.add(key)
+                        if key in store:
+                            store[key]["at"] = _t.monotonic(); continue   # already parked
+                        need = cut * self.GUARD_BYTES_PER_TOKEN
+                        try:
+                            fr = os.statvfs(str(_fast_dir(self.slots))); room = fr.f_bavail * fr.f_frsize
+                        except OSError:
+                            room = 0
+                        if (room < need * 1.5 or self._held_bytes() + need > self.HELD_MAX_BYTES
+                                or len(store) >= self.HELD_MAX_STATES):
+                            skipped.append([label, "RAM cap"]); continue
+                        self._seq += 1
+                        fname = f"kaimera_held{self._seq}.bin"
+                        try:
+                            async with self._prefill_lock:
+                                r = await client.post(f"http://127.0.0.1:{self._prefill.child_port}/completion",
+                                                      json={"prompt": pre, "n_predict": 0,
+                                                            "cache_prompt": True, "id_slot": sid})
+                                r.raise_for_status()
+                                await self._slot_action(self._prefill, sid, "save", client, fname, bytes_=True)
+                        except (httpx.HTTPError, KeyError) as e:
+                            self._drop_state_file(fname); skipped.append([label, f"read {type(e).__name__}"]); continue
+                        size = 0
+                        try:
+                            size = os.path.getsize(_fast_dir(self.slots) / fname)
+                        except OSError:
+                            pass
+                        self._slot_tokens[sid] = list(pre)
+                        store[key] = {"file": fname, "tokens": list(pre), "n_tok": len(pre) + 1,
+                                      "bytes": size, "at": _t.monotonic()}
+                        parked.append({"label": label, "tokens": cut, "bytes": size})
+                except asyncio.CancelledError:
+                    raise                                 # her words won; leave what is parked, it is valid
+                finally:
+                    # free the park slot: the states live in RAM, the card holds nothing for them
+                    try:
+                        await self._forget_slot(sid, client)
+                    except Exception:
+                        pass
+                    # NO RAM WITH NO LINE OWNING IT: remove any held file on disk that no state tracks
+                    # (an orphan from an interrupted park). Every live state's file is in `store`, so this
+                    # only deletes files nothing owns. Runs even on cancel.
+                    try:
+                        tracked = {c["file"] for c in store.values()}
+                        for _f in _fast_dir(self.slots).glob("kaimera_held*.bin"):
+                            if _f.name not in tracked:
+                                self._drop_state_file(_f.name)
+                    except OSError:
+                        pass
+                # EACH PARK REMOVES THE STATES IT REPLACES: a parked state whose boundary is not one of
+                # this park's (a note changed or left) is dropped NOW, file and all — not aged out — so
+                # repeated parks (a swap, then another) never pile up RAM nothing uses.
+                for k, cell in list(store.items()):
+                    if k not in valid:
+                        self._drop_state_file(cell["file"]); del store[k]
+                self.last_decision = (f"held-notes: parked {len(parked)} boundary state(s), "
+                                      f"{self._held_bytes()/1e6:.0f} MB in {len(store)} state(s)"
+                                      + (f"; skipped {len(skipped)}" if skipped else ""))
+                return {"parked": parked, "skipped": skipped, "held_states": len(store),
+                        "held_bytes": self._held_bytes(), "park_slot": sid}
+
+    def _held_pick(self, toks: list[int]) -> dict | None:
+        """The parked boundary state that is the LONGEST true prefix of `toks` (and leaves a tail),
+        or None. Ages out stale states as it looks."""
+        import time as _t
+        store = self._held_store()
+        best, best_n = None, 0
+        for k, cell in list(store.items()):
+            if _t.monotonic() - cell.get("at", 0) > self.HELD_KEEP_S:
+                self._drop_state_file(cell["file"]); del store[k]; continue
+            if not os.path.exists(_fast_dir(self.slots) / cell["file"]):
+                del store[k]; continue               # its file is gone (e.g. a failed swap): self-heal
+            h = cell["tokens"]
+            if len(h) < len(toks) and h == toks[:len(h)] and len(h) > best_n:
+                best, best_n = cell, len(h)
+        return best
+
     # ---- THE ORDER step 2 (2026-11-05): one conversation's memory is never pushed out ----
     # Measured: on the one 200K pool a second conversation that does not fit beside the
     # first made the reader clear the first on its own (10-31: Kilo re-read 171K, ~14 min;
@@ -960,6 +1160,13 @@ class KaimeraEngine(Engine):
     GUARD_REPLY_RESERVE = 4096     # room kept for the reply (capped; a client's huge max_tokens is not cells)
     GUARD_BYTES_PER_TOKEN = 41_000 # measured 10-18: 88,503 tokens parked = 3,554,447,316 bytes
     GUARD_PARK_KEEP_S = 3600       # a parked conversation not back within an hour is dropped
+    # held-notes region bounds (his sizes 2026-12-25: /dev/shm ~47 GB free, ~67 GB RAM). A boundary
+    # state costs GUARD_BYTES_PER_TOKEN (41 KB) per token of its prefix.
+    HELD_KEEP_S = 3600             # a boundary state unused for an hour is dropped
+    HELD_MAX_STATES = 8            # a held set is a few notes; never more boundary states than this
+    HELD_MAX_BYTES = 8_000_000_000 # 8 GB cap on the WHOLE parked set: one 180K-token state measured
+                                   # 6.74 GB (11-05), so 8 GB holds the realistic worst case and stays
+                                   # far under his ~47 GB free. Parking stops before the set exceeds it.
 
     def _evicted_matches(self, toks: list[int]) -> bool:
         ev = self._evicted
@@ -1054,10 +1261,15 @@ class KaimeraEngine(Engine):
         # prefix reuse reads the rest.
         return n >= max(len(held) - 16, int(len(held) * 0.95))
 
-    async def _swap_in(self, sid: int, client: httpx.AsyncClient, cell: dict | None = None) -> bool:
+    async def _swap_in(self, sid: int, client: httpx.AsyncClient, cell: dict | None = None,
+                       keep: bool = False) -> bool:
         """The flip: the talker pulls the parked fold (or, for the Step 2 guard, the
         conversation it parked) from RAM into slot `sid` with its own allocator; the
-        reader then adopts the talker's placement."""
+        reader then adopts the talker's placement.
+
+        `keep` (held-notes boundary states only): do not delete the parked file on success,
+        so the same boundary can be swapped in again on the next swap. Default False keeps the
+        fold's and the guard's one-shot behaviour exactly as before."""
         if cell is None:
             cell = self._cell
             self._cell = None
@@ -1076,7 +1288,8 @@ class KaimeraEngine(Engine):
             await self._forget_slot(sid, client)
             self.last_decision = f"swap failed ({type(e).__name__}: {e}); plain read"
             return False
-        self._drop_state_file(cell["file"])
+        if not keep:                       # a held boundary state is reused; the fold/guard are one-shot
+            self._drop_state_file(cell["file"])
         self._slot_tokens[sid] = list(cell["tokens"])
         self.last_swap = {"slot": sid, "tokens": cell["n_tok"], "bytes": cell["bytes"],
                           "seconds": round(_t.monotonic() - t0, 2)}
@@ -1126,6 +1339,29 @@ class KaimeraEngine(Engine):
             os.unlink(_fast_dir(self.slots) / fname)
         except OSError:
             pass
+
+    def _held_store(self) -> dict:
+        """The parked boundary states, created lazily. A hot code-load (hot.py step 4) swaps the
+        engine onto the new class WITHOUT re-running __init__, so an engine made before this field
+        existed has no self._held; every access goes through here so first use creates it."""
+        h = self.__dict__.get("_held")
+        if h is None:
+            h = {}
+            self._held = h
+        return h
+
+    def _drop_all_held(self) -> int:
+        """Drop every parked boundary state (RAM file + bookkeeping). Returns how many."""
+        store = self._held_store()
+        n = 0
+        for cell in list(store.values()):
+            self._drop_state_file(cell["file"])
+            n += 1
+        self._held = {}
+        return n
+
+    def _held_bytes(self) -> int:
+        return sum(int(c.get("bytes") or 0) for c in self._held_store().values())
 
     # A handoff that worked leaves the decode child ONE prompt token to evaluate.
     # A few more is template noise; past this, the two children did not agree on

@@ -297,14 +297,15 @@ class CondensePlan:
 
 
 def plan_condense(messages, keep_last: int, over_by: int,
-                  cost) -> CondensePlan:
+                  cost, pinned: int = 1) -> CondensePlan:
     """Pick the oldest messages to condense, results first, then calls, then
     dialogue, until `over_by` tokens are freed.
 
-    messages[0] is the head and is NEVER eligible -- not because of its index
-    but because the reserve pins it; the caller passes the full list and the
-    head stays put. The last `keep_last` messages are never eligible either:
-    they are the turn in progress.
+    messages[:pinned] are NEVER eligible. `pinned` is 1 by default -- just the
+    head (system prompt + tool schemas), pinned by the reserve. When a held-notes
+    region sits right after the head (plan_held), the caller raises `pinned` to
+    cover it too, so a note the model opened is held WHOLE and never condensed.
+    The last `keep_last` messages are never eligible either: the turn in progress.
 
     `cost(message) -> int` is how the caller counts tokens; this module does not
     tokenize, so the same tokenizer that measured the reserve measures this.
@@ -312,11 +313,11 @@ def plan_condense(messages, keep_last: int, over_by: int,
     plan = CondensePlan()
     n = len(messages)
     last_eligible = n - int(keep_last)
-    if last_eligible <= 1 or over_by <= 0:
+    if last_eligible <= pinned or over_by <= 0:
         return plan
     freed = 0
     for wanted in ("result", "call", "dialogue"):
-        for i in range(1, last_eligible):        # 1 = never the head
+        for i in range(pinned, last_eligible):   # messages[:pinned] = head (+ held region) are never eaten
             if i in plan.indices:
                 continue
             if _kind(messages[i]) != wanted:
@@ -409,8 +410,11 @@ def note_budget(slice_tokens: int) -> int:
     return max(NOTE_MIN, min(NOTE_MAX, int(slice_tokens) // NOTE_RATIO))
 
 
-def span_signature(messages, upto: int) -> str:
-    """Fingerprint of messages[1:upto] — the span a frozen fold covers.
+def span_signature(messages, upto: int, pinned: int = 1) -> str:
+    """Fingerprint of messages[pinned:upto] — the span a frozen fold covers.
+
+    `pinned` is 1 by default (just the head). A held-notes region raises it so
+    the fold's covered span starts after the region, never inside it.
 
     CHECKED on every request, never assumed. Freezing is only valid while the
     client keeps resending the same older turns; if it ever edits or reorders
@@ -418,7 +422,7 @@ def span_signature(messages, upto: int) -> str:
     about a conversation that did not happen.
     """
     h = hashlib.sha256()
-    for m in list(messages)[1:max(1, int(upto))]:
+    for m in list(messages)[max(1, int(pinned)):max(1, int(upto))]:
         role = (m.get("role") if isinstance(m, dict) else getattr(m, "role", "")) or ""
         content = (m.get("content") if isinstance(m, dict)
                    else getattr(m, "content", "")) or ""
@@ -432,30 +436,178 @@ def span_signature(messages, upto: int) -> str:
 @dataclass
 class FrozenFold:
     """What is folded, frozen, and appended to."""
-    upto: int = 1                                  # messages[1:upto] are covered
+    upto: int = 1                                  # messages[pinned:upto] are covered
     notes: list[str] = field(default_factory=list)  # chained, oldest first
     sig: str = ""
     covered_tokens: int = 0
+    pinned: int = 1                                # messages[:pinned] = head (+ held region), kept verbatim
 
     def __bool__(self) -> bool:
         return bool(self.notes)
 
     def valid_for(self, messages) -> bool:
-        return bool(self.notes) and self.sig == span_signature(messages, self.upto)
+        return bool(self.notes) and self.sig == span_signature(messages, self.upto, self.pinned)
 
 
 def apply_frozen(messages, fold: "FrozenFold") -> list:
-    """[head] + [one message per note] + [the turns after the fold].
+    """[head (+ held region)] + [one message per note] + [the turns after the fold].
 
-    One message PER note, deliberately: a combined message would change its own
-    text every time a note is added and invalidate the whole prefix. Separate
-    messages append, so everything before the new note stays byte-identical.
+    `fold.pinned` messages are kept verbatim at the front (1 by default = just the
+    head; more when a held-notes region sits after the head). One message PER note,
+    deliberately: a combined message would change its own text every time a note is
+    added and invalidate the whole prefix. Separate messages append, so everything
+    before the new note stays byte-identical.
     """
     if not fold:
         return list(messages)
-    out = [messages[0]] if messages else []
+    pinned = max(1, int(getattr(fold, "pinned", 1)))
+    out = list(messages)[:pinned] if messages else []
     for i, note in enumerate(fold.notes):
         out.append({"role": "assistant",
                     "content": f"{NOTE_PREFIX}[{i + 1}] {note}"})
     out.extend(list(messages)[fold.upto:])
     return out
+
+
+# --------------------------------------------------------------------------
+# THE HELD-NOTES REGION (operator, 2026-12-25: "Can we make specific parts of
+# context isolated for replacement based on what the model is doing? ... Can we
+# intelligently KEEP specific parts and get rid of others?" and the defrag/live-
+# swap thread). A third part between the pinned head and the talk that holds,
+# WHOLE, the notes the model itself opened, and swaps them.
+#
+# A note "enters" only because the model opened it: read_prompt_ref is the one
+# tool whose result is a note body (prompt_tools.py). Nothing guesses on the
+# model's behalf. A held note is kept whole and is NEVER condensed (it lives in
+# the pinned span). Several are held at once, up to a SHARE of the window -- the
+# same eager_prompt_ctx_fraction that already governs how much of the window
+# notes may take, reused, not a new number. When that share is full the note
+# unused longest LEAVES, whole (its call+result pair drops from the prompt), and
+# the model can open it again.
+#
+# WHY A PAIR MOVES, NOT A LONE RESULT. A read_prompt_ref result is a tool-role
+# message that MUST follow the assistant message that made the call, or the chat
+# template renders a broken/refused prompt. So the (call, result) pair moves as a
+# unit to just after the head; nothing the model said or was told is dropped or
+# doubled. Only a SINGLE-PURPOSE open is lifted -- an assistant message whose one
+# tool call is read_prompt_ref -- so a mixed multi-tool turn is left in the talk
+# untouched and keeps working exactly as today.
+#
+# NO REGEX (house law): arguments are read with json, names by equality.
+# --------------------------------------------------------------------------
+import json as _json
+
+READ_REF_TOOL = "read_prompt_ref"      # prompt_tools.TOOL_NAMES[1]; its result is a note body
+
+
+def _tool_calls(m):
+    return (m.get("tool_calls") if isinstance(m, dict)
+            else getattr(m, "tool_calls", None)) or []
+
+
+def _call_id(m):
+    return (m.get("tool_call_id") if isinstance(m, dict)
+            else getattr(m, "tool_call_id", None))
+
+
+def _ref_open(m):
+    """If `m` is an assistant message whose ONLY tool call opens a prompt ref,
+    return (call_id, ref_name); else None. A mixed multi-tool turn returns None
+    and is left in the talk."""
+    tcs = _tool_calls(m)
+    if len(tcs) != 1:
+        return None
+    tc = tcs[0]
+    fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
+    if (fn.get("name") or "") != READ_REF_TOOL:
+        return None
+    cid = tc.get("id") if isinstance(tc, dict) else None
+    name = ""
+    try:
+        name = (_json.loads(fn.get("arguments") or "{}") or {}).get("name") or ""
+    except (ValueError, TypeError):
+        name = ""
+    return (cid, name) if cid else None
+
+
+def held_pairs(messages):
+    """(call_index, result_index, ref_name) for each single-purpose read_prompt_ref
+    open whose result is present, oldest first. Both halves required; an open with
+    no result yet (the turn in flight) is left alone."""
+    opens = {}
+    for i, m in enumerate(messages or []):
+        got = _ref_open(m)
+        if got:
+            opens[got[0]] = (i, got[1])
+    pairs = []
+    for j, m in enumerate(messages or []):
+        cid = _call_id(m)
+        if cid and cid in opens:
+            ci, name = opens[cid]
+            if ci < j:                       # result follows its call, as the template needs
+                pairs.append((ci, j, name))
+    pairs.sort()
+    return pairs
+
+
+@dataclass
+class HeldPlan:
+    messages: list = field(default_factory=list)   # reordered: head + kept pairs + talk (evicted dropped)
+    pinned: int = 1                                 # messages[:pinned] = head + held region
+    boundaries: list = field(default_factory=list)  # message counts a staged read should end at
+    kept: list = field(default_factory=list)        # ref names held, oldest first
+    dropped: list = field(default_factory=list)     # ref names that left this pass
+
+    def __bool__(self) -> bool:
+        return self.pinned > 1
+
+
+def plan_held(messages, share_tokens: int, cost) -> HeldPlan:
+    """Reorder so the notes the model opened sit WHOLE right after the head, oldest
+    first (least-changing nearest the head), within `share_tokens`; evict the ones
+    unused longest when the share is full. Pure: `cost(message) -> int` tokenizes.
+
+    With no opened notes it returns the list UNCHANGED and pinned=1 -- so every path
+    that is not a lazy ProSys with opened notes is byte-for-byte as before.
+    """
+    msgs = list(messages or [])
+    if not msgs:
+        return HeldPlan([], 1, [], [], [])
+    pairs = held_pairs(msgs)
+    if not pairs:
+        return HeldPlan(msgs, 1, [1], [], [])
+    costs = {(ci, ri): max(0, int(cost(msgs[ci])) + int(cost(msgs[ri]))) for ci, ri, _ in pairs}
+    # keep the most-recent opens that fit the share; evict older ones. Always keep
+    # at least the most recent, so one oversized note still holds rather than nothing.
+    keep_flags = {}
+    total = 0
+    for idx in range(len(pairs) - 1, -1, -1):
+        ci, ri, _ = pairs[idx]
+        c = costs[(ci, ri)]
+        if not keep_flags or total + c <= int(share_tokens):
+            keep_flags[idx] = True
+            total += c
+        else:
+            keep_flags[idx] = False
+    kept = [pairs[i] for i in range(len(pairs)) if keep_flags.get(i)]       # oldest first
+    dropped = [pairs[i] for i in range(len(pairs)) if not keep_flags.get(i)]
+    held_idx = set()
+    for ci, ri, _ in kept:
+        held_idx.add(ci)
+        held_idx.add(ri)
+    gone_idx = set()
+    for ci, ri, _ in dropped:
+        gone_idx.add(ci)
+        gone_idx.add(ri)
+    head = msgs[0]
+    region = []
+    for ci, ri, _ in kept:                      # call then result, each pair intact
+        region.append(msgs[ci])
+        region.append(msgs[ri])
+    talk = [m for i, m in enumerate(msgs)
+            if i != 0 and i not in held_idx and i not in gone_idx]
+    out = [head] + region + talk
+    pinned = 1 + len(region)
+    boundaries = [1 + 2 * k for k in range(len(kept) + 1)]   # after head, after each kept pair
+    return HeldPlan(out, pinned, boundaries,
+                    [name for _, _, name in kept], [name for _, _, name in dropped])
