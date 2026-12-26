@@ -2245,10 +2245,17 @@ def create_app() -> FastAPI:
         instead of from the top."""
         name = engine.name
         try:
+            # Reorder the held region the SAME way the request path does, from the same
+            # unreordered list, so the fold the gap builds matches what the next request sees.
+            _held = _held_region(engine, messages)
+            messages = _held.messages
+            _pinned = _held.pinned
             fold = _FOLD.get(name)
             if fold is not None and not fold.valid_for(messages):
                 fold = None                   # the thread moved; do not guess
             fold = fold or context_policy.FrozenFold()
+            fold.pinned = _pinned
+            fold.upto = max(fold.upto, _pinned)
             # SECOND GUARD, independent of the trigger: never extend a fold that
             # already fits. The trigger decides WHEN to look; this decides
             # whether there is anything to do. Two separate mistakes would have
@@ -2343,6 +2350,23 @@ def create_app() -> FastAPI:
         """Start the note if this reply crossed the 70% line. One per model."""
         if not info.get("managed"):
             return
+        # HELD-NOTES: in the gap after this answer (never before the first word), park a RAM-cell
+        # state at each boundary of the held region, so a later note swap is swapped in from RAM
+        # (~0.5 s) and only the changed note and what follows are read. Fires on any managed answer
+        # that had a held region; cancelled by a new request (her words win).
+        pend = _HELD_PENDING.pop(engine.name, None)
+        if pend and getattr(engine, "park_held_boundaries", None):
+            prev = _PARK_TASK.get(engine.name)
+            if prev is None or prev.done():
+                rmsgs, bounds = pend
+                # Hand the park the request's OWN render (text + token ids), captured now from the engine
+                # (this request just finished, nothing newer has rendered yet). The park cuts THAT, so a
+                # parked state is a true prefix of the request path's render — not a second render of its own.
+                _text = getattr(engine, "_last_prompt_text", None)
+                _toks = list(getattr(engine, "_last_tokens", None) or [])
+                if _text and len(_toks) >= 2:
+                    _PARK_TASK[engine.name] = asyncio.get_running_loop().create_task(
+                        engine.park_held_boundaries(list(rmsgs), bounds, _text, _toks))
         # TRIGGER ON WHAT WAS SENT, NOT ON WHAT ARRIVED. thread_tokens is the
         # UNFOLDED size and the fold has already fixed it; measuring the 70%
         # line against it means the trigger believes the window is permanently
@@ -2377,6 +2401,10 @@ def create_app() -> FastAPI:
 
     _FOLD: dict[str, context_policy.FrozenFold] = hot.keep("fold", {})
     _CONDENSE_TASK: dict[str, asyncio.Task] = hot.keep("condense_task", {})   # the gap's note/park, so a request can make it yield
+    # held-notes: the reordered messages + boundary message-counts for the gap to park as RAM-cell
+    # states, and the task that does it (cancelled when a request arrives — her words win).
+    _HELD_PENDING: dict[str, tuple] = hot.keep("held_pending", {})
+    _PARK_TASK: dict[str, asyncio.Task] = hot.keep("held_park_task", {})
 
     def _yield_condense(engine) -> bool:
         """HER WORDS WIN (his law 2026-09-21: a slow task never holds her). A note
@@ -2386,12 +2414,15 @@ def create_app() -> FastAPI:
         in the next gap (notes chain; a half-written note is simply dropped).
         Measured need 2026-10-18 run 4: messages landing inside the notes waited
         up to 66 s."""
-        t = _CONDENSE_TASK.get(engine.name)
-        if t is not None and not t.done():
-            t.cancel()
+        yielded = False
+        for d in (_CONDENSE_TASK, _PARK_TASK):            # the note/fold park AND the held-notes park
+            t = d.get(engine.name)
+            if t is not None and not t.done():
+                t.cancel()
+                yielded = True
+        if yielded:
             log.info("context: note/park yielded to a request on %s", engine.name)
-            return True
-        return False
+        return yielded
     # fold-and-flip: the last gap pre-read per engine (slot, tokens, seconds, read)
     _PREREAD: dict[str, dict] = hot.keep("preread", {})
     # The last UNFOLDED message list seen per engine. The background fold must
@@ -2413,6 +2444,23 @@ def create_app() -> FastAPI:
             out.append(m)
         return out
 
+    def _held_region(engine, messages):
+        """THE HELD-NOTES REGION (operator 2026-12-25). Lift the notes the model opened
+        (read_prompt_ref results) to a region held WHOLE right after the head, within the
+        eager share (eager_prompt_ctx_fraction, the same 0.25 that governs how much of the
+        window notes may take); evict the longest-unused when the share is full.
+
+        IN PLAY ONLY where the model opened notes -- i.e. a lazy-delivered ProSys under
+        managed context. On every other path (an ordinary chat, an eager ProSys, a tool
+        loop with non-note results, a fold) there are no read_prompt_ref results, so this
+        returns the list UNCHANGED with pinned=1 and nothing downstream changes. The cost
+        is a cheap char/4 estimate -- no model call, no tokenizer round-trip, per his law."""
+        ctx = int(getattr(engine, "loaded_ctx", 0) or 0)
+        share = max(1, int(ctx * get_settings().eager_prompt_ctx_fraction)) if ctx else 1
+        return context_policy.plan_held(
+            messages, share,
+            lambda m: len(str(getattr(m, "content", "") or "")) // 4)
+
     def _condense_instruction() -> str:
         """The note's instruction: his file when ADONISLLM_CONDENSE_INSTRUCTION_FILE
         names one (her own words about what her memory must keep, read fresh each
@@ -2433,7 +2481,7 @@ def create_app() -> FastAPI:
         turns, and never summarised again."""
         n = len(messages)
         last = n - keep_last
-        i = max(1, fold.upto)
+        i = max(max(1, int(getattr(fold, "pinned", 1))), fold.upto)   # never fold the head or the held region
         if i >= last:
             return None                      # nothing old enough left to fold
         picked, text = [], ""
@@ -2456,7 +2504,7 @@ def create_app() -> FastAPI:
         fold.notes.append(note)
         fold.upto = picked[-1] + 1
         fold.covered_tokens += slice_tokens
-        fold.sig = context_policy.span_signature(messages, fold.upto)
+        fold.sig = context_policy.span_signature(messages, fold.upto, getattr(fold, "pinned", 1))
         log.info("context: note %d folds %d message(s), %d tokens -> %d budget "
                  "(%d:1) by %s", len(fold.notes), len(picked), slice_tokens,
                  budget, max(1, slice_tokens // max(1, budget)), who2)
@@ -2502,10 +2550,25 @@ def create_app() -> FastAPI:
             _PREREAD.pop(engine.name, None)
             info["new_conversation"] = True
 
-        # APPLY THE FROZEN FOLD. Verified, never assumed: if the client's older
-        # turns are not the ones this fold covers, the fold is wrong and goes.
+        # THE HELD-NOTES REGION, then the fold. _ARRIVED keeps the UNREORDERED list (the
+        # gap fold re-derives the same reorder from it). The region lifts opened notes to
+        # just after the head and raises `pinned` so the fold below covers only the talk
+        # after them; pinned stays 1 and the list is unchanged when no note was opened.
         arrived = list(req.messages or [])
         _ARRIVED[engine.name] = arrived
+        held = _held_region(engine, arrived)
+        arrived = held.messages
+        pinned_ = held.pinned
+        if held:
+            info["held_notes"] = held.kept
+            if held.dropped:
+                info["held_evicted"] = held.dropped
+            log.info("context: %d note(s) held whole after the head%s",
+                     len(held.kept),
+                     (" — " + ", ".join(held.dropped) + " left, the share was full") if held.dropped else "")
+
+        # APPLY THE FROZEN FOLD. Verified, never assumed: if the client's older
+        # turns are not the ones this fold covers, the fold is wrong and goes.
         fold = _FOLD.get(engine.name)
         if fold is not None and not fold.valid_for(arrived):
             log.info("context: the thread changed under the fold — re-folding")
@@ -2513,12 +2576,32 @@ def create_app() -> FastAPI:
             fold = None
             info["refolded"] = True
         if fold:
+            fold.pinned = pinned_                               # the region may have grown or shrunk
+            fold.upto = max(fold.upto, pinned_)                 # never fold into the region
             req.messages = _as_messages(context_policy.apply_frozen(arrived, fold))
             info["condensed"] = True
             info["notes"] = len(fold.notes)
             info["note_from"] = "frozen"
             if _PREREAD.get(engine.name):
                 info["preread"] = _PREREAD[engine.name]     # the slot already holding this fold
+        elif held and pinned_ > 1:
+            # No fold, but notes are held: the reorder itself is what the engine must see.
+            req.messages = _as_messages(arrived)
+
+        # NO STAGED READS. The first wiring staged each boundary with engine.preread, but
+        # preread reads into the OTHER slot (it is the fold-and-flip primitive); on Kaimera's
+        # 2-slot pool a short-prefix preread EVICTED the slot that held head+notes, so a swap
+        # then re-read from the first note (live pass 2026-12-25: swap re-read 13,430, reused
+        # only the 8k head). The region instead keeps the [head + notes] prefix byte-stable, so
+        # the engine's own same-slot prefix reuse re-reads only from the note that changed. If
+        # that natural reuse is not enough on this engine, same-slot staging needs a new engine
+        # read-into-the-live-slot primitive (none exists today: preread targets the other slot,
+        # and the live-slot n_predict:0 read lives inside _shared_prepare, not as a callable).
+        if held and pinned_ > 1:
+            info["held_boundaries"] = held.boundaries
+            # Stash the REORDERED messages + boundaries so the post-answer gap can park a RAM-cell
+            # state at each boundary (operator's RAM cell; done after the first word, never before).
+            _HELD_PENDING[engine.name] = (list(arrived), list(held.boundaries))
 
         # thread_tokens -- the UNFOLDED size -- is a REPORT, not an input: every
         # decision below uses the folded size. It used to be measured on every
@@ -2558,6 +2641,8 @@ def create_app() -> FastAPI:
         # stays byte-identical and the engine re-reads only from there.
         writer, who = await _condense_engine(engine)
         fold = fold or context_policy.FrozenFold()
+        fold.pinned = pinned_                               # the fold starts after the held region
+        fold.upto = max(fold.upto, pinned_)
         _notes_before = len(fold.notes)
         for _ in range(8):                      # bounded: never an open loop
             added = await _extend_fold(engine, writer, who, arrived, fold,
