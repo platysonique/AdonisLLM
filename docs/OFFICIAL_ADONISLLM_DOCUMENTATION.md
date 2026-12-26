@@ -540,9 +540,16 @@ output."* The console's **Speed test** page runs it (`GET /admin/bench/prompt`,
 - **Output that matters** — the task cannot be answered in a sentence: the
   model must hold the whole file, find the one real defect among three
   plausible decoys, and answer in a fixed shape.
-- **The answer is graded.** Speed alone is a vanity number — a model at 30
-  tok/s that blames the wrong function is worse than one at 10 that is right.
-  Grading is containment, no regex.
+- **The Speed test page shows speed only** (operator, 2026-12-25: *"its not the
+  speed test's job to see if the model is right or wrong"*): reading and writing
+  in tokens a second and words a second, the wait for the first word, how much
+  of the prompt was already held, and where the time went. The first run of a
+  press is read cold so reading is really timed. The page warns when the engine
+  still holds earlier conversations, because writing reads across everything it
+  holds. Whether an answer is right is judged on the Model test.
+- **The grade route still exists** (`POST /admin/bench/grade`) for callers that
+  want the standard prompt's answer scored; the page no longer calls it. Grading
+  is containment, no regex.
 
 ---
 

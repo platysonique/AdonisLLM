@@ -504,6 +504,7 @@
           <div id="bstdnote" class="faint" style="margin-top:8px"></div>
         </div>
 
+        <div id="bheld"></div>
         <div id="bnums" class="row" style="margin-top:14px;gap:12px;align-items:stretch"></div>
         <div id="bchartwrap" class="card" style="margin-top:14px;display:none">
           <div class="row"><span class="sect">Tokens per second, as it writes</span>
@@ -3401,7 +3402,26 @@ async function boxLoad(){
     $("boxload").innerHTML=busy
       ? `<span style="color:var(--gold);font-size:12.5px">This box is busy right now (load ${d.load1}) — numbers will run low</span>`
       : `<span class="faint">box is quiet (load ${d.load1}) — good time to measure</span>`}
-  catch(e){$("boxload").textContent=""}}
+  catch(e){$("boxload").textContent=""}
+  heldNote()}
+
+// What the engine still holds slows writing (measured 2026-12-25: 46.0 tok/s with 13,644 old tokens held,
+// 55.1 after clearing). The speed test says so before it runs and offers to clear first.
+async function heldNote(){
+  const box=$("bheld");if(!box)return;
+  await refreshEngines();
+  const e=loadedEngines()[0],held=(e&&e.held_tokens)||null;
+  const total=held?held.reduce((s,n)=>s+(n||0),0):0;
+  if(!e||!held||total<2000){box.innerHTML="";return}
+  box.innerHTML=`<div class="note caution" style="margin-top:10px"><div>
+    <b style="color:var(--fg)">The engine is still holding ${total.toLocaleString()} tokens of earlier conversation.</b>
+    Writing reads across everything it holds, so this run will come out slower than the model can go.
+    <div class="row" style="margin-top:8px"><button class="sm" onclick="clearThenBench('${h(e.name)}')">Clear it, then run</button>
+    <span class="faint" style="margin-left:8px">Clearing forgets those conversations. The model stays loaded.</span></div></div></div>`}
+async function clearThenBench(engine){
+  try{await POST(`/admin/engines/${encodeURIComponent(engine)}/clear_context`)}
+  catch(err){return status("✗ could not clear: "+err.message)}
+  await heldNote();runBench()}
 
 async function loadStdBench(){
   try{BSTD=await J("/admin/bench/prompt")}catch(e){return status("✗ "+e.message)}
@@ -3433,7 +3453,7 @@ async function runBench(){
     BRUNS.push(r);answer=r.answer;paintRuns(discard);
   }
   $("bgo").style.display="";$("bstop").style.display="none";
-  await refreshEngines();paintWhere(e)}
+  await refreshEngines();paintWhere(e);heldNote()}
 
 async function oneRun(prompt,eng,n,total,mark){
   const msgs=[];
