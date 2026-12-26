@@ -766,6 +766,14 @@ class LlamaCppSyclEngine(Engine):
         if _line and (req.tools or req.grammar or req.json_schema or req.response_format):
             body["tree_shape"] = _line
             body["tree_copy"] = True
+        elif _line:
+            # Ordinary writing too (his words 2026-12-25: «why does it only turn on for fucking tool calls? shouldn't it
+            # jus tbe ON?»). The engine left it off for prose since 12-20, when a guess pass cost 1.6 plain passes; with
+            # the shared weight read a two-guess pass costs 1.08. Measured on his running engine 2026-12-26 09:47, three
+            # prose prompts of 300 tokens, each arm twice: plain 52.5 tok/s; one guess 58.0; two in a line 65.7; three
+            # in a line 60.8; three with copy 59.2; plain's exact text in 6 of 6 on every arm.
+            body["tree_recycle"] = True
+            body["tree_shape"] = "0:0,1:0"
         # Raw completion vs chat. llama-server's /v1/completions is a straight
         # passthrough (verified in server-context.cpp: post_completions_oai
         # hands the body to handle_completions_impl with NO template applied),
