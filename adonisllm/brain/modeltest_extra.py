@@ -281,9 +281,16 @@ def refused_by_hand(what: str, value, results: list | None = None) -> dict:
     near = next((r for r in (results or []) if v is not None and abs(v - r) < 1 and abs(v - r) > 1e-6), None)
     hint = (f" The calculator gave {near:g}: round it in the calculator (floor, ceil or round) and send that result."
             if near is not None else "")
+    # The refusal says the fact it stands on (his law: a gate says what it needs). Seen 2026-12-26 05:36: the
+    # model wrote "Total in calculator: 126 + 76 = 202" in its answer, never called the calculator, and sent
+    # 202 five times running; "is not a calculator result" did not tell it that no calculator call existed.
+    got = [r for r in (results or [])]
+    fact = (" The calculator's results in this job so far: " + ", ".join(f"{r:g}" for r in got[-6:]) + "."
+            if got else " The calculator tool has not been called in this job: a sum written in your answer "
+                        "is not a calculator call.")
     return {"ok": False, "refused": True,
-            "error": f"refused: {what} {value} is not a calculator result. Work the whole sum in the calculator, "
-                     f"rounding included, and send its last result unchanged." + hint}
+            "error": f"refused: {what} {value} is not a calculator result.{fact} Work the whole sum with the "
+                     f"calculator tool, rounding included, and send its last result unchanged." + hint}
 
 
 # ---- figures the model may type into the calculator on a railway job (2026-12-20, his log 20:55-20:57:
