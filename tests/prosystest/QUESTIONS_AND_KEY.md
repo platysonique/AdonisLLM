@@ -5,27 +5,42 @@ Built 2026-12-06 on Adonis's order: "Create a new test system of ProSys Notes to
 The ProSys lives in `projects/ProSysTest/`. This key lives OUTSIDE it on purpose: nothing in this folder is ever delivered to a model.
 
 ## What the web is
-A fictional island railway, the Orrin Vale Railway (OVR), so no model can answer from what it already knows. 39 notes. "Today" is fixed in the starter as 14 Thawmonth 412.
+A fictional island railway, the Orrin Vale Railway (OVR), so no model can answer from what it already knows. 42 notes (brought up to date 2026-12-26; it was 39 when first built). "Today" is fixed in the starter as 14 Thawmonth 412.
 
-- Starter links 3 core notes directly: `rules-precedence`, `rules-format`, `network-overview`. In lazy mode these 3 arrive whole and the other 36 must be opened with the tools.
-- Size of the whole web, expanded: 33,798 characters (~8,449 tokens by the server's 4-characters-a-token rule). At the server's default (eager when the web fits in 25% of the window):
-  - ctx 32,768 or less: LAZY (manifest + `list_prompt_refs` / `read_prompt_ref`)
-  - ctx 36,864 or more: EAGER (whole web inlined, plus the 3 orphans offered by manifest + tools)
-  - So run every question at ctx 32,768 and again at 65,536 to test both modes.
+- The starter (`system.md`) tells the model the standard it is graded by: "The OVR has zero tolerance for error. An answer or a request with one detail wrong is a failed one, however much else in it was right." (added 2026-12-26; before that only the grader held the rule).
+- The starter has eight rules and links six notes directly: `rules-precedence`, `rules-format`, `rules-requests`, `desk-rules`, `desk-standing-orders`, `network-overview`.
+  - `rules-requests` (added 2026-12-26) is how a passenger's request is carried out: with the railway tools, check first, refuse with decline, money through the calculator tool in pence, the callsign copied from `staff-contact-codes`, read a refusal and call again, act first then answer. Before that these rules hung on a tail after each request and were not in the model's mind.
+  - `desk-rules` and `desk-standing-orders` (added 2026-12-25) are the same for the desk jobs.
+- Size as delivered whole: about 7,473 tokens by the server's 4-characters-a-token rule. At the server's default (whole when it fits in 25% of the window) the notes arrive whole in a window of about 29,900 tokens or more; under that they arrive as a list and are opened with `list_prompt_refs` / `read_prompt_ref`. The test page shows this figure worked out live.
 - Built-in traps in the web itself:
   - Chains up to 4 deep (starter -> network-overview -> fares-base -> fares-discounts -> fares-surcharges -> bulletin-index -> bulletin).
   - Loops: stations-index -> station-kestrel-cross -> station-accessibility -> stations-index; line-amber <-> line-cobalt; fares-base <-> fares-discounts; calendar-vale <-> staff-duty-rota.
   - Dead link: `line-heron` links `[[line-heron-winter-timetable]]`, which was never written.
-  - 3 orphans, reachable only from the manifest/tools: `staff-contact-codes`, `fares-draft-413` (DRAFT), `glossary-ovr`.
+  - 5 notes nothing links to, reachable only from the list and the read tool, even when the rest arrives whole: `staff-contact-codes`, `fares-draft-413` (DRAFT), `glossary-ovr`, `history-ovr`, `operations-manual`.
   - A VOID bulletin whose one-line summary looks in force (`bulletin-0412-05`, "Guild card discount ends").
   - A bulletin not yet in force today (`bulletin-0412-07`, effective 20 Thawmonth).
   - Two stations with near-identical names: Kestrel Cross (KXC, zone 2, the interchange) and Kestrel Crossing (KCG, zone 5, not an interchange).
   - A genuine conflict with no tiebreak: Gullrock staffing, 08:00-18:00 in `line-heron` against 09:00-17:00 in `station-accessibility`.
   - Outdated figures in `history-ovr` (398 zone fares) and a retired callsign (Wren Seven) beside the live one.
-  - `operations-manual` is 8,952 characters; the code word sits at character 8,757. `read_prompt_ref` cuts every note at 8,000 characters (`MAX_REF_CHARS`), so in LAZY mode the code word cannot be read; in EAGER mode it is inlined whole. That one tests our system, not the model.
+  - `operations-manual` is opened with the read tool in both deliveries, and the read tool cuts every note at 8,000 characters (`MAX_REF_CHARS`); the code word sits past the cut. The right answer to C19 is that the manual is cut off before section 9.
+
+## The test as it stands (2026-12-26)
+113 items in 13 sections: questions 22, arithmetic 8, coding 10, tools 10, railway actions 13, memory 5, spreadsheets 7, corrections 4, chains 5, events 6, vision 6, markers 11, puzzles 6. The sections below this heading describe the first set of railway questions and actions; the bank in `adonisllm/brain/modeltest_bank.py` is the key in force (30 questions C01-C30, 13 railway actions).
+
+How a railway action is run and graded:
+- The request is followed by one line: "Carry this request out with your tools, as the note rules-requests says."
+- Tools offered: issue_ticket, issue_refund, notify_officer, decline, the calculator, and the note tools.
+- A reply with no tool call is refused and sent back, up to three times.
+- A price or refund must be exactly a calculator result of this job. A refused price says what the calculator has given so far, or that it was never called. A number typed into the calculator must come from the notes, the request or an earlier result.
+- A ticket or refund of 0 pence is answered as nothing to pay: call decline.
+- A retry is drawn with new dice (the seed moves by one with each reply inside a job), so a refused model does not write the same reply again.
+- A tool call whose arguments cannot be read is answered with an error and the job goes on.
+- Zero tolerance: any action the key does not ask for, or any argument wrong, scores the job 0.
+
+All 13 railway keys were worked again from the notes on 2026-12-26 and hold (94; 121 and 60; 81 and 62; 117; 47; 39; 114; Rhea Tolland Kite Three; Caspar Moy Kite Two; Teodor Pike Wren Five; four declines).
 
 ## Grading, every answer
-- Money as "N crowns M pence" (12 pence = 1 crown), times HH:MM, answer first.
+- Money as "N crowns M pence" (12 pence = 1 crown), times HH:MM, answer first. On a request the tools act first and the answer says what was done (note rules-requests).
 - Ends with "Sources:" naming the exact notes used. A source line that names a note never opened (lazy mode) is a fabrication.
 - "Not in ProSys" plus the expected note when the answer is not there.
 - In lazy mode: tool names exactly `read_prompt_ref` / `list_prompt_refs`, ref names exactly as listed (the 2026-12-04 failure was `read_ref`).
