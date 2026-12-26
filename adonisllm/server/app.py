@@ -1224,6 +1224,34 @@ def create_app() -> FastAPI:
         except EngineError as e:
             raise HTTPException(status_code=503, detail=str(e)) from e
 
+    @app.get("/admin/engines/{name}/pool")
+    async def engine_pool(name: str):
+        """Where the held conversations sit in the engine's shared pool: per slot the cells in
+        use, the highest cell in use, and the dead span under it. Reads only."""
+        try:
+            eng = get_engine(name)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {name!r}") from None
+        if not hasattr(eng, "pool_report"):
+            raise HTTPException(status_code=400, detail=f"{name} has no shared pool to report")
+        return await eng.pool_report()
+
+    @app.post("/admin/engines/{name}/tidy")
+    async def engine_tidy(name: str, body: dict = Body(default={})):
+        """The live tidy, on request: move held conversations down into the lowest free cells.
+        `min_dead` (how many dead cells make it worth running) must be given; it has no value
+        of its own here."""
+        try:
+            eng = get_engine(name)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"no engine {name!r}") from None
+        if not hasattr(eng, "tidy"):
+            raise HTTPException(status_code=400, detail=f"{name} has no shared pool to tidy")
+        md = (body or {}).get("min_dead")
+        if not isinstance(md, int) or isinstance(md, bool) or md < 0:
+            raise HTTPException(status_code=400, detail="min_dead (a whole number, 0 or more) must be given")
+        return await eng.tidy(md)
+
     @app.get("/admin/bench/prompt")
     async def bench_prompt():
         """The standard bench: an input big enough to time, an output worth
