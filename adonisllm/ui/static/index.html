@@ -512,7 +512,6 @@
         </div>
         <div id="bwhere" style="margin-top:14px"></div>
         <div id="bruns_out" style="margin-top:14px"></div>
-        <div id="bgrade" style="margin-top:14px"></div>
       </div>
       </div>
       <div id="tests-probdrive" style="flex:1 1 auto;min-height:0;display:none;flex-direction:column">
@@ -3401,7 +3400,7 @@ async function loadStdBench(){
   try{BSTD=await J("/admin/bench/prompt")}catch(e){return status("✗ "+e.message)}
   $("bprompt").value=BSTD.prompt;
   $("bstdnote").innerHTML=`The standard test — <b>${BSTD.tokens_estimate.toLocaleString()} tokens</b> of real code
-    across two files, one genuine defect among three decoys. Long enough to time, and the answer gets graded.`}
+    across two files, one genuine defect among three decoys. Long enough to time.`}
 
 function stopBench(){if(BABORT)BABORT.abort()}
 
@@ -3412,7 +3411,7 @@ async function runBench(){
   if(!prompt)return status("write a prompt, or load the standard test");
   const total=$("bruns").checked?3:1, discard=$("bdiscard").checked&&total>1;
   BRUNS=[];$("bgo").style.display="none";$("bstop").style.display="";
-  $("bgrade").innerHTML="";$("bruns_out").innerHTML="";
+  $("bruns_out").innerHTML="";
   let answer="";
   for(let i=0;i<total;i++){
     const r=await oneRun(prompt,e,i+1,total);
@@ -3420,7 +3419,6 @@ async function runBench(){
     BRUNS.push(r);answer=r.answer;paintRuns(discard);
   }
   $("bgo").style.display="";$("bstop").style.display="none";
-  if(BSTD&&prompt===BSTD.prompt&&answer)await gradeIt(answer);
   await refreshEngines();paintWhere(e)}
 
 async function oneRun(prompt,eng,n,total){
@@ -3555,16 +3553,6 @@ function paintWhere(eng){
     ${r.prompt_toks&&r.prompt_toks<300?`<div class="note caution" style="margin-top:9px"><div>
       Prompt was only ${r.prompt_toks} tokens — too short to time reading honestly. Use the standard test.
       </div></div>`:""}</div>`}
-
-async function gradeIt(answer){
-  try{const g=await POST("/admin/bench/grade",{answer});
-    const good=g.score>=85;
-    $("bgrade").innerHTML=`<div class="note ${good?"good":"caution"}"><div>
-      <div style="font-weight:600;color:var(--fg)">Was it right? ${h(g.summary)}</div>
-      <div style="margin-top:4px">Speed alone is a vanity number — this is the same prompt every time,
-      so the score is comparable between models.</div>
-      ${(g.notes||[]).map(n=>`<div style="margin-top:4px">· ${h(n)}</div>`).join("")}</div></div>`}
-  catch(e){$("bgrade").innerHTML=`<div class="faint">could not grade: ${h(e.message)}</div>`}}
 
 /* ---------- command palette ---------- */
 function openPalette(){$("palq").value="";paintPalette();openSheet("palette");$("palq").focus()}
