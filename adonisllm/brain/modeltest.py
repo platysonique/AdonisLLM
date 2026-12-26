@@ -130,7 +130,7 @@ def build_items(mode: str, parts: set[str] | None = None, vision: bool = False) 
                 + (BANK.CALC_OFFERED if offered else BANK.CALC_WITHHELD))
         items.append({"id": cid, "kind": "choice", "part": part, "question": q, "options": opts,
                       "answer": letter, "right": right, "skills": skills, "prompt": text,
-                      "calculator": offered})
+                      "calculator": offered, "mode_dependent": cid in BANK.MODE_DEPENDENT})
     for aid, req, expected, skills in (BANK.ACTION if "actions" in parts else []):
         items.append({"id": aid, "kind": "action", "part": "actions", "question": req,
                       "expected": [{"tool": t, "args": a} for t, a in expected],
@@ -203,10 +203,18 @@ def model_print(path: str) -> str | None:
 
 
 def item_print(it: dict) -> str:
-    asked = it.get("prompt") if isinstance(it.get("prompt"), str) else it.get("question")
-    body = json.dumps([it.get("kind"), asked, it.get("answer"), it.get("expected"), it.get("key"), it.get("keys"),
-                       it.get("check"), it.get("interrupt"), it.get("target"), it.get("picture")],
-                      sort_keys=True, default=str)
+    fields = [it.get("kind"),
+              it.get("prompt") if isinstance(it.get("prompt"), str) else it.get("question"),
+              it.get("answer"), it.get("expected"), it.get("key"), it.get("keys"),
+              it.get("check"), it.get("interrupt"), it.get("target"), it.get("picture")]
+    # A MODE_DEPENDENT item (C19) keeps the same eight options and the same question words whichever way the
+    # ProSys is delivered -- only WHICH option is right moves. The correct letter already captures today's
+    # change, but two keys could shuffle to the same letter; hashing the resolved right-answer TEXT as well
+    # makes any key change seen as changed. Added ONLY for mode-dependent items, so every other item's print
+    # is byte-identical to before and no other saved result is disturbed.
+    if it.get("mode_dependent"):
+        fields.append(it.get("right"))
+    body = json.dumps(fields, sort_keys=True, default=str)
     return hashlib.sha1(body.encode()).hexdigest()[:16]
 
 
@@ -231,9 +239,12 @@ def owed(model_file: str, mode: str, vision: bool, mprint: str | None = None) ->
             new.append(it["id"])
         elif (r.get("fp") or "") != it["fp"] and (r.get("fp") or r.get("question") != it["question"]
                                                   or r.get("kind") != it["kind"]
-                                                  or (it["kind"] == "choice" and "calculator" not in r)):
+                                                  or (it["kind"] == "choice" and "calculator" not in r)
+                                                  or it["id"] in BANK.MODE_DEPENDENT):
             # a result with no print is compared by its question's words; an eight-option question answered
-            # before the calculator was offered on it (2026-12-25) was asked differently, so it is asked again
+            # before the calculator was offered on it (2026-12-25) was asked differently, so it is asked again.
+            # A MODE_DEPENDENT item's words don't change when its key does, so a saved result with no print can't
+            # be trusted by words alone -- re-ask it, so a key change is never missed on a pre-print run.
             changed.append(it["id"])
     now = {it["id"] for it in build_items(mode, None, True)}
     return {"tested_before": bool(c), "runs": (c or {}).get("runs", 0), "have": len(have), "new": new,
