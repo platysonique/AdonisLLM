@@ -1212,6 +1212,13 @@ async function mtPoll(){
     // a stopped run stays on screen where it stopped, with its Continue button (his order 2026-12-25)
     if(MTWATCH&&st.job&&st.job.model_file&&!st.job.error&&!st.job.stopped)mtCompound(st.job.model_file)}
   MTWAS=!!st.running}
+// A fold-out he opened ("its words", "its thinking") stays open while a running test redraws the page
+// (his words 2026-12-25: «it autocloses anytime the model says something»).
+function mtDetailKey(d){const r=d.closest("[id^='mtd-']"),m=d.querySelector("summary");
+  return (r?r.id:"")+"|"+(m?m.textContent:"")}
+function mtOpenDetails(b){const k=[];b.querySelectorAll("details[open]").forEach(d=>k.push(mtDetailKey(d)));return k}
+function mtReopenDetails(b,k){if(!k.length)return;
+  b.querySelectorAll("details").forEach(d=>{if(k.includes(mtDetailKey(d)))d.open=true})}
 function mtColor(p){return p==null?"var(--faint)":p>=75?"var(--green)":p>=50?"var(--amber)":"var(--red)"}
 function mtRadar(sk){
   const ax=sk.filter(s=>s.pct!=null);if(ax.length<3)return "";
@@ -1296,7 +1303,7 @@ function mtRender(){
     ${j.not_found?`<div class="warn" style="margin-top:4px">Not in this test, so not run: ${h(j.not_found.join(", "))}</div>`:""}
     <div class="mtbar" style="margin:8px 0 16px"><div style="width:${100*done/tot}%"></div></div>`;
   html+=mtScores(s)+mtItems(j);
-  b.innerHTML=html;
+  const keep=mtOpenDetails(b);b.innerHTML=html;mtReopenDetails(b,keep);
   for(const id of ["mtlivethink","mtlivesaid"]){const el=$(id);if(el)el.scrollTop=el.scrollHeight}}
 function mtScores(s){
   const done=s.items_done||0;let html="";
