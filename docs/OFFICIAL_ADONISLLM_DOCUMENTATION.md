@@ -551,6 +551,50 @@ output."* The console's **Speed test** page runs it (`GET /admin/bench/prompt`,
   want the standard prompt's answer scored; the page no longer calls it. Grading
   is containment, no regex.
 
+### The Model test
+Operator, 2026-12-06: *"Create a new test system of ProSys Notes ... Make it
+rigorous and difficult."* The console's **Test Model** page puts a loaded model
+through 113 items in 13 sections and says what it is good and weak at. The test
+is "as rigorous as Rozi's system but watered down" (operator, 2026-12-25) and it
+tests an offline model's capability, under his fair-chance rule (2026-12-26):
+*"Yes the test is supposed to be hard, but if you don't define actions, rules,
+expectancy correctly, then you are being maleficent."*
+
+- **Its mind is one ProSys**, `projects/ProSysTest/`: a made-up island railway
+  in 42 notes, so no model can answer from what it already knows. The starter
+  states the standard, *"The OVR has zero tolerance for error. An answer or a
+  request with one detail wrong is a failed one"*, then eight rules. How answers
+  are written (`rules-format`), how a passenger's request is carried out
+  (`rules-requests`), and how desk work is done (`desk-rules`,
+  `desk-standing-orders`) are notes in that ProSys: an instruction the model
+  must follow lives in its mind, never only on a line after a request
+  (operator, 2026-12-25: *"How is the model to know what to ... do if its
+  instructions aren't in its ... mind?"*).
+- **Sections:** questions 22 and arithmetic 8 (eight options each, one right);
+  coding 10 (the code is really run); tools 10; railway actions 13; memory 5,
+  spreadsheets 7, corrections 4, chains 5, events 6 (a working desk every call
+  really changes, read afterwards step by step); vision 6, markers 11,
+  puzzles 6.
+- **Railway actions are strict.** A reply with no tool call is refused and sent
+  back, up to three times. A price or refund must be exactly a result the
+  calculator gave in that job; the refusal says what the calculator has given,
+  or that it was never called. A payment of 0 pence is answered as nothing to
+  pay (call decline). Any action the key does not ask for scores the job 0.
+- **Runs.** `POST /admin/modeltest/start` (`engine`, `suite`, optional `items`
+  such as `"A01,A14"`), `GET /admin/modeltest/status`, `POST
+  /admin/modeltest/stop`. Sampling: seed 1234 for the first reply of a job, one
+  more for each reply after it, so a retry is not a replay. Every finished run
+  is saved in `run/modeltests/` and joins that exact model's earlier results
+  (the newest answer to each item counts).
+- **What "Following format" measures:** that a letter and a Sources line were
+  written, or that a well-formed known tool was called. It is not a measure of
+  following instructions.
+- **One run does not judge.** The same model on the same 13 railway jobs has
+  scored 1 to 4 from run to run (measured 2026-12-26).
+- **The key** is `adonisllm/brain/modeltest_bank.py` and
+  `tests/prosystest/QUESTIONS_AND_KEY.md`; neither is ever delivered to a model.
+- No regex anywhere in the test code.
+
 ---
 
 ## Part IV — The engines

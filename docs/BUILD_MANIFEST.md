@@ -8,6 +8,49 @@ verified in the running server), then checked off. Newest status at top.
 
 ---
 
+## Phase 11 — THE MODEL TEST (operator, 2026-12-06; brought up to date 2026-12-26)
+
+"Create a new test system of ProSys Notes to use. Make it rigorous and difficult"
+(12-06). "check the test prosys, check the test code in ALL PLACES, check the
+test questions." (12-26). "Yes the test is supposed to be hard, but if you don't
+define actions, rules, expectancy correctly, then you are being maleficent."
+
+- [x] `projects/ProSysTest/` — 42 notes, a made-up railway; keys in
+      `brain/modeltest_bank.py` and `tests/prosystest/QUESTIONS_AND_KEY.md`.
+- [x] `brain/modeltest.py` — 113 items, 13 sections, the Test Model page, saved
+      runs that amend the same model's earlier test.
+- [x] Railway money is strict: only a calculator result is accepted (12-20).
+- [x] Desk jobs (memory, spreadsheets, corrections, chains, events) with their
+      rules in the ProSys (`desk-rules`, `desk-standing-orders`) (12-25).
+- [x] 12-26, `bc88593`: the railway requests' rules are a ProSys note too
+      (`rules-requests`, starter rule 6); the callsign field says its note must
+      be opened; a refused price says what the calculator has given; the seed
+      moves with each reply in a job; a tool call that cannot be read is
+      answered instead of failing the job. **SEEN LIVE: the model went from
+      writing sums as words to calling the calculator on 6 of 8 jobs.**
+- [x] 12-26, `c311fa7`: the starter tells the testee the zero-tolerance standard
+      the grader already held. **SEEN LIVE: the model read it back.**
+- [x] 12-26, `1b81cbe`: no regex in the test code (same results as the old
+      patterns on 200,052 texts); a payment of 0 pence is answered as nothing
+      to pay.
+- [x] All 13 railway keys worked again from the notes: they hold.
+
+### STILL OPEN in this phase
+- [ ] His 9B still acts on the four must-refuse jobs (A06, A14, A16, A20): 0 of
+      4 on 12-26 06:18. It answers the same facts right as questions. Cause not
+      found.
+- [ ] No full run has been made since the 12-26 changes.
+- [ ] Same test, same model: 1 to 4 of 13 railway jobs from run to run. Cause
+      of the swing not found.
+- [ ] Not yet read line by line in the 12-26 audit: `modeltest_code.py`,
+      `modeltest_pdf.py`, `exam_link.py`, the second half of
+      `modeltest_extra.py`, about 15 station and line notes.
+- [ ] Known since 12-20: the server can let a note call escape to the tester
+      when its probe and its streamed answer differ (the tester then reads the
+      note itself).
+
+---
+
 ## Phase 10 — MANAGED CONTEXT (operator, 2026-09-22) — BUILT + VERIFIED LIVE
 
 "a checkbox when loading a model that auto-clears context so it never fails on a
