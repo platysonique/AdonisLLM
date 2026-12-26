@@ -225,7 +225,7 @@ def _head(job: dict, s: dict) -> str:
                 f'tokens, the window is {_n(dl.get("ctx"))}; they are put in whole only up to {_n(dl.get("budget"))}). '
                 + ("The model had to open the notes itself with the note tools."
                    if dl.get("mode") == "lazy" else
-                   "Every linked note was in front of it; the 3 hidden notes still had to be opened.") + "<br>")
+                   "Every linked note was in front of it; the 5 hidden notes still had to be opened.") + "<br>")
     out += (f'Sampling: {h(samp)}' + (f' ({h(job.get("sampling_source"))})' if job.get("sampling_source") else "")
             + f' · answers up to {_n(job.get("max_tokens"))} tokens<br>'
             + (f'Saved as {h(job.get("saved"))} · ' if job.get("saved") else "")

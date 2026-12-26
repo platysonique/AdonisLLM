@@ -1296,7 +1296,7 @@ function mtRender(){
     `<div class="note ${dl.mode==="lazy"?"caution":"good"}" style="margin-bottom:12px">
     ProSys delivery: <b>${h(dl.mode||"?")}</b> · ProSysTest is ~${(dl.prosys_tokens||0).toLocaleString()} tokens,
     the window is ${(dl.ctx||0).toLocaleString()} (inlined whole only up to ${(dl.budget||0).toLocaleString()}).
-    ${dl.mode==="lazy"?"The model must open the notes itself with the ref tools.":"Every linked note is in front of it; the 3 hidden notes still have to be opened."}
+    ${dl.mode==="lazy"?"The model must open the notes itself with the ref tools.":"Every linked note is in front of it; the 5 hidden notes still have to be opened."}
     <br>Sampling: ${h(Object.entries(j.sampling||{}).map(([k,v])=>k+" "+v).join(", ")||"server defaults")}
     <span class="faint">(${h(j.sampling_source||"")})</span> · answers up to ${(j.max_tokens||0).toLocaleString()} tokens</div>
     <div class="row"><span>${state}</span><span class="faint" style="margin-left:auto">${Math.round(elapsed/60)} min</span></div>

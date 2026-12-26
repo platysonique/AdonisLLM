@@ -14,5 +14,5 @@ Who the OVR staff are, their roles, and who handles what. (note: staff-roster)
 Lost property: contact the duty officer of the line the item was found on, for the day it was found. Who is on duty which day: [[staff-duty-rota]]
 Outside the Heron season, Heron enquiries go to that day's Amber duty officer.
 Staff reach each other by radio callsign. Callsigns are kept in a note of their own.
-Procedures for staff: [[operations-manual]]
+Procedures for staff: operations-manual
 (end of note: staff-roster)
