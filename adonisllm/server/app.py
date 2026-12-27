@@ -35,6 +35,7 @@ from ..brain import projects as prompt_projects
 from ..models import vram_profile
 from . import logbuf
 from . import hot
+from . import updates
 from ..brain import prompt_tools
 from ..brain import shelf as tool_shelf
 from ..brain import stores as memory_stores
@@ -1331,6 +1332,19 @@ def create_app() -> FastAPI:
     async def code_load(body: dict = Body(default={})):
         wait = float((body or {}).get("wait") or 600)
         return await hot.load(wait=max(0.0, min(wait, 3600.0)))
+
+    # ---- UPDATES FROM GITHUB (his order 2026-12-26: «watch for github updates, then pop up a thing on the screen
+    # that says "update available" then you click it, and it just autoupdates and live loads plus refreshes the
+    # page»). The paths sit under /admin/code so hot.py does not count the update's own request as an answer
+    # being written (hot.InFlight.QUIET): the load waits for the others, never for itself.
+    @app.get("/admin/code/update")
+    async def code_update_check():
+        return await updates.check()
+
+    @app.post("/admin/code/update/apply")
+    async def code_update_apply(body: dict = Body(default={})):
+        wait = float((body or {}).get("wait") or 600)
+        return await updates.apply(wait=max(0.0, min(wait, 3600.0)))
 
     # ---- FILE INTAKE FOR CHAT (his order 2026-12-20: «build file intakes in chat with the proper
     # architecture to read any document but block images if the model doesnt support it. audio allowed

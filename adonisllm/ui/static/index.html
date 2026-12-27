@@ -3642,6 +3642,35 @@ async function loadCode(){
   const rs=(r.needs_restart||[]).length?` These still need a restart: ${r.needs_restart.join(", ")}.`:"";
   notice(`Code updates loaded without a restart: ${r.modules.length} part${r.modules.length===1?"":"s"} of the server reloaded${r.routes_rebuilt?", routes rebuilt":""}. Models stayed loaded.`+rs);
   try{await refreshEngines();renderInForce()}catch(e){}}
+/* ---------- updates from GitHub (his order 2026-12-26): asked when the page opens and each time it is come back
+   to, never on a timer. A click takes the update in, loads it into the running server (models stay loaded) and
+   refreshes the page. server/updates.py ---------- */
+let UPD_BUSY=false;
+async function checkUpdate(){
+  if(UPD_BUSY)return;
+  let u;try{u=await J("/admin/code/update")}catch(e){return}
+  let b=$("updpop");
+  if(!u||!u.available){if(b)b.style.display="none";return}
+  if(!b){b=document.createElement("button");b.id="updpop";b.type="button";
+    b.style.cssText="position:fixed;right:18px;top:18px;z-index:100;max-width:380px;padding:12px 16px;text-align:left;"+
+      "border-radius:10px;background:#1B2230;color:var(--fg);border:1px solid var(--acc,#6FA8FF);"+
+      "box-shadow:0 6px 24px #0009;font-size:13.5px;cursor:pointer";
+    b.onclick=applyUpdate;document.body.appendChild(b)}
+  b.disabled=false;b.style.display="block";
+  b.textContent="⇩ Update available: "+u.behind+" change"+(u.behind===1?"":"s")+". Click to update.";
+  b.title=(u.changes||[]).join("\n")}
+async function applyUpdate(){
+  const b=$("updpop");if(!b||UPD_BUSY)return;
+  UPD_BUSY=true;b.disabled=true;b.textContent="⇩ Updating… (waits for a quiet moment; models stay loaded)";
+  let r;try{r=await POST("/admin/code/update/apply",{})}catch(e){r={ok:false,why:e.message}}
+  UPD_BUSY=false;
+  if(!r.ok){b.disabled=false;b.textContent="✗ Update not finished: "+(r.why||"unknown reason")+" Click to try again.";return}
+  const more=(r.needs_restart||[]).concat(r.notes||[]);
+  if(more.length){b.onclick=()=>location.reload();b.disabled=false;
+    b.textContent="✓ Updated. One part still needs a restart or an install: "+more.join("; ")+" Click to refresh the page.";return}
+  b.textContent="✓ Updated. Refreshing…";location.reload()}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")checkUpdate()});
+checkUpdate();
 async function restartServer(){
   if(!confirm("Restart the server?\n\nRunning models unload; it comes back on its own in a few seconds."))return;
   try{await POST("/admin/server/restart")}catch(e){}
